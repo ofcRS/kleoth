@@ -221,7 +221,15 @@ struct LiveCheckCardView: View {
         case let .transcribing(since):
             progress("Transcribing the last minutes…", since: since)
         case let .asking(since):
-            progress("Asking the agent…", since: since)
+            VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+                progress("Asking the agent…", since: since)
+                if controller.isSlowAsk {
+                    Text("Still looking: reading threads and running queries can take a minute.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         case let .answered(answer):
             answerView(answer)
         case let .failed(reason, canRetry):

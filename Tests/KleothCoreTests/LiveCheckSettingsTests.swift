@@ -10,7 +10,7 @@ import Foundation
         let settings = LiveCheckSettings.load(config: [:])
         #expect(settings.enabled == false)
         #expect(settings.windowSeconds == 300)
-        #expect(settings.deadlineSeconds == 120)
+        #expect(settings.deadlineSeconds == 180)
         #expect(settings.cardSeconds == 0)
         #expect(settings.tailSeconds == 360)
     }

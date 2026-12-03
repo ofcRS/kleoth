@@ -4,6 +4,12 @@ All notable changes to Kleoth are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.12] — 2026-12-03
+
+### Changed
+
+- **Check that looks things up properly before it answers.** The agent is now told that a verified answer beats a fast one: it runs the read-only lookups a question needs (database queries, logs, dashboards, code), reads the project's other T3 Code threads where the work has been discussed, answers every question asked together, and aims to answer within about 90 seconds. "I'll check after the call" is only for a lookup it really tried that failed, and then it says what it tried. It still never changes anything. A request now gets 180 seconds before the card offers Retry (was 120), and from 30 seconds the card says the agent is still looking.
+
 ## [0.5.11] — 2026-12-03
 
 ### Added
