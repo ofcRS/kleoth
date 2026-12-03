@@ -77,7 +77,7 @@ import Testing
         #expect(title == "Kleoth: Roadmap review")
         let seed = try #require(remote.calls[0].message)
         #expect(seed.contains("RULES FOR THIS WHOLE THREAD"))
-        #expect(seed.contains(">>> QUESTION [00:10] Them: Is the import job still failing?"))
+        #expect(seed.contains(">>> QUESTION | [00:10] Them: Is the import job still failing?"))
         #expect(!seed.contains("And did the retry land?"))
 
         let second = try await session.check(.lines(lines, now: 340)) { _ in }
@@ -85,7 +85,7 @@ import Testing
         let delta = try #require(remote.calls[1].message)
         #expect(!delta.contains("RULES FOR THIS WHOLE THREAD"))
         #expect(!delta.contains("Is the import job"))
-        #expect(delta.contains(">>> QUESTION [05:30] Them: And did the retry land?"))
+        #expect(delta.contains(">>> QUESTION | [05:30] Them: And did the retry land?"))
         #expect(second.entry.number == 2)
         #expect(!second.entry.startedThread)
 

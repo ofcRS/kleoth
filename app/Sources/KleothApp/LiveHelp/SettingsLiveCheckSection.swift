@@ -58,7 +58,7 @@ struct SettingsLiveCheckSection: View {
         } header: {
             Text("Check that")
         } footer: {
-            captionFooter("Press the shortcut during a recorded meeting and Kleoth sends the call's last minutes (only what no earlier press sent) to ElevenLabs Scribe, then the transcript, the meeting's title, start time, calendar attendees and notes, and your context file over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says as quoted speech, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
+            captionFooter("Press the shortcut during a recorded meeting and Kleoth sends the call's last minutes (only what no earlier press sent) to ElevenLabs Scribe, then the transcript, the meeting's title, start time, calendar attendees and notes, and your context file over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says in the call or wrote in the invite as quoted text, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
         }
         .onAppear(perform: load)
         .onDisappear(perform: commit)
