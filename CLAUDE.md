@@ -508,8 +508,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   remote speech under the user’s name); meetings send the personal dictionary to Scribe and to the summary; placeholder
   summaries ("...", "x") rejected. Verified: tests, read-only re-attribution of the stored library, live Scribe probes
   of keyterms + diarization. Not yet: a real meeting through the new attribution, a listening check; `relabel` was
-  not run on `~/Kleoth` (the user’s call), and the dictionary is still empty on both Macs.
-- Check that (2026-12-03, branch `feature/live-check`, not merged, no version): built + tested; measured Scribe 1 min
+  not run on `~/Kleoth` (the user’s call). The dictionary holds 47 terms on both Macs since 2026-11-26.
+- v0.5.11 (2026-12-03, PR #42), Check that: built + tested; measured Scribe 1 min
   3–4 s / 5 min 10–11 s, t3 start 15–20 s / send 13 s, ssh reuse saves ≈ 2.7 s; one live two-press run through
   `livecheck` on invented audio. Review fixes in (control path length, per-message quote codes, one session per
   meeting, orphaned starts, waiting threads, request ids, lane end, per-hop speech, hotkey only during a meeting).
