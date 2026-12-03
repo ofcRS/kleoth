@@ -23,9 +23,11 @@ public enum LiveCheckPhase: Sendable, Equatable {
 }
 
 /// The press logic (design §3.4), pure: one request in flight per meeting;
-/// a press while it runs brings the card forward instead of sending again; a
-/// press on a card that shows a result dismisses it; a press with no card
-/// asks — or explains why it can't.
+/// a press while it runs brings the card forward instead of sending again;
+/// any other press asks again at once — or explains why it can't — whether
+/// the card is hidden or shows an answer, a failure or a notice. A press
+/// never dismisses the card (first real use: a follow-up cost two presses);
+/// the card closes with its ✕ or its timer.
 public struct LiveCheckMachine: Sendable, Equatable {
     public private(set) var phase: LiveCheckPhase = .hidden
     /// Whether the card is on screen. In flight it can be hidden (✕ cancels,
@@ -51,16 +53,12 @@ public struct LiveCheckMachine: Sendable, Equatable {
 
     /// The hotkey. `problem` = why nothing can be asked right now (not
     /// configured, no ElevenLabs key, no meeting recording), in the
-    /// notice's words; nil = ask.
+    /// notice's words; nil = ask. Asked for every press that isn't in flight,
+    /// card up or not.
     public mutating func press(problem: String?, now: Date = Date()) -> [Effect] {
         if phase.isInFlight {
             cardVisible = true
             return [.show]
-        }
-        if cardVisible {
-            phase = .hidden
-            cardVisible = false
-            return [.hide]
         }
         if let problem {
             phase = .notice(problem)
