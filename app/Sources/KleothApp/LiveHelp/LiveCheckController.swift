@@ -109,6 +109,8 @@ final class LiveCheckController: ObservableObject {
 
     /// One stored value (`LiveCheckSettings.Key`), then everything re-read.
     func set(_ value: String, for key: String) {
+        // A demo launch writes nothing (demo-mode design): the toggle stays off.
+        guard !DemoMode.isOn else { return }
         _ = Keychain.set(value, key)
         reload()
     }
@@ -116,6 +118,7 @@ final class LiveCheckController: ObservableObject {
     /// The Test button: ssh, `t3` and the project, nothing started. Reports
     /// the round trip, or the exact error.
     func test() {
+        guard !DemoMode.isOn else { return }
         testTask?.cancel()
         let settings = self.settings
         if let problem = settings.configurationProblem {

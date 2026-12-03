@@ -214,6 +214,9 @@ final class DemoDirector {
             // Inert in demo mode: never creates Sparkle's updater, so General's Updates row
             // draws without a check or any network.
             .environmentObject(UpdaterController.sharedInstance())
+            // Never started in demo mode (no hotkey, nothing sent); the Meetings page
+            // shows its toggle off (`AppConfig` clears the settings on a demo launch).
+            .environmentObject(LiveCheckController.sharedInstance())
         return present(root, size: CGSize(width: 780, height: 560), title: "Settings")
     }
 
