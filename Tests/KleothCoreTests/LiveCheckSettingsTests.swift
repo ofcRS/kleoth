@@ -53,6 +53,22 @@ import Foundation
         #expect(settings.cardSeconds == 0)
     }
 
+    @Test func keychainValuesOverlayTheConfigAndRoundTrip() {
+        let base = LiveCheckSettings.load(config: [
+            LiveCheckSettings.Key.enabled: "true", LiveCheckSettings.Key.host: "devbox",
+            LiveCheckSettings.Key.windowSeconds: "120",
+        ])
+        #expect(LiveCheckSettings.load(config: base.config) == base)
+        let overlaid = base.overlaid(with: [LiveCheckSettings.Key.enabled: "false", LiveCheckSettings.Key.project: "p1"])
+        #expect(!overlaid.enabled)
+        #expect(overlaid.host == "devbox")
+        #expect(overlaid.project == "p1")
+        #expect(overlaid.windowSeconds == 120)
+        // The app reads it from Settings like every other feature.
+        #expect(Settings.load(config: [LiveCheckSettings.Key.enabled: "true"]).liveCheck.enabled)
+        #expect(!Settings.load(config: [:]).liveCheck.enabled)
+    }
+
     @Test func configurationProblemNamesWhatIsMissing() {
         #expect(LiveCheckSettings().configurationProblem?.contains("SSH host") == true)
         #expect(LiveCheckSettings(host: "devbox").configurationProblem?.contains("T3 project") == true)

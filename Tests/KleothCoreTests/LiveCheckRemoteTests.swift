@@ -10,6 +10,32 @@ import Foundation
 @Suite struct LiveCheckRemoteTests {
     private let project = "11111111-2222-3333-4444-555555555555"
 
+    @Test func controlDirectoryIsPrivateAndRefusesAPlantedLink() throws {
+        // Short on purpose: a socket path must fit 104 bytes.
+        let root = URL(fileURLWithPath: "/tmp/kl-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appendingPathComponent("home")
+        let temporary = root.appendingPathComponent("tmp")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let made = try #require(LiveCheckRemote.controlDirectory(home: home, temporary: temporary))
+        #expect(made.path.hasSuffix("Library/Caches/dev.kleoth.app/ssh"))
+        var info = stat()
+        #expect(lstat(made.path, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o700)
+        // A loosened one is tightened again.
+        chmod(made.path, 0o755)
+        #expect(LiveCheckRemote.controlDirectory(home: home, temporary: temporary) == made)
+        #expect(lstat(made.path, &info) == 0 && info.st_mode & 0o777 == 0o700)
+
+        // A home too long for a socket path falls back; a symlink there is refused.
+        let longHome = root.appendingPathComponent(String(repeating: "h", count: 80))
+        let fallback = temporary.appendingPathComponent("kleoth-ssh-\(getuid())")
+        try FileManager.default.createSymbolicLink(at: fallback, withDestinationURL: root)
+        #expect(LiveCheckRemote.controlDirectory(home: longHome, temporary: temporary) == nil)
+        try FileManager.default.removeItem(at: fallback)
+        #expect(LiveCheckRemote.controlDirectory(home: longHome, temporary: temporary)?.lastPathComponent == "kleoth-ssh-\(getuid())")
+    }
+
     @Test func sendCommandIsExact() throws {
         let command = try LiveCheckRemote.command(for: .send(thread: "mcp:abc-123"))
         #expect(command == "bash -c '\(LiveCheckRemote.execScript)' _ 'thread' 'send' '--wait' '--json' 'mcp:abc-123' '-'")

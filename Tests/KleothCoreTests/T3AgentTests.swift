@@ -102,6 +102,9 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
             stdout: "", stderr: "No T3 Code project matches '0000'. Pass a project id or a path inside a project.\n", status: 1
         )))
         #expect(refused.reason == .refused(detail: "No T3 Code project matches '0000'. Pass a project id or a path inside a project."))
+        // What t3 0.1.11 said to a start without --provider/--model in a project with no default.
+        let noModel = T3Failure.refused(detail: "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
+        #expect(noModel.description.hasSuffix("set the T3 provider and model in Settings → Meetings → Check that."))
 
         let waiting = try #require(await failure(FakeT3Remote(
             stdout: #"{"threadId":"mcp:w","status":"waiting","reply":"Shall I run the migration?","error":null}"#, status: 2
@@ -160,7 +163,13 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
     }
 
     @Test func findThreadMatchesTheCleanTitle() async throws {
-        let list = #"[{"threadId":"mcp:newest","title":"Kleoth: Weekly sync"},{"threadId":"mcp:older","title":"Kleoth: Weekly sync"},{"threadId":"mcp:other","title":"Other"}]"#
+        // Not in creation order, as `t3 thread list --json` prints it.
+        let list = #"""
+        [{"threadId":"mcp:older","title":"Kleoth: Weekly sync","createdAt":"2026-12-01T09:00:00.000Z"},
+         {"threadId":"mcp:other","title":"Other","createdAt":"2026-12-03T10:00:00.000Z"},
+         {"threadId":"mcp:newest","title":"Kleoth: Weekly sync","createdAt":"2026-12-03T09:00:00.000Z"},
+         {"threadId":"bad id;","title":"Kleoth: Weekly sync","createdAt":"2026-12-04T09:00:00.000Z"}]
+        """#
         let agent = T3Agent(remote: FakeT3Remote(stdout: list), host: "devbox")
         #expect(await agent.findThread(project: "p1", title: "Kleoth: Weekly 'sync'", timeout: 30) == "mcp:newest")
         #expect(await agent.findThread(project: "p1", title: "Nothing", timeout: 30) == nil)

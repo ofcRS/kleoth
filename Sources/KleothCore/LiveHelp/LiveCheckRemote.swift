@@ -127,4 +127,39 @@ public enum LiveCheckRemote {
         }
         return nil
     }
+
+    /// The control directory, made private: `~/Library/Caches/dev.kleoth.app/ssh`,
+    /// or `/tmp/kleoth-ssh-<uid>` when the home path is too long for a socket.
+    /// Created with mode 0700; an existing one must be a real directory owned
+    /// by this user (its mode is then set to 0700). nil = no connection
+    /// sharing (every press pays the full handshake, nothing else changes).
+    public static func controlDirectory(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        temporary: URL = URL(fileURLWithPath: "/tmp", isDirectory: true),
+        uid: uid_t = getuid()
+    ) -> URL? {
+        let preferred = home.appendingPathComponent("Library/Caches/dev.kleoth.app/ssh", isDirectory: true)
+        let fallback = temporary.appendingPathComponent("kleoth-ssh-\(uid)", isDirectory: true)
+        for candidate in [preferred, fallback] {
+            guard controlPath(preferred: candidate, fallback: candidate) != nil,
+                  makePrivate(candidate, uid: uid) else { continue }
+            return candidate
+        }
+        return nil
+    }
+
+    static func makePrivate(_ directory: URL, uid: uid_t) -> Bool {
+        let path = directory.path
+        let manager = FileManager.default
+        if (try? manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) == nil {
+            return false
+        }
+        var info = stat()
+        // lstat: a symlink planted at the path is refused, not followed.
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == uid else { return false }
+        if info.st_mode & 0o777 != 0o700 {
+            guard chmod(path, 0o700) == 0 else { return false }
+        }
+        return true
+    }
 }

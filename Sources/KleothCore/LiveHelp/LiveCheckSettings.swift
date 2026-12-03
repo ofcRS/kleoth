@@ -106,6 +106,23 @@ public struct LiveCheckSettings: Sendable, Equatable {
         )
     }
 
+    /// These settings as the flat config they load from.
+    public var config: [String: String] {
+        [
+            Key.enabled: enabled ? "true" : "false",
+            Key.host: host, Key.project: project, Key.provider: provider, Key.model: model,
+            Key.sshOptions: sshOptions, Key.contextFile: contextFile,
+            Key.windowSeconds: String(windowSeconds), Key.cardSeconds: String(cardSeconds),
+            Key.deadlineSeconds: String(deadlineSeconds),
+        ]
+    }
+
+    /// These settings with `values` (the app's Keychain entries) on top:
+    /// a key present there wins, even when empty.
+    public func overlaid(with values: [String: String]) -> LiveCheckSettings {
+        LiveCheckSettings.load(config: config.merging(values) { _, new in new })
+    }
+
     /// Seconds of each lane the capture keeps in memory for this window: the
     /// window plus a margin for the overlap with the previous press and for
     /// the time the transcription takes to start.

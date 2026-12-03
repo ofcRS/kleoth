@@ -146,6 +146,10 @@ public enum T3Failure: Error, Equatable, Sendable, CustomStringConvertible {
         case let .notInstalled(host):
             return "t3 isn't installed on \(host) (looked under ~/.t3/runtime/versions)."
         case let .refused(detail):
+            if detail.contains("no default model") {
+                // t3: "Pass modelSelection: the project has no default model. …"
+                return "This T3 project has no default model: set the T3 provider and model in Settings → Meetings → Check that."
+            }
             return detail.isEmpty ? "t3 refused the request." : detail
         case let .runFailed(detail):
             return detail.isEmpty ? "The agent's run failed." : "The agent's run failed: \(detail)"
@@ -262,13 +266,16 @@ public struct T3Agent: Sendable {
               let array = try? JSONSerialization.jsonObject(with: result.stdout) as? [[String: Any]]
         else { return nil }
         let wanted = LiveCheckValidation.title(title)
-        for thread in array where (thread["title"] as? String) == wanted {
-            if let id = thread["threadId"] as? String ?? thread["id"] as? String,
-               (try? LiveCheckValidation.threadId(id)) != nil {
-                return id
-            }
+        // `thread list` is not in creation order (probed 2026-12-03): the
+        // newest by `createdAt` (ISO 8601, so it sorts as text) wins.
+        let matches = array.compactMap { thread -> (id: String, created: String)? in
+            guard (thread["title"] as? String) == wanted,
+                  let id = thread["threadId"] as? String ?? thread["id"] as? String,
+                  (try? LiveCheckValidation.threadId(id)) != nil
+            else { return nil }
+            return (id, thread["createdAt"] as? String ?? "")
         }
-        return nil
+        return matches.max { $0.created < $1.created }?.id
     }
 
     // MARK: - Exit codes

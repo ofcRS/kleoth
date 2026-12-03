@@ -31,6 +31,38 @@ public final class LiveTail: @unchecked Sendable {
         max(mic.cursorSeconds, system.cursorSeconds)
     }
 
+    /// The `livecheck` probe's way in: two lane files fed through the same
+    /// feeders a recording uses, in tap-sized buffers, as fast as they
+    /// decode, up to `through` seconds (nil = the whole file). Each file's
+    /// first sample lands at 0 on the session clock.
+    public static func replay(mic: URL?, system: URL?, seconds: Int, through: Double? = nil) throws -> LiveTail {
+        let tail = LiveTail(seconds: seconds)
+        var inputs: [(AVAudioFile, LaneTailFeeder)] = []
+        // Every feeder before any feeding: each moves its lane up to the clock.
+        for (url, lane) in [(mic, tail.mic), (system, tail.system)] {
+            guard let url else { continue }
+            let file = try AVAudioFile(forReading: url)
+            guard let feeder = lane.makeFeeder(for: file.processingFormat, bufferSize: 4096) else {
+                throw ChannelAudio.AudioError.formatUnavailable
+            }
+            inputs.append((file, feeder))
+        }
+        for (file, feeder) in inputs {
+            let format = file.processingFormat
+            let limit = through.map { AVAudioFramePosition($0 * format.sampleRate) } ?? file.length
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else {
+                throw ChannelAudio.AudioError.bufferAllocationFailed
+            }
+            while file.framePosition < min(limit, file.length) {
+                let frames = AVAudioFrameCount(min(4096, min(limit, file.length) - file.framePosition))
+                try file.read(into: buffer, frameCount: frames)
+                guard buffer.frameLength > 0 else { break }
+                feeder.feed(buffer)
+            }
+        }
+        return tail
+    }
+
     /// Both lanes over `[from, to)` on the session clock. Positions a lane
     /// never wrote (or has already let go of) are silence.
     public func snapshot(from: Double, to: Double) -> LiveTailSnapshot {
