@@ -96,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // no delegate; the controller refuses in demo mode too). Created here if `KleothApp`
         // has not made it yet.
         MainActor.assumeIsolated { UpdaterController.sharedInstance().start() }
+        // "Check that" (live-check design): its hotkey, only while the feature is on,
+        // and the meeting follower. After the recording controller exists.
+        MainActor.assumeIsolated { LiveCheckController.sharedInstance().start() }
 
         // Neither Accessibility trust nor Screen Recording has a change
         // notification: re-check whenever the user comes back from System

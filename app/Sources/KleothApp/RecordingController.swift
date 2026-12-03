@@ -407,6 +407,33 @@ public final class RecordingController: ObservableObject {
         return CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint)
     }
 
+    // MARK: - Check that (live-check design §3.2–§3.3)
+
+    /// What "Check that" may read about the meeting that is recording: its
+    /// folder, its tail, when it started, where it happens, and its calendar
+    /// event (only with access already given; never a request).
+    struct LiveMeetingFacts {
+        var directory: URL
+        var startedAt: Date
+        var tail: LiveTail?
+        var context: MeetingContext
+        var calendar: CalendarLookup.Info?
+    }
+
+    /// nil when no meeting records. `tail` is nil when the meeting started
+    /// with the feature off.
+    func liveMeetingFacts() -> LiveMeetingFacts? {
+        guard isRecording, #available(macOS 14.4, *),
+              let recorder = recorderBox as? Recorder,
+              let directory = activeRecordingDir, let startedAt = activeRecordingStartedAt
+        else { return nil }
+        let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
+        return LiveMeetingFacts(
+            directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
+            calendar: calendarMeetingInfo(at: startedAt, serviceHint: context.service)
+        )
+    }
+
     /// Calendar naming for a meeting that has no stop-time naming: a folder
     /// recorded before `stop()` wrote `meta.json` for every meeting (or whose
     /// write failed), or one whose stored title is still a placeholder (the
@@ -858,7 +885,11 @@ public final class RecordingController: ObservableObject {
         do {
             let dir = try makeSessionDirectory()
             let recorder = Recorder()
-            recorder.inputDeviceId = AppConfig.settings().inputDeviceId
+            let current = AppConfig.settings()
+            recorder.inputDeviceId = current.inputDeviceId
+            // "Check that": the in-memory tail of both lanes, only with the
+            // feature on (live-check design §3.2). Freed by the recorder's stop.
+            recorder.liveTailSeconds = current.liveCheck.enabled ? current.liveCheck.tailSeconds : nil
             try recorder.start(outputDir: dir)
             let since = Date()
             recorderBox = recorder

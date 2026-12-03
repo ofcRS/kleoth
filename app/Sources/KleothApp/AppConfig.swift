@@ -132,6 +132,13 @@ enum AppConfig {
         if let ignored = Keychain.get(Keychain.Account.meetingDetectionIgnored), !ignored.isEmpty {
             merged.meetingDetectionIgnored = MeetingDetectionIgnored.parse(ignored)
         }
+        // "Check that": the same strict "true" opt-in; every key is stored under
+        // its own `live_check_*` name, and a stored one wins over config.json.
+        var liveCheck: [String: String] = [:]
+        for key in LiveCheckSettings.Key.all {
+            if let value = Keychain.get(key) { liveCheck[key] = value }
+        }
+        if !liveCheck.isEmpty { merged.liveCheck = merged.liveCheck.overlaid(with: liveCheck) }
         merged.defaultModel = ModelCatalog.migrating(merged.defaultModel)
         // Chains `ModelCatalog.migrating` and the retired polish defaults
         // (`DictationDefaults.retiredPolishModels`).
@@ -146,6 +153,7 @@ enum AppConfig {
             merged.autoTranscribe = false
             merged.coverSettings = CoverSettings()
             merged.meetingDetection = false      // no controller runs on a demo launch anyway
+            merged.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
         }
         return merged
     }

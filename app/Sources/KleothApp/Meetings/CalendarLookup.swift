@@ -18,6 +18,10 @@ enum CalendarLookup {
         var otherAttendees: Int
         var start: Date
         var end: Date
+        /// The event's notes, as the organizer wrote them (agenda, links). Read
+        /// only by "Check that" (live-check design §3.3), which quotes them to
+        /// the user's own agent; nil when empty. Never stored or logged.
+        var notes: String? = nil
     }
 
     /// Full access to events already given. A class-level status read: no
@@ -48,7 +52,8 @@ enum CalendarLookup {
             title: title,
             participants: CalendarParticipants.names(attendees: attendees, organizer: organizer),
             otherAttendees: CalendarParticipants.otherAttendeeCount(attendees: attendees, organizer: organizer),
-            start: event.startDate, end: event.endDate
+            start: event.startDate, end: event.endDate,
+            notes: event.notes.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         )
     }
 

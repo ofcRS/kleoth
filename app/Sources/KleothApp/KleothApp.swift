@@ -30,6 +30,9 @@ struct KleothApp: App {
     /// In-app updates (Sparkle). The popover and Settings read it; `applicationDidFinishLaunching`
     /// starts it, and whichever of the two asks first creates the one instance.
     @StateObject private var updates = UpdaterController.sharedInstance()
+    /// "Check that" (live-check design). Injected into Settings ONLY; started by
+    /// `applicationDidFinishLaunching`; whichever asks first creates the one instance.
+    @StateObject private var liveCheck = LiveCheckController.sharedInstance()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -99,6 +102,7 @@ struct KleothApp: App {
                 .environmentObject(covers)
                 .environmentObject(detection)
                 .environmentObject(updates)
+                .environmentObject(liveCheck)
         }
         // The app menu exists while a window makes Kleoth a regular app (History, Settings):
         // "Check for Updates…" sits under "About Kleoth", where Mac apps keep it.
