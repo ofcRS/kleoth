@@ -134,6 +134,8 @@ enum AppConfig {
         }
         // "Check that": the same strict "true" opt-in; every key is stored under
         // its own `live_check_*` name, and a stored one wins over config.json.
+        // A cleared field is deleted (`Keychain.set("")`), so config.json's
+        // value comes back, as for the keys above.
         var liveCheck: [String: String] = [:]
         for key in LiveCheckSettings.Key.all {
             if let value = Keychain.get(key) { liveCheck[key] = value }

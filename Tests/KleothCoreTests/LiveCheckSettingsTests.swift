@@ -64,6 +64,11 @@ import Foundation
         #expect(overlaid.host == "devbox")
         #expect(overlaid.project == "p1")
         #expect(overlaid.windowSeconds == 120)
+        // A cleared field is unset, as in every other Settings section: the
+        // config.json value shows again (the Keychain deletes an empty one anyway).
+        let cleared = base.overlaid(with: [LiveCheckSettings.Key.host: "", LiveCheckSettings.Key.windowSeconds: " "])
+        #expect(cleared.host == "devbox")
+        #expect(cleared.windowSeconds == 120)
         // The app reads it from Settings like every other feature.
         #expect(Settings.load(config: [LiveCheckSettings.Key.enabled: "true"]).liveCheck.enabled)
         #expect(!Settings.load(config: [:]).liveCheck.enabled)

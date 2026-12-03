@@ -117,10 +117,14 @@ public struct LiveCheckSettings: Sendable, Equatable {
         ]
     }
 
-    /// These settings with `values` (the app's Keychain entries) on top:
-    /// a key present there wins, even when empty.
+    /// These settings with `values` (the app's Keychain entries) on top: a
+    /// non-empty value there wins. An empty one is unset, as in every other
+    /// Settings section (the Keychain deletes a cleared field anyway), so
+    /// clearing a field brings back the `config.json` value, which Settings
+    /// then shows.
     public func overlaid(with values: [String: String]) -> LiveCheckSettings {
-        LiveCheckSettings.load(config: config.merging(values) { _, new in new })
+        let set = values.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return LiveCheckSettings.load(config: config.merging(set) { _, new in new })
     }
 
     /// What a meeting's T3 thread is bound to (design §3.1): the machine, the
