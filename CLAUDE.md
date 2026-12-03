@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (964 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (966 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -296,7 +296,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   user's T3 Code agent over ssh: the first press `thread start --wait --json`, later ones `thread send`. One session
   per meeting folder; the thread belongs to host/project/provider/model/ssh options only (a change = a new
   "… (2)" thread; window, deadline, card time, context file are read per press); presses run one at a time; request
-  ids keep a closed request's late result out of the next card. Closing kills ssh, NOT the run on the VM: a start
+  ids keep a closed request's late result out of the next card. A press in flight only brings the card forward; any
+  other press asks again at once (over an answer, a failure, a notice): a press NEVER hides the card, only ✕ or its
+  timer (a follow-up cost two presses). Closing kills ssh, NOT the run on the VM: a start
   whose id never came back is looked up by exact title + `createdAt` ≥ meeting start − 60 s at the next start and
   continued. Exit 2 (the agent asks the user) = no Retry, the thread is left to the user, the next press starts a
   new one. Message on stdin only; the remote string is `bash -c '<script>' _ '<arg>'…` with every value validated

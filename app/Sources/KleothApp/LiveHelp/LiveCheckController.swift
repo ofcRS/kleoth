@@ -213,11 +213,13 @@ final class LiveCheckController: ObservableObject {
 
     // MARK: - Presses
 
-    /// The hotkey: start a check, focus the one in flight, or dismiss the card.
+    /// The hotkey: focus the check in flight, or start a new one at once,
+    /// whatever the card shows (an answer, a failure, a notice). Never
+    /// dismisses: the card closes with its ✕ or its timer.
     func press() {
         guard settings.enabled else { return }
         // The cheap checks only; the session is made when the press starts one.
-        let problem = machine.phase.isInFlight || machine.cardVisible ? nil : pressProblem()
+        let problem = machine.phase.isInFlight ? nil : pressProblem()
         perform(machine.press(problem: problem))
     }
 
@@ -283,6 +285,10 @@ final class LiveCheckController: ObservableObject {
 
     private func showCard() {
         card.show()
+        // The phase may have just changed under a card already up (a press over
+        // an answer turns it to "Transcribing…" in place): re-measured once the
+        // new phase has reached the view.
+        card.refresh()
         scheduleExpiry()
     }
 

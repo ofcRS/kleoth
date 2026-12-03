@@ -117,9 +117,15 @@ import Foundation
         var machine = LiveCheckMachine()
         #expect(machine.press(problem: "No meeting is recording.") == [.show])
         #expect(machine.phase == .notice("No meeting is recording."))
-        // The second press dismisses it.
-        #expect(machine.press(problem: "No meeting is recording.") == [.hide])
-        #expect(machine.phase == .hidden)
+        #expect(machine.requestId == 0)
+        // A second press never dismisses: it says why again, still sending nothing.
+        #expect(machine.press(problem: "No meeting is recording.") == [.show])
+        #expect(machine.phase == .notice("No meeting is recording."))
+        #expect(machine.cardVisible)
+        #expect(machine.requestId == 0)
+        // Once the problem is gone, a press over the notice asks at once.
+        #expect(machine.press(problem: nil) == [.start, .show])
+        #expect(machine.phase.isInFlight)
     }
 
     @Test func oneRequestAtATime() {
@@ -132,10 +138,56 @@ import Foundation
         #expect(machine.requestId == request)
         #expect(machine.asking(request: request, now: now) == true)
         #expect(machine.press(problem: nil) == [.show])
+        #expect(machine.requestId == request)
         #expect(machine.answered(LiveCheckAnswer(reply: "Say: Done."), request: request) == true)
         #expect(machine.phase == .answered(LiveCheckAnswer(reply: "Say: Done.")))
-        #expect(machine.press(problem: nil) == [.hide])          // dismiss
-        #expect(machine.press(problem: nil).contains(.start))   // the next press asks again
+    }
+
+    /// A follow-up is one press: over an answer, a failure (the agent waiting
+    /// for the user included) or a notice, a press asks again at once. The
+    /// card closes only with its ✕ or its timer.
+    @Test func aPressOverAnyResultAsksAgainAtOnce() {
+        let later = Date(timeIntervalSince1970: 200)
+        let results: [(String, (inout LiveCheckMachine, Int) -> Void)] = [
+            ("answer", { machine, id in _ = machine.answered(LiveCheckAnswer(reply: "Say: 42."), request: id) }),
+            ("retryable failure", { machine, id in _ = machine.failed("Couldn't reach devbox over SSH.", canRetry: true, request: id) }),
+            ("agent waiting", { machine, id in _ = machine.failed("The agent asks you in T3 Code: …", canRetry: false, request: id) }),
+        ]
+        for (name, land) in results {
+            var machine = LiveCheckMachine()
+            _ = machine.press(problem: nil)
+            let first = machine.requestId
+            land(&machine, first)
+            #expect(!machine.phase.isInFlight, "\(name)")
+            #expect(machine.cardVisible, "\(name)")
+            #expect(machine.press(problem: nil, now: later) == [.start, .show], "\(name)")
+            #expect(machine.phase == .transcribing(since: later), "\(name)")
+            #expect(machine.cardVisible, "\(name)")
+            #expect(machine.requestId != first, "\(name)")
+        }
+        // A press with the card closed (✕) asks too.
+        var closed = LiveCheckMachine()
+        _ = closed.press(problem: nil)
+        _ = closed.answered(LiveCheckAnswer(reply: "Say: 42."), request: closed.requestId)
+        #expect(closed.close() == [.hide])
+        #expect(closed.press(problem: nil) == [.start, .show])
+        // A press over an answer when something now blocks asking: the notice replaces it.
+        var blocked = LiveCheckMachine()
+        _ = blocked.press(problem: nil)
+        _ = blocked.answered(LiveCheckAnswer(reply: "Say: 42."), request: blocked.requestId)
+        #expect(blocked.press(problem: "No meeting is recording.") == [.show])
+        #expect(blocked.phase == .notice("No meeting is recording."))
+    }
+
+    @Test func noPressEverHidesTheCard() {
+        var machine = LiveCheckMachine()
+        for step in 0..<12 {
+            let problem: String? = step % 3 == 2 ? "No meeting is recording." : nil
+            #expect(!machine.press(problem: problem).contains(.hide))
+            if machine.phase.isInFlight, step % 2 == 1 {
+                _ = machine.answered(LiveCheckAnswer(reply: "Say: \(step)."), request: machine.requestId)
+            }
+        }
     }
 
     @Test func closeCancelsInFlightAndLateResultsAreIgnored() {
