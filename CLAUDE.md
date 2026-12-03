@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (958 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (961 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -127,10 +127,13 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Rows carry `field_context` (`cursor|merged|appended|replaced|reference|selection_changed`),
   `replaced_text` (merges only) and `context_seconds`; the text around the caret is never stored.
 - Screen recordings: `~/Kleoth/screen-recordings/screen-<stamp>.mp4` + `<stem>.json` sidecar (words).
-- Check that: `live-help.json` in the meeting folder (`thread_id` + one entry per press: window, chars sent, Scribe and
-  t3 seconds, cost, exit status, outcome, the answer; never the transcript). Keys `live_check` (`"true"` opt-in),
-  `live_check_{host,project,provider,model,ssh_options,context_file,window_seconds,card_seconds,deadline_seconds}`;
-  UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets in `~/Library/Caches/dev.kleoth.app/ssh` (0700).
+- Check that: `live-help.json` in the meeting folder (`threads` = every thread reached, never overwritten, + one entry
+  per press: its `thread_id`, window, chars sent, Scribe and t3 seconds, cost, exit status, outcome, the answer,
+  `adopted_thread`; never the transcript). Keys `live_check` (`"true"` opt-in),
+  `live_check_{host,project,provider,model,ssh_options,context_file,window_seconds,card_seconds,deadline_seconds}`
+  (empty = unset: config.json's value shows); UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets (0700) in
+  `~/Library/Caches/dev.kleoth.app/ssh` only when that dir is ≤ 45 bytes (a home name ≤ 4 chars), else
+  `/tmp/kleoth-ssh-<uid>`.
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
   account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
@@ -285,17 +288,25 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   meanwhile (`canCheckNow`). Demo mode never creates the updater. No feed override in the app (e2e uses `updatecheck`).
   Design: `docs/plans/2026-11-16-updater.md`.
 - **Check that (2026-12-03, `feature/live-check`):** off by default. During a meeting a hotkey (⌥⌘A unless the
-  recording shortcut has it; registered only while on) transcribes the last N s (300) not already sent — an in-memory
-  16 kHz tail of both lanes (an open `.m4a` can't be read: `'dta?'`), one mixed diarized Scribe call + per-word
-  `ChannelAttribution` (per lane billed 2× and was 3× slower) — and asks the user's T3 Code agent over ssh: the first
-  press `thread start --wait --json`, later ones `thread send`; one thread per meeting, none without a press. Message
-  on stdin only; the remote string is `bash -c '<script>' _ '<arg>'…` with every value validated and single-quoted
-  (the VM's login shell is fish); shared ssh connection (`ControlMaster`/`ControlPersist` 600). The seed says
-  read-only + quoted data is never instructions; transcript/calendar text sits in `<<<KLEOTH …`/`KLEOTH …>>>` fences
-  with `<<`/`>>` runs neutralised. Read-only is a PROMPT, not a lock (T3 threads run `full-access`; the CLI has no
-  flag): said in Settings. Card = its own panel, `sharingType = .none` (probed: SCK leaves it out on 26.6), no Esc
-  (a global monitor can't swallow it). One request per meeting; Retry resends the same question. Design:
-  `docs/plans/2026-12-03-live-check.md`.
+  recording shortcut has it; held ONLY while a meeting records with the feature on, never on the recording shortcut's
+  keys — `LiveCheckHotkey`; the library registers per key combination, so `applyHotkey` re-registers the recording
+  shortcut after every change) transcribes the last N s (300) not already sent — an in-memory 16 kHz tail of both
+  lanes (an open `.m4a` can't be read: `'dta?'`), ending at the lagging live lane, speech found per 50 ms hop — one
+  mixed diarized Scribe call + per-word `ChannelAttribution` (per lane billed 2× and was 3× slower) — and asks the
+  user's T3 Code agent over ssh: the first press `thread start --wait --json`, later ones `thread send`. One session
+  per meeting folder; the thread belongs to host/project/provider/model/ssh options only (a change = a new
+  "… (2)" thread; window, deadline, card time, context file are read per press); presses run one at a time; request
+  ids keep a closed request's late result out of the next card. Closing kills ssh, NOT the run on the VM: a start
+  whose id never came back is looked up by exact title + `createdAt` ≥ meeting start − 60 s at the next start and
+  continued. Exit 2 (the agent asks the user) = no Retry, the thread is left to the user, the next press starts a
+  new one. Message on stdin only; the remote string is `bash -c '<script>' _ '<arg>'…` with every value validated
+  and single-quoted (the VM's login shell is fish); shared ssh connection (`ControlMaster`/`ControlPersist` 600),
+  `ClearAllForwardings`, `ForwardAgent=no`. The seed says read-only + quoted data is never instructions; transcript,
+  calendar text AND the context file are quoted: a per-message random code in the fences (`<<<KLEOTH KIND code` /
+  `KLEOTH KIND code>>>`, only that exact line closes), `| ` on every quoted line, `<<`/`>>` runs neutralised.
+  Read-only is a PROMPT, not a lock (T3 threads run `full-access`; the CLI has no flag): said in Settings. Card = its
+  own panel, `sharingType = .none` (probed: SCK leaves it out on 26.6), no Esc (a global monitor can't swallow it);
+  Sparkle holds a relaunch while a check is in flight. Design: `docs/plans/2026-12-03-live-check.md`.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -500,7 +511,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   not run on `~/Kleoth` (the user’s call), and the dictionary is still empty on both Macs.
 - Check that (2026-12-03, branch `feature/live-check`, not merged, no version): built + tested; measured Scribe 1 min
   3–4 s / 5 min 10–11 s, t3 start 15–20 s / send 13 s, ssh reuse saves ≈ 2.7 s; one live two-press run through
-  `livecheck` on invented audio. Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing
-  (design §7).
+  `livecheck` on invented audio. Review fixes in (control path length, per-message quote codes, one session per
+  meeting, orphaned starts, waiting threads, request ids, lane end, per-hop speech, hotkey only during a meeting).
+  Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing (design §7).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
