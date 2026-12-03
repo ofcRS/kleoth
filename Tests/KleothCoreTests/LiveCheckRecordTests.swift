@@ -10,34 +10,44 @@ import Foundation
         return dir
     }
 
-    private func entry(_ number: Int, outcome: String = "answered") -> LiveCheckEntry {
+    private func entry(_ number: Int, outcome: String = "answered", thread: String? = "mcp:t1") -> LiveCheckEntry {
         LiveCheckEntry(
             askedAt: "2026-12-03T14:05:00+01:00", number: number, windowStart: 0, windowEnd: 300, newFrom: 0,
             audioSeconds: 300, transcriptionCost: LiveCheckRecordStore.cost(audioSeconds: 300), transcriptionSeconds: 4.2,
             charactersSent: 4_000, agentSeconds: 13.1, exitStatus: 0, outcome: outcome, error: nil,
-            answer: "Say: Done.", startedThread: number == 1, isRetry: false
+            answer: "Say: Done.", startedThread: number == 1, isRetry: false, threadId: thread
         )
     }
 
-    @Test func appendsAndKeepsTheThread() throws {
+    @Test func appendsAndListsEveryThreadNeverOverwritingOne() throws {
         let dir = try meetingDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = LiveCheckRecordStore(meetingDir: dir)
-        try store.append(entry(1), threadId: "mcp:t1")
-        try store.append(entry(2), threadId: nil)
+        try store.append(entry(1))
+        try store.append(entry(2, outcome: "unreachable", thread: nil))
+        try store.append(entry(3))
+        // The connection changed: a second thread joins the list.
+        try store.append(entry(1, thread: "mcp:t2"))
         let log = try #require(store.load())
-        #expect(log.threadId == "mcp:t1")
-        #expect(log.checks.map(\.number) == [1, 2])
+        #expect(log.threads == ["mcp:t1", "mcp:t2"])
+        #expect(log.checks.map(\.number) == [1, 2, 3, 1])
+        #expect(log.checks.map(\.threadId) == ["mcp:t1", nil, "mcp:t1", "mcp:t2"])
         #expect(log.checks[0] == entry(1))
+        // A file without the list (or the checks) still reads.
+        try #"{"checks":[]}"#.write(to: store.url, atomically: true, encoding: .utf8)
+        #expect(store.load() == LiveCheckLog())
     }
 
     @Test func storedKeysAreSnakeCase() throws {
         let dir = try meetingDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = LiveCheckRecordStore(meetingDir: dir)
-        try store.append(entry(1), threadId: "mcp:t1")
+        var adopted = entry(1)
+        adopted.adoptedThread = true
+        try store.append(adopted)
         let text = try String(contentsOf: store.url, encoding: .utf8)
-        for key in ["\"thread_id\"", "\"asked_at\"", "\"window_start\"", "\"window_end\"", "\"new_from\"", "\"characters_sent\"",
+        for key in ["\"threads\"", "\"thread_id\"", "\"adopted_thread\"", "\"asked_at\"", "\"window_start\"", "\"window_end\"",
+                    "\"new_from\"", "\"characters_sent\"",
                     "\"transcription_seconds\"", "\"agent_seconds\"", "\"exit_status\"", "\"transcription_cost\"",
                     "\"started_thread\"", "\"is_retry\"", "\"audio_seconds\""] {
             #expect(text.contains(key), "missing \(key)")
@@ -50,7 +60,7 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = LiveCheckRecordStore(meetingDir: dir)
         try "not json".write(to: store.url, atomically: true, encoding: .utf8)
-        try store.append(entry(1), threadId: "mcp:t1")
+        try store.append(entry(1))
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         #expect(names.contains { $0.hasPrefix("live-help.unreadable-") })
         #expect(store.load()?.checks.count == 1)

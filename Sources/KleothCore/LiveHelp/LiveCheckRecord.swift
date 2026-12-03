@@ -5,13 +5,22 @@ import Foundation
 /// Stored snake_case through `convert{To,From}SnakeCase`, so no stored
 /// property name holds an acronym.
 public struct LiveCheckLog: Codable, Sendable, Equatable {
-    /// The meeting's T3 thread, once a press started it.
-    public var threadId: String?
+    /// Every T3 thread this meeting's checks reached, oldest first. Usually
+    /// one; a new one is added (never written over) when the connection
+    /// settings changed mid-meeting or the agent stopped to ask the user
+    /// something (design §3.4).
+    public var threads: [String]
     public var checks: [LiveCheckEntry]
 
-    public init(threadId: String? = nil, checks: [LiveCheckEntry] = []) {
-        self.threadId = threadId
+    public init(threads: [String] = [], checks: [LiveCheckEntry] = []) {
+        self.threads = threads
         self.checks = checks
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        threads = try container.decodeIfPresent([String].self, forKey: .threads) ?? []
+        checks = try container.decodeIfPresent([LiveCheckEntry].self, forKey: .checks) ?? []
     }
 }
 
@@ -36,7 +45,9 @@ public struct LiveCheckEntry: Codable, Sendable, Equatable {
     public var agentSeconds: Double?
     /// ssh's exit status (t3's, passed through); nil when nothing ran.
     public var exitStatus: Int?
-    /// `answered`, `failed` or `cancelled`.
+    /// `answered`, `cancelled`, or why not: `transcription_failed`,
+    /// `unreachable`, `not_installed`, `refused`, `run_failed`, `waiting`,
+    /// `unreadable`, `timed_out`.
     public var outcome: String
     public var error: String?
     /// The agent's reply, whole.
@@ -45,13 +56,20 @@ public struct LiveCheckEntry: Codable, Sendable, Equatable {
     public var startedThread: Bool
     /// A Retry of the previous press.
     public var isRetry: Bool
+    /// The thread this press went to, when it reached one.
+    public var threadId: String?
+    /// The thread was found by its title (`thread list`) after a start whose
+    /// id never came back (closed, or past the deadline).
+    public var adoptedThread: Bool?
 
     public init(
         askedAt: String, number: Int, windowStart: Double, windowEnd: Double, newFrom: Double,
         audioSeconds: Double, transcriptionCost: Double?, transcriptionSeconds: Double?, charactersSent: Int,
         agentSeconds: Double?, exitStatus: Int?, outcome: String, error: String?, answer: String?,
-        startedThread: Bool, isRetry: Bool
+        startedThread: Bool, isRetry: Bool, threadId: String? = nil, adoptedThread: Bool? = nil
     ) {
+        self.threadId = threadId
+        self.adoptedThread = adoptedThread
         self.askedAt = askedAt
         self.number = number
         self.windowStart = windowStart
@@ -86,8 +104,8 @@ public struct LiveCheckRecordStore: Sendable {
         return try? Self.decoder.decode(LiveCheckLog.self, from: data)
     }
 
-    /// Adds `entry` and, when given, the thread id.
-    public func append(_ entry: LiveCheckEntry, threadId: String?) throws {
+    /// Adds `entry`, and its thread to `threads` when it is a new one.
+    public func append(_ entry: LiveCheckEntry) throws {
         var log: LiveCheckLog
         if FileManager.default.fileExists(atPath: url.path) {
             if let existing = load() {
@@ -101,7 +119,7 @@ public struct LiveCheckRecordStore: Sendable {
         } else {
             log = LiveCheckLog()
         }
-        if let threadId { log.threadId = threadId }
+        if let thread = entry.threadId, !log.threads.contains(thread) { log.threads.append(thread) }
         log.checks.append(entry)
         let data = try Self.encoder.encode(log)
         try data.write(to: url, options: .atomic)

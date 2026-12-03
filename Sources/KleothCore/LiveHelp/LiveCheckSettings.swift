@@ -123,6 +123,22 @@ public struct LiveCheckSettings: Sendable, Equatable {
         LiveCheckSettings.load(config: config.merging(values) { _, new in new })
     }
 
+    /// What a meeting's T3 thread is bound to (design §3.1): the machine, the
+    /// project, the model and how ssh reaches it. A change mid-meeting starts
+    /// a new thread; the window, deadline, card time and context file are
+    /// read afresh at every press instead.
+    public struct Connection: Sendable, Hashable {
+        public var host: String
+        public var project: String
+        public var provider: String
+        public var model: String
+        public var sshOptions: String
+    }
+
+    public var connection: Connection {
+        Connection(host: host, project: project, provider: provider, model: model, sshOptions: sshOptions)
+    }
+
     /// Seconds of each lane the capture keeps in memory for this window: the
     /// window plus a margin for the overlap with the previous press and for
     /// the time the transcription takes to start.

@@ -53,9 +53,15 @@ final class LiveCheckController: ObservableObject {
 
     private var started = false
     private var hotkeyRegistered = false
+    /// The recording meeting's checks: one per meeting, whatever the
+    /// settings do meanwhile (the session itself moves to a new thread when
+    /// the connection settings change, and reads the rest at each press).
     private var session: LiveCheckSession?
-    /// The meeting folder and settings `session` was made for.
-    private var sessionKey: (directory: URL, settings: LiveCheckSettings)?
+    /// The meeting folder `session` belongs to.
+    private var sessionDirectory: URL?
+    /// The meeting as the last press described it: a Retry after the
+    /// meeting stopped may still need it for a seed.
+    private var lastMeeting: LiveCheckMeeting?
     private var request: Task<Void, Never>?
     private var cardTimer: Task<Void, Never>?
     private var testTask: Task<Void, Never>?
@@ -102,7 +108,8 @@ final class LiveCheckController: ObservableObject {
     private func meetingStarted() {
         if machine.phase.isInFlight || machine.cardVisible { perform(machine.close()) }
         session = nil
-        sessionKey = nil
+        sessionDirectory = nil
+        lastMeeting = nil
     }
 
     // MARK: - Settings
@@ -168,7 +175,9 @@ final class LiveCheckController: ObservableObject {
         guard case .failed(_, true) = machine.phase else { return }
         Task { [weak self] in
             guard let self else { return }
-            let resend = await self.session?.hasPendingQuestion ?? false
+            // Settings that moved the meeting to another thread make the
+            // question a new check (transcribed again), not a resend.
+            let resend = await self.session?.canResend(on: self.settings.connection) ?? false
             self.perform(self.machine.retry(asking: resend), retrying: resend)
         }
     }
@@ -247,9 +256,10 @@ final class LiveCheckController: ObservableObject {
     private func begin(retrying: Bool) {
         request?.cancel()
         let session: LiveCheckSession
+        let press: LiveCheckSession.Press
         let source: LiveCheckSession.Source?
         do {
-            (session, source) = try prepare(needsSource: !retrying)
+            (session, press, source) = try prepare(needsSource: !retrying)
         } catch {
             finish(failure: String(describing: error), canRetry: false)
             return
@@ -263,9 +273,9 @@ final class LiveCheckController: ObservableObject {
             do {
                 let outcome: LiveCheckSession.Outcome
                 if let source {
-                    outcome = try await session.check(source, stage: stage)
+                    outcome = try await session.check(source, press: press, stage: stage)
                 } else {
-                    outcome = try await session.retry(stage: stage)
+                    outcome = try await session.retry(press: press, stage: stage)
                 }
                 Self.log.info("check \(outcome.entry.number): answered, scribe \(outcome.entry.transcriptionSeconds ?? 0, privacy: .public) s, t3 \(outcome.entry.agentSeconds ?? 0, privacy: .public) s")
                 self?.finish(answer: outcome.answer)
@@ -300,24 +310,26 @@ final class LiveCheckController: ObservableObject {
         cardTimer?.cancel()
     }
 
-    /// The meeting's session (made on its first press, kept while the meeting
-    /// and the settings stay the same) and, for a new check, the tail with
-    /// the transcriber.
-    private func prepare(needsSource: Bool) throws -> (LiveCheckSession, LiveCheckSession.Source?) {
+    /// The meeting's session (made on its first press, kept for the whole
+    /// meeting), this press's settings, meeting facts (the context file read
+    /// now) and agent, and, for a new check, the tail with the transcriber.
+    private func prepare(needsSource: Bool) throws -> (LiveCheckSession, LiveCheckSession.Press, LiveCheckSession.Source?) {
         guard let facts = RecordingController.shared?.liveMeetingFacts() else {
-            if !needsSource, let session { return (session, nil) }   // a retry after the meeting stopped
+            // A retry after the meeting stopped: the same session, the last press's meeting.
+            if !needsSource, let session, let lastMeeting {
+                return (session, LiveCheckSession.Press(settings: settings, meeting: lastMeeting, agent: try makeAgent(settings)), nil)
+            }
             throw LiveCheckError("No meeting is recording.")
         }
-        if session == nil || sessionKey?.directory != facts.directory || sessionKey?.settings != settings {
-            session = LiveCheckSession(
-                configuration: .init(settings: settings, meeting: meeting(facts), threadTitle: threadTitle(facts)),
-                agent: try makeAgent(settings),
-                meetingDir: facts.directory
-            )
-            sessionKey = (facts.directory, settings)
+        if session == nil || sessionDirectory != facts.directory {
+            session = LiveCheckSession(threadName: meetingName(facts), startedAt: facts.startedAt, meetingDir: facts.directory)
+            sessionDirectory = facts.directory
         }
         guard let session else { throw LiveCheckError("No session.") }
-        guard needsSource else { return (session, nil) }
+        let meeting = meeting(facts)
+        lastMeeting = meeting
+        let press = LiveCheckSession.Press(settings: settings, meeting: meeting, agent: try makeAgent(settings))
+        guard needsSource else { return (session, press, nil) }
         guard let tail = facts.tail else {
             throw LiveCheckError("This meeting started before Check that was turned on.")
         }
@@ -329,7 +341,7 @@ final class LiveCheckController: ObservableObject {
             keyterms: AppConfig.dictionaryStore.sentTerms(),
             attribution: .mixed
         )
-        return (session, .tail(tail, transcriber))
+        return (session, press, .tail(tail, transcriber))
     }
 
     private func makeAgent(_ settings: LiveCheckSettings) throws -> T3Agent {
@@ -363,13 +375,6 @@ final class LiveCheckController: ObservableObject {
             contextFileText: file?.text,
             contextFileName: file?.name
         )
-    }
-
-    private func threadTitle(_ facts: RecordingController.LiveMeetingFacts) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return LiveCheckValidation.title("Kleoth: \(meetingName(facts)) \(formatter.string(from: facts.startedAt))")
     }
 }
 

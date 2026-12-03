@@ -14,7 +14,7 @@ import KleothCore
 //   livecheck (--mic … --system … | --text t.txt) --dry-run [--at 150,343] [--ask "…"]...
 //   livecheck --check --host h --project p [--ssh-options "…"]
 //   livecheck (--mic … --system … | --text t.txt) --host h --project p [--provider p --model m]
-//             [--ssh-options "…"] [--thread id] [--title t] [--context-file f] [--deadline s]
+//             [--ssh-options "…"] [--thread id] [--name n] [--context-file f] [--deadline s]
 //             [--at a,b,…] [--ask "…"]... [--print-message] [--record <dir>]
 //
 // Each `--at` moment (seconds into the files; default: their end) is one
@@ -54,7 +54,7 @@ if flag("--help") || flag("-h") {
                livecheck (--mic … --system … | --text <file>) --dry-run [--at a,b] [--ask "…"]…
                livecheck --check --host <h> --project <p> [--ssh-options "…"]
                livecheck (--mic … --system … | --text <file>) --host <h> --project <p> [--provider p --model m]
-                         [--ssh-options "…"] [--thread <id>] [--title <t>] [--context-file <f>] [--deadline s]
+                         [--ssh-options "…"] [--thread <id>] [--name <n>] [--context-file <f>] [--deadline s]
                          [--window s] [--at a,b,…] [--ask "…"]… [--print-message] [--record <dir>] [--no-dictionary]
         """)
     exit(0)
@@ -81,7 +81,8 @@ if let given = value("--at") {
 }
 let recordDir = value("--record").map(path)
 let threadArgument = value("--thread")
-let title = value("--title") ?? "Kleoth live check probe (throwaway)"
+// The thread title is "Kleoth: <name> yyyy-MM-dd HH:mm", as the app makes it.
+let name = value("--name") ?? "live check probe (throwaway)"
 
 var config: [String: String] = [LiveCheckSettings.Key.enabled: "true"]
 for (flagName, key) in [
@@ -204,7 +205,7 @@ if transcribeOnly {
 // MARK: - Presses
 
 let meeting = LiveCheckMeeting(
-    title: title, startedAt: Date().addingTimeInterval(-fileSeconds), app: "livecheck probe",
+    title: name, startedAt: Date().addingTimeInterval(-fileSeconds), app: "livecheck probe",
     contextFileText: LiveCheckSession.contextFile(settings.contextFile)?.text,
     contextFileName: LiveCheckSession.contextFile(settings.contextFile)?.name
 )
@@ -231,16 +232,14 @@ let agent = makeAgent()
 if let threadArgument {
     do { _ = try LiveCheckValidation.threadId(threadArgument) } catch { fail("\(error)") }
 }
-let session = LiveCheckSession(
-    configuration: .init(settings: settings, meeting: meeting, threadTitle: title),
-    agent: agent, meetingDir: recordDir, threadId: threadArgument
-)
+let session = LiveCheckSession(threadName: name, startedAt: meeting.startedAt, meetingDir: recordDir, threadId: threadArgument)
+let press = LiveCheckSession.Press(settings: settings, meeting: meeting, agent: agent)
 for (index, moment) in presses.enumerated() {
     let started = ContinuousClock.now
     await session.setAppendedLine(index < asks.count ? LiveCheckLine(start: moment, speaker: .you, text: asks[index]) : nil)
     let asking = AskingClock()
     do {
-        let outcome = try await session.check(try source(at: moment)) { stage in
+        let outcome = try await session.check(try source(at: moment), press: press) { stage in
             if stage == .asking { asking.mark() }
         }
         let total = started.duration(to: .now)
