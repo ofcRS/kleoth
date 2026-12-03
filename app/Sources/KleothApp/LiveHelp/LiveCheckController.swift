@@ -50,6 +50,11 @@ final class LiveCheckController: ObservableObject {
     /// The shortcut is the recording shortcut's: never registered, and
     /// Settings says so.
     @Published private(set) var shortcutCollides = false
+    /// The current request has been asking for ``slowAskSeconds``: the card
+    /// says the agent is still looking.
+    @Published private(set) var isSlowAsk = false
+    private var slowAskTask: Task<Void, Never>?
+    static let slowAskSeconds: TimeInterval = 30
 
     /// A request is transcribing or waiting for the agent: the updater holds
     /// its relaunch meanwhile (a Retry can outlive the meeting).
@@ -314,6 +319,7 @@ final class LiveCheckController: ObservableObject {
             return
         }
         Self.log.info("check: \(retrying ? "retry" : "press", privacy: .public)")
+        watchSlowAsk()   // a Retry that resends starts in "asking"
         request = Task { [weak self] in
             let stage: @Sendable (LiveCheckSession.Stage) async -> Void = { stage in
                 guard stage == .asking else { return }
@@ -342,6 +348,26 @@ final class LiveCheckController: ObservableObject {
     private func markAsking(request id: Int) {
         guard machine.asking(request: id) else { return }
         card.refresh()
+        watchSlowAsk()
+    }
+
+    /// The asking card's "Still looking" line, from ``slowAskSeconds`` into
+    /// the wait: the agent is asked to take up to 90 s (it reads threads and
+    /// runs queries), so a long wait is expected, not a fault. A flag the
+    /// card reads (not a timer in the view), so the panel is re-measured
+    /// when the line appears.
+    private func watchSlowAsk() {
+        slowAskTask?.cancel()
+        isSlowAsk = false
+        guard case let .asking(since) = machine.phase else { return }
+        let id = machine.requestId
+        let wait = max(0, Self.slowAskSeconds - Date().timeIntervalSince(since))
+        slowAskTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.machine.requestId == id, case .asking = self.machine.phase else { return }
+            self.isSlowAsk = true
+            self.card.refresh()
+        }
     }
 
     /// A late result of a closed or superseded request changes nothing: not
