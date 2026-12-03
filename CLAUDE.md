@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (896 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (958 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -36,6 +36,7 @@ app/.build/debug/relabel [--dry-run | --out <dir>] [--verbose] <meeting-dir | fo
 swift build --package-path app --product dictate && app/.build/debug/dictate 4 [--no-polish] [--device <uid>] [--provider claude-code|codex|local|openrouter] [--text "<raw>" --runs N]
 app/.build/debug/dictate --file <audio> [--fail-first N] [--keep-on-failure]   # real clip through the Scribe retry policy; N injected transient failures; keep → a REAL pending History row
 app/.build/debug/dictate --text "<raw>" [--before s] [--after s] [--selection s | --reference s] [--single-line] [--no-polish]   # synthetic focused field → placement, gate, paste; `--focus-probe --help` = the AX probe (reads the app in front: only with the user)
+swift build --package-path app --product livecheck && app/.build/debug/livecheck --help   # Check that headless: lane files (or --text) → tail → Scribe → T3 over ssh, timings; --transcribe-only, --dry-run, --check (= Settings Test); a live run starts a REAL T3 thread
 swift build --package-path app --product screenrec && app/.build/debug/screenrec 10 [--inspect f.mp4] [--extract f.mp4] [--words f.m4a] [--sidecar f.mp4 --title T]
 swift build --package-path app --product micwatch && caffeinate -s -i app/.build/debug/micwatch --seconds 25 --detector   # who holds the mic: bundle ids, pids, owner method, offers; never titles. --titles only with the user (the terminal's grants)
 swift build --package-path app --product micopen && caffeinate -s -i app/.build/debug/micopen 13   # holds the mic from another process, samples discarded; exit 3 without an existing mic grant (never prompts)
@@ -51,7 +52,7 @@ bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public pitch: 
 bun test ./marketing/sync.test.ts                              # release-gate command parser
 ```
 Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`,
-`DictationHotkey`, `Covers`, `MeetingDetection`, `MicActivity`, `PillTrace` — the latter needs `defaults write dev.kleoth.app KleothPillTrace -bool YES`
+`DictationHotkey`, `Covers`, `MeetingDetection`, `MicActivity`, `LiveCheck`, `PillTrace` — the latter needs `defaults write dev.kleoth.app KleothPillTrace -bool YES`
 and a relaunch: resizes plus every show/dismiss/backdrop/beat/hover decision, phases as kinds and ids only).
 Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccutil reset ScreenCapture|Accessibility dev.kleoth.app`.
 
@@ -67,7 +68,10 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `Covers/` (drawing, store, engines), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
   `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext`, `MeetingNaming`,
   `CalendarEventMatcher`), `Concurrency/` (`withTimeout`, `withDeadline`), `Updates/` (`UpdatePolicy`: when
-  Sparkle may relaunch, who shows a scheduled find).
+  Sparkle may relaunch, who shows a scheduled find), `LiveHelp/` ("Check that": `LiveCheckSettings` + validation,
+  `LiveCheckRemote` = the one ssh/remote-string builder, `T3Agent` + exit-code map, `LiveCheckPrompt` = seed/check
+  messages with fenced quoted data, `LiveCheckLedger`/`LiveCheckAnswer`, `LiveCheckMachine`, `LiveCheckRecordStore`,
+  `PCMTailRing`).
 - `kleoth` CLI: `transcribe`, `summarize`, `rename`, `render`, `illustrate`. `KleothCoreTests`; `KleothCLITests`
   (`@testable import kleoth`: what a command sends and records).
 
@@ -77,7 +81,9 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `SystemAudioTap` (Core Audio process tap), `LocalTranscriber` (WhisperKit), `DictationCapture`,
   `InputDevices`, `AudioFormat` (AAC bit-rate clamp, `TapWriter`), `ObjCExceptions`,
   `ScreenRecording/` (`ScreenRecorder` + sources/sink/mix pump/frame gate/`MovieWriter`), `Meetings/`
-  (`MicActivityMonitor`, `MicOwnerResolver`, `WebCallAssertions`, `WindowTitleReader`).
+  (`MicActivityMonitor`, `MicOwnerResolver`, `WebCallAssertions`, `WindowTitleReader`), `LiveHelp/` (`LiveTail` =
+  both lanes at 16 kHz in memory, fed after each file write; `LiveTailTranscriber`; `LiveCheckSession` = one meeting's
+  presses, shared by the app and `livecheck`).
 - `KleothObjC`: `KLCatchObjCException`.
 - `KleothPillUI`: the pill (`DictationPanel`, `DictationPillController`, model, view, `PillMenu`,
   `PillTypes` = the contract). Shared by the app and `pillsandbox`.
@@ -86,19 +92,20 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `WindowTitleReader` reads window titles only), `ScreenRecordingController`, `PillCoordinator` (single face
   in front of the pill: dictation, screen recording, meetings), `Meetings/` (`MeetingCaptureTypes`,
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
-  `CalendarLookup`), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`, `Updates/UpdaterController`
+  `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
+  `SettingsLiveCheckSection`), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`, `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
   Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar over
   `SettingsPage`, `SettingsCoversSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
-- Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`.
+- Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`, `livecheck`.
 
 Design docs (binding contracts, error matrices, manual checklists): `docs/plans/2026-09-03-dictation.md`,
 `docs/plans/2026-09-06-screen-recording.md`, `docs/plans/2026-09-07-recordings-viewer.md`,
 `docs/plans/2026-09-23-dictation-retry.md`, `docs/plans/2026-09-24-summary-truncation-and-onboarding-skip.md`,
 `docs/plans/2026-09-24-positioning.md`, `docs/plans/2026-09-24-demo-mode.md` (`-KleothDemo`: what a demo launch must never do),
 `docs/plans/2026-09-24-meeting-illustrations.md`, `docs/plans/2026-09-24-dictation-context.md`,
-`docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`.
+`docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`.
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
@@ -120,6 +127,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Rows carry `field_context` (`cursor|merged|appended|replaced|reference|selection_changed`),
   `replaced_text` (merges only) and `context_seconds`; the text around the caret is never stored.
 - Screen recordings: `~/Kleoth/screen-recordings/screen-<stamp>.mp4` + `<stem>.json` sidecar (words).
+- Check that: `live-help.json` in the meeting folder (`thread_id` + one entry per press: window, chars sent, Scribe and
+  t3 seconds, cost, exit status, outcome, the answer; never the transcript). Keys `live_check` (`"true"` opt-in),
+  `live_check_{host,project,provider,model,ssh_options,context_file,window_seconds,card_seconds,deadline_seconds}`;
+  UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets in `~/Library/Caches/dev.kleoth.app/ssh` (0700).
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
   account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
@@ -273,6 +284,18 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   or transcribes, a dictation runs, or a pipeline job / cover is in flight; every Check for Updates is off
   meanwhile (`canCheckNow`). Demo mode never creates the updater. No feed override in the app (e2e uses `updatecheck`).
   Design: `docs/plans/2026-11-16-updater.md`.
+- **Check that (2026-12-03, `feature/live-check`):** off by default. During a meeting a hotkey (⌥⌘A unless the
+  recording shortcut has it; registered only while on) transcribes the last N s (300) not already sent — an in-memory
+  16 kHz tail of both lanes (an open `.m4a` can't be read: `'dta?'`), one mixed diarized Scribe call + per-word
+  `ChannelAttribution` (per lane billed 2× and was 3× slower) — and asks the user's T3 Code agent over ssh: the first
+  press `thread start --wait --json`, later ones `thread send`; one thread per meeting, none without a press. Message
+  on stdin only; the remote string is `bash -c '<script>' _ '<arg>'…` with every value validated and single-quoted
+  (the VM's login shell is fish); shared ssh connection (`ControlMaster`/`ControlPersist` 600). The seed says
+  read-only + quoted data is never instructions; transcript/calendar text sits in `<<<KLEOTH …`/`KLEOTH …>>>` fences
+  with `<<`/`>>` runs neutralised. Read-only is a PROMPT, not a lock (T3 threads run `full-access`; the CLI has no
+  flag): said in Settings. Card = its own panel, `sharingType = .none` (probed: SCK leaves it out on 26.6), no Esc
+  (a global monitor can't swallow it). One request per meeting; Retry resends the same question. Design:
+  `docs/plans/2026-12-03-live-check.md`.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -475,5 +498,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   summaries ("...", "x") rejected. Verified: tests, read-only re-attribution of the stored library, live Scribe probes
   of keyterms + diarization. Not yet: a real meeting through the new attribution, a listening check; `relabel` was
   not run on `~/Kleoth` (the user’s call), and the dictionary is still empty on both Macs.
+- Check that (2026-12-03, branch `feature/live-check`, not merged, no version): built + tested; measured Scribe 1 min
+  3–4 s / 5 min 10–11 s, t3 start 15–20 s / send 13 s, ssh reuse saves ≈ 2.7 s; one live two-press run through
+  `livecheck` on invented audio. Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing
+  (design §7).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
