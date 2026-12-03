@@ -27,12 +27,16 @@ public enum LiveCheckRemote {
     /// How long the shared connection outlives its last use.
     public static let controlPersistSeconds = 600
 
-    /// The newest installed `t3` on the far side (0.1.11 is not on PATH), or a
-    /// plain error on stderr and exit 127. Then `exec "$t3" "$@"`. No single
-    /// quote and no backslash may appear here: the whole script is one
-    /// single-quoted word for the login shell, and fish treats `\'` and `\\`
-    /// inside single quotes as escapes where bash does not.
-    static let findT3 = #"t3=$(ls -d ~/.t3/runtime/versions/*/t3 2>/dev/null | sort -V | tail -1); if [ -z "$t3" ]; then echo "kleoth: no t3 found under ~/.t3/runtime/versions on this machine" >&2; exit 127; fi"#
+    /// Sets `t3` to the newest installed `t3` on the far side (0.1.11 is not
+    /// on PATH). The seed gives the agent this same line for reading the
+    /// project's other threads (`LiveCheckPrompt.instructions`, rule 4).
+    static let resolveT3 = #"t3=$(ls -d ~/.t3/runtime/versions/*/t3 2>/dev/null | sort -V | tail -1)"#
+
+    /// ``resolveT3``, or a plain error on stderr and exit 127. Then `exec "$t3"
+    /// "$@"`. No single quote and no backslash may appear here: the whole
+    /// script is one single-quoted word for the login shell, and fish treats
+    /// `\'` and `\\` inside single quotes as escapes where bash does not.
+    static let findT3 = resolveT3 + #"; if [ -z "$t3" ]; then echo "kleoth: no t3 found under ~/.t3/runtime/versions on this machine" >&2; exit 127; fi"#
     static let execScript = findT3 + #"; exec "$t3" "$@""#
     static let checkScript = findT3 + #"; "$t3" thread list --json --project "$1" >/dev/null || exit $?; echo ok"#
 

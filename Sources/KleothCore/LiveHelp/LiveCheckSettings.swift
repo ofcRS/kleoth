@@ -34,7 +34,9 @@ public struct LiveCheckSettings: Sendable, Equatable {
 
     public static let defaultWindowSeconds = 300
     public static let windowRange = 30...900
-    public static let defaultDeadlineSeconds = 120
+    /// The agent is asked to answer within about 90 s (`LiveCheckPrompt.answerSeconds`):
+    /// this leaves room for t3's start-up (≈ 2 s), the run's own overhead and the reply.
+    public static let defaultDeadlineSeconds = 180
     public static let deadlineRange = 20...600
     public static let cardChoices = [0, 60, 120, 300]
 
