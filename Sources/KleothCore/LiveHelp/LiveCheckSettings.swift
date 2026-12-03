@@ -213,10 +213,33 @@ public enum LiveCheckValidation {
             lastWasSpace = false
         }
         out = out.trimmingCharacters(in: .whitespaces)
-        if out.count > 80 { out = String(out.prefix(79)).trimmingCharacters(in: .whitespaces) + "…" }
+        if out.count > titleLimit { out = String(out.prefix(titleLimit - 1)).trimmingCharacters(in: .whitespaces) + "…" }
         // Never read as a flag by t3's parser.
         while out.hasPrefix("-") { out.removeFirst() }
         return out
+    }
+
+    /// The longest thread title.
+    public static let titleLimit = 80
+
+    /// A meeting's thread title: `Kleoth: <name> yyyy-MM-dd HH:mm`, plus
+    /// ` (n)` for the meeting's n-th thread. The name is cut to fit
+    /// ``titleLimit``, never the date or the part: two meetings with one long
+    /// recurring title never share a thread title.
+    public static func threadTitle(name: String, startedAt: Date, timeZone: TimeZone = .current, part: Int = 1) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let prefix = "Kleoth: "
+        let suffix = " " + formatter.string(from: startedAt) + (part > 1 ? " (\(part))" : "")
+        var cleaned = title(name)
+        if cleaned.isEmpty { cleaned = "Meeting" }
+        let room = titleLimit - prefix.count - suffix.count
+        if cleaned.count > room {
+            cleaned = String(cleaned.prefix(room - 1)).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return title(prefix + cleaned + suffix)
     }
 
     /// ssh flags that take the next word as their argument (`man ssh`).

@@ -86,7 +86,8 @@ public struct SSHT3Remote: T3Remote {
 /// What `t3 thread start|send --wait --json` prints (probed on 0.1.11,
 /// 2026-12-03): `{"threadId":"mcp:<uuid>","runId":"run:thread:…:ordinal:N",
 /// "status":"completed","reply":"…","error":null}`. Decoded leniently: an
-/// `error` that is an object is kept as its text.
+/// `error` that is an object is kept as its text. `threadId` is as printed:
+/// ``T3Agent`` validates it before anything keeps it.
 public struct T3WaitReply: Sendable, Equatable {
     public var threadId: String?
     public var runId: String?
@@ -102,14 +103,28 @@ public struct T3WaitReply: Sendable, Equatable {
         self.error = error
     }
 
-    /// nil when `data` holds no JSON object (t3 printed nothing, or text).
+    /// The reply object in `data`, wherever it sits: t3 (or Node under it)
+    /// may print warnings before it — even a JSON log line — and more lines
+    /// after it. Every `{` that opens a line starts a candidate, cut at its
+    /// matching `}` (strings and escapes respected) and parsed; the last
+    /// object holding `threadId`, `runId` or `status` wins, else the last
+    /// holding `reply` or `error`. nil when there is none (t3 printed
+    /// nothing, or text).
     public static func parse(_ data: Data) -> T3WaitReply? {
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        // The object is the last line; anything before it (a warning) is skipped.
-        guard let start = text.range(of: "{\"", options: [])?.lowerBound ?? text.firstIndex(of: "{"),
-              let json = String(text[start...]).data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
-        else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        var strong: [String: Any]?
+        var weak: [String: Any]?
+        for start in lineOpeningBraces(text) {
+            guard let end = matchingBrace(text, from: start),
+                  let object = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any]
+            else { continue }
+            if ["threadId", "runId", "status"].contains(where: { object[$0] != nil }) {
+                strong = object
+            } else if ["reply", "error"].contains(where: { object[$0] != nil }) {
+                weak = object
+            }
+        }
+        guard let object = strong ?? weak else { return nil }
         func string(_ key: String) -> String? {
             switch object[key] {
             case let value as String: return value
@@ -124,6 +139,57 @@ public struct T3WaitReply: Sendable, Equatable {
             threadId: string("threadId"), runId: string("runId"), status: string("status"),
             reply: string("reply"), error: string("error")
         )
+    }
+
+    /// Each `{` that is the first non-blank character of a line.
+    static func lineOpeningBraces(_ text: String) -> [String.Index] {
+        var starts: [String.Index] = []
+        var atLineStart = true
+        var index = text.utf8.startIndex
+        while index < text.utf8.endIndex {
+            let byte = text.utf8[index]
+            if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") {
+                atLineStart = true
+            } else if atLineStart, byte == UInt8(ascii: "{") {
+                starts.append(index)
+                atLineStart = false
+            } else if byte != UInt8(ascii: " "), byte != UInt8(ascii: "\t") {
+                atLineStart = false
+            }
+            index = text.utf8.index(after: index)
+        }
+        return starts
+    }
+
+    /// The `}` that closes the object opening at `start`, skipping braces
+    /// inside strings; nil when it never closes.
+    static func matchingBrace(_ text: String, from start: String.Index) -> String.Index? {
+        let bytes = text.utf8
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = start
+        while index < bytes.endIndex {
+            let byte = bytes[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+            } else if byte == UInt8(ascii: "\"") {
+                inString = true
+            } else if byte == UInt8(ascii: "{") {
+                depth += 1
+            } else if byte == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { return index }
+            }
+            index = bytes.index(after: index)
+        }
+        return nil
     }
 }
 
@@ -158,8 +224,10 @@ public enum T3Failure: Error, Equatable, Sendable, CustomStringConvertible {
             return detail.isEmpty ? "t3 refused the request." : detail
         case let .runFailed(detail):
             return detail.isEmpty ? "The agent's run failed." : "The agent's run failed: \(detail)"
-        case .waitingForAnswer:
-            return "The agent is waiting for an answer in T3 Code."
+        case let .waitingForAnswer(reply):
+            let asked = reply.map(Self.firstLine).flatMap { $0.isEmpty ? nil : $0 }
+            return (asked.map { "The agent asks you in T3 Code: “\($0)”" } ?? "The agent asked you something in T3 Code.")
+                + " Answer it there. Kleoth sends nothing more to that thread: your next press starts a new one."
         case let .unreadable(detail):
             return "Kleoth couldn't read t3's answer" + (detail.isEmpty ? "." : ": \(detail)")
         case let .timedOut(seconds):
@@ -168,12 +236,22 @@ public enum T3Failure: Error, Equatable, Sendable, CustomStringConvertible {
     }
 
     /// Whether Retry can resend the same message (the thread may have it
-    /// already for a run failure, which is the agent's to explain).
+    /// already for a run failure, which is the agent's to explain). Never
+    /// for an agent waiting on the user: a resend would land as the answer
+    /// to its question.
     public var isRetryable: Bool {
         switch self {
-        case .notInstalled: return false
+        case .notInstalled, .waitingForAnswer: return false
         default: return true
         }
+    }
+
+    /// The first non-empty line, at most 140 characters.
+    static func firstLine(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        return line.count > 140 ? String(line.prefix(139)) + "…" : line
     }
 }
 
@@ -235,12 +313,14 @@ public struct T3Agent: Sendable {
         let seconds = Self.seconds(since: started)
         switch Self.interpret(result, host: host) {
         case let .success(reply):
-            guard let threadId = reply.threadId ?? thread else {
+            // A send stays on its thread; a start's id is the one printed,
+            // and only a valid one is ever kept (it goes back into a command line).
+            guard let threadId = thread ?? reply.threadId else {
                 throw Failure(reason: .unreadable(detail: "no thread id in the reply"), threadId: nil, exitStatus: result.status, seconds: seconds)
             }
             return T3Answer(threadId: threadId, reply: reply.reply ?? "", seconds: seconds, exitStatus: result.status)
         case let .failure(failure):
-            throw Failure(reason: failure.reason, threadId: failure.threadId ?? thread, exitStatus: result.status, seconds: seconds)
+            throw Failure(reason: failure.reason, threadId: thread ?? failure.threadId, exitStatus: result.status, seconds: seconds)
         }
     }
 
@@ -262,25 +342,41 @@ public struct T3Agent: Sendable {
         throw T3Failure.unreadable(detail: Self.firstLine(result.stdoutText))
     }
 
-    /// The newest thread in `project` titled exactly `title`: what a
-    /// `start` killed by the deadline may have created before it printed
-    /// its id. nil when none (or the list can't be read).
-    public func findThread(project: String, title: String, timeout: TimeInterval) async -> String? {
+    /// The newest thread in `project` titled exactly `title`, created at or
+    /// after `earliest`, and not one of `excluding`: what a `start` that was
+    /// killed (the deadline, a close) may have made before it printed its id.
+    /// A thread without a readable `createdAt` never matches. nil when none
+    /// (or the list can't be read) — the caller then starts a new thread,
+    /// never sends this meeting's speech into an older one.
+    public func findThread(
+        project: String, title: String, createdAtOrAfter earliest: Date,
+        excluding known: Set<String> = [], timeout: TimeInterval
+    ) async -> String? {
         guard let result = try? await remote.run(.list(project: project), message: nil, timeout: timeout),
               result.status == 0,
               let array = try? JSONSerialization.jsonObject(with: result.stdout) as? [[String: Any]]
         else { return nil }
         let wanted = LiveCheckValidation.title(title)
         // `thread list` is not in creation order (probed 2026-12-03): the
-        // newest by `createdAt` (ISO 8601, so it sorts as text) wins.
-        let matches = array.compactMap { thread -> (id: String, created: String)? in
+        // newest by `createdAt` wins.
+        let matches = array.compactMap { thread -> (id: String, created: Date)? in
             guard (thread["title"] as? String) == wanted,
                   let id = thread["threadId"] as? String ?? thread["id"] as? String,
-                  (try? LiveCheckValidation.threadId(id)) != nil
+                  (try? LiveCheckValidation.threadId(id)) != nil, !known.contains(id),
+                  let created = (thread["createdAt"] as? String).flatMap(Self.date), created >= earliest
             else { return nil }
-            return (id, thread["createdAt"] as? String ?? "")
+            return (id, created)
         }
         return matches.max { $0.created < $1.created }?.id
+    }
+
+    /// ISO 8601, with or without fractional seconds.
+    static func date(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
     }
 
     // MARK: - Exit codes
@@ -295,6 +391,11 @@ public struct T3Agent: Sendable {
     static func interpret(_ result: ProcessResult, host: String) -> Result<T3WaitReply, Interpreted> {
         let reply = T3WaitReply.parse(result.stdout)
         let stderr = firstLine(result.stderrText)
+        // A thread id goes back into a later command line: one that fails
+        // validation makes the whole reply unreadable, and is never kept.
+        if let id = reply?.threadId, (try? LiveCheckValidation.threadId(id)) == nil {
+            return .failure(Interpreted(reason: .unreadable(detail: "t3 printed a thread id Kleoth can't use"), threadId: nil))
+        }
         switch result.status {
         case 0:
             guard let reply else {

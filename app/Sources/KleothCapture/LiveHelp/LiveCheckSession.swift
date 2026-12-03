@@ -183,7 +183,10 @@ public actor LiveCheckSession {
             if threadId == nil, startsThread, case .timedOut = failure.reason, !Task.isCancelled {
                 // The start may have made its thread before the deadline:
                 // adopt it, or the retry would start a second one.
-                threadId = await agent.findThread(project: settings.project, title: configuration.threadTitle, timeout: 15)
+                threadId = await agent.findThread(
+                    project: settings.project, title: configuration.threadTitle,
+                    createdAtOrAfter: configuration.meeting.startedAt.addingTimeInterval(-60), timeout: 15
+                )
             }
             pending = failure.reason.isRetryable ? question : nil
             var entry = makeEntry(

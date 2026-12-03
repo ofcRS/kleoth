@@ -54,6 +54,57 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
         #expect(T3WaitReply.parse(Data()) == nil)
     }
 
+    /// Node and t3 can print around the object: warnings (text or a JSON log
+    /// line) before it, more after it, the object pretty-printed, braces in
+    /// its strings.
+    @Test func parsesTheReplyAmidWarningLines() throws {
+        let around = """
+        (node:4242) ExperimentalWarning: something {"not":"json"
+        {"level":"warn","error":"slow disk","msg":"cache miss"}
+          \(completed)
+        {"level":"info","msg":"done"}
+        trailing text }
+        """
+        let reply = try #require(T3WaitReply.parse(Data(around.utf8)))
+        #expect(reply.threadId == "mcp:aaaa-1111")
+        #expect(reply.reply == "The build is green.\n\nSay: The build is green.")
+        #expect(reply.error == nil)
+
+        let pretty = """
+        warning: t3 0.1.12 is available
+        {
+          "threadId": "mcp:pretty",
+          "status": "completed",
+          "reply": "Use {braces} and \\"quotes\\" }\\n{ freely.",
+          "error": null
+        }
+        bye
+        """
+        let parsed = try #require(T3WaitReply.parse(Data(pretty.utf8)))
+        #expect(parsed.threadId == "mcp:pretty")
+        #expect(parsed.reply == "Use {braces} and \"quotes\" }\n{ freely.")
+        // Only a log line: nothing to read.
+        #expect(T3WaitReply.parse(Data(#"{"level":"warn","msg":"x"}"#.utf8)) == nil)
+        // A truncated object.
+        #expect(T3WaitReply.parse(Data(#"{"threadId":"mcp:t","reply":"cut"#.utf8)) == nil)
+    }
+
+    @Test func aThreadIdKleothCantUseMakesTheReplyUnreadable() async throws {
+        let bad = #"{"threadId":"mcp:x; rm -rf ~","status":"completed","reply":"Say: Hi.","error":null}"#
+        let started = try #require(await failure(FakeT3Remote(stdout: bad)))
+        #expect(started.reason == .unreadable(detail: "t3 printed a thread id Kleoth can't use"))
+        #expect(started.threadId == nil)
+        // Also when the run failed: the id is never kept.
+        let failedRun = #"{"threadId":"mcp:$(id)","status":"failed","reply":null,"error":"boom"}"#
+        let failed = try #require(await failure(FakeT3Remote(stdout: failedRun, status: 1)))
+        #expect(failed.threadId == nil)
+        // A send stays on its own thread whatever the reply names.
+        let other = #"{"threadId":"mcp:other","status":"completed","reply":"Say: Ok.","error":null}"#
+        let answer = try await T3Agent(remote: FakeT3Remote(stdout: other), host: "devbox")
+            .ask(message: "m", thread: "mcp:mine", start: start, timeout: 60)
+        #expect(answer.threadId == "mcp:mine")
+    }
+
     @Test func firstPressStartsAThreadWithTheMessageOnStdin() async throws {
         let remote = FakeT3Remote(stdout: completed)
         let agent = T3Agent(remote: remote, host: "devbox")
@@ -111,6 +162,10 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
         )))
         #expect(waiting.reason == .waitingForAnswer(reply: "Shall I run the migration?"))
         #expect(waiting.threadId == "mcp:w")
+        // Never resent: it would land as the answer to the agent's question.
+        #expect(!waiting.reason.isRetryable)
+        #expect(waiting.reason.description.hasPrefix("The agent asks you in T3 Code: “Shall I run the migration?” Answer it there."))
+        #expect(T3Failure.waitingForAnswer(reply: nil).description.hasPrefix("The agent asked you something in T3 Code."))
     }
 
     @Test func aFailedRunKeepsTheThreadItMade() async throws {
@@ -162,17 +217,40 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
         }
     }
 
-    @Test func findThreadMatchesTheCleanTitle() async throws {
+    @Test func findThreadMatchesTheCleanTitleMadeDuringThisMeeting() async throws {
         // Not in creation order, as `t3 thread list --json` prints it.
         let list = #"""
-        [{"threadId":"mcp:older","title":"Kleoth: Weekly sync","createdAt":"2026-12-01T09:00:00.000Z"},
+        [{"threadId":"mcp:last-week","title":"Kleoth: Weekly sync","createdAt":"2026-11-26T09:05:00.000Z"},
          {"threadId":"mcp:other","title":"Other","createdAt":"2026-12-03T10:00:00.000Z"},
-         {"threadId":"mcp:newest","title":"Kleoth: Weekly sync","createdAt":"2026-12-03T09:00:00.000Z"},
+         {"threadId":"mcp:newest","title":"Kleoth: Weekly sync","createdAt":"2026-12-03T09:20:00.000Z"},
+         {"threadId":"mcp:parked","title":"Kleoth: Weekly sync","createdAt":"2026-12-03T09:30:00Z"},
+         {"threadId":"mcp:undated","title":"Kleoth: Weekly sync"},
          {"threadId":"bad id;","title":"Kleoth: Weekly sync","createdAt":"2026-12-04T09:00:00.000Z"}]
         """#
         let agent = T3Agent(remote: FakeT3Remote(stdout: list), host: "devbox")
-        #expect(await agent.findThread(project: "p1", title: "Kleoth: Weekly 'sync'", timeout: 30) == "mcp:newest")
-        #expect(await agent.findThread(project: "p1", title: "Nothing", timeout: 30) == nil)
+        let meetingStart = try #require(T3Agent.date("2026-12-03T09:00:00Z"))
+        #expect(await agent.findThread(
+            project: "p1", title: "Kleoth: Weekly 'sync'", createdAtOrAfter: meetingStart, excluding: ["mcp:parked"], timeout: 30
+        ) == "mcp:newest")
+        #expect(await agent.findThread(project: "p1", title: "Kleoth: Weekly sync", createdAtOrAfter: meetingStart, timeout: 30) == "mcp:parked")
+        // Last week's thread of a recurring meeting is never adopted.
+        let later = try #require(T3Agent.date("2026-12-03T10:00:00Z"))
+        #expect(await agent.findThread(project: "p1", title: "Kleoth: Weekly sync", createdAtOrAfter: later, timeout: 30) == nil)
+        #expect(await agent.findThread(project: "p1", title: "Nothing", createdAtOrAfter: .distantPast, timeout: 30) == nil)
+    }
+
+    @Test func threadTitlesCutTheNameNeverTheDate() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)   // 2027-01-15 08:00 GMT
+        #expect(LiveCheckValidation.threadTitle(name: "Weekly sync", startedAt: start, timeZone: .gmt) == "Kleoth: Weekly sync 2027-01-15 08:00")
+        let long = String(repeating: "Quarterly planning across all regional teams ", count: 3)
+        let title = LiveCheckValidation.threadTitle(name: long, startedAt: start, timeZone: .gmt)
+        #expect(title.count <= 80)
+        #expect(title.hasSuffix("… 2027-01-15 08:00"))
+        let nextWeek = LiveCheckValidation.threadTitle(name: long, startedAt: start.addingTimeInterval(7 * 86_400), timeZone: .gmt)
+        #expect(nextWeek != title)
+        let second = LiveCheckValidation.threadTitle(name: long, startedAt: start, timeZone: .gmt, part: 2)
+        #expect(second.count <= 80 && second.hasSuffix(" 2027-01-15 08:00 (2)"))
+        #expect(LiveCheckValidation.threadTitle(name: " '\n ", startedAt: start, timeZone: .gmt) == "Kleoth: Meeting 2027-01-15 08:00")
     }
 
     @Test func sshRemoteBuildsArgvAndPassesStdinThroughTheRunner() async throws {
