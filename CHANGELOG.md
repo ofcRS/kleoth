@@ -6,6 +6,10 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Check that, during a meeting (off by default).** Press a shortcut (⌥⌘A) while Kleoth records a meeting and it transcribes the last few minutes nobody has asked about yet, sends them with the meeting's title and calendar details to your own T3 Code agent over SSH, and shows the agent's short answer — with a line you can say out loud — in a small card that screen sharing leaves out. One agent thread per meeting, started on the first press (a new one only if you change the connection settings mid-meeting, or the agent stops to ask you something, which you answer in T3 Code). The shortcut is taken only while a meeting records, and never from the recording shortcut. Closing the card doesn't stop a run the agent has begun: its answer stays in the thread, and your next press continues it. Settings → Meetings → Check that has the SSH host, the T3 project, a Test button and the shortcut; it says where the audio and text go, and that the agent is asked, not forced, to only look things up and to treat what is said in the call or written in the invite as quoted text. `app/.build/debug/livecheck` runs the same path without the app.
+
 ## [0.5.10] — 2026-11-26
 
 ### Changed

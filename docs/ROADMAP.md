@@ -11,7 +11,8 @@ in `CHANGELOG.md`; the state of work in flight is in `CLAUDE.md` → State.
   with a "meeting" thread; `t3 thread send <thread> -` takes a message on stdin. Open: the thread on
   each machine, which Mac sends to which machine, and the delivery (a command Kleoth runs after a
   meeting, or an HTTP webhook with a small receiver). Settings → Integrations, a test button, retry,
-  "Send again" on a meeting.
+  "Send again" on a meeting. "Check that" (2026-12-03, `docs/plans/2026-12-03-live-check.md`) already
+  talks to T3 over ssh (`LiveCheckRemote`, `T3Agent`, the private shared connection): reuse them.
 - **`kleoth mcp`.** A stdio MCP server over the meetings on disk (list, read a transcript, read a
   summary), after the push above.
 

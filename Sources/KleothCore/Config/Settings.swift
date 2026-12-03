@@ -46,6 +46,8 @@ public struct Settings: Sendable {
     public var providerSettings: ProviderSettings
     /// Meeting covers (design doc 2026-09-24); nil engine = Off.
     public var coverSettings: CoverSettings
+    /// "Check that" during a meeting (design doc 2026-12-03); off by default.
+    public var liveCheck: LiveCheckSettings
 
     public init(
         outputDir: URL,
@@ -60,7 +62,8 @@ public struct Settings: Sendable {
         meetingDetectionIgnored: [String: String] = [:],
         inputDeviceId: String? = nil,
         providerSettings: ProviderSettings = ProviderSettings(),
-        coverSettings: CoverSettings = CoverSettings()
+        coverSettings: CoverSettings = CoverSettings(),
+        liveCheck: LiveCheckSettings = LiveCheckSettings()
     ) {
         self.outputDir = outputDir
         self.defaultModel = defaultModel
@@ -75,6 +78,7 @@ public struct Settings: Sendable {
         self.inputDeviceId = inputDeviceId
         self.providerSettings = providerSettings
         self.coverSettings = coverSettings
+        self.liveCheck = liveCheck
     }
 
     /// `providerSettings` with OpenRouter's two models filled from the
@@ -171,7 +175,8 @@ public struct Settings: Sendable {
             meetingDetectionIgnored: meetingDetectionIgnored,
             inputDeviceId: inputDeviceId,
             providerSettings: providerSettings,
-            coverSettings: CoverSettings.load(config: config)
+            coverSettings: CoverSettings.load(config: config),
+            liveCheck: LiveCheckSettings.load(config: config)
         )
     }
 

@@ -25,8 +25,7 @@ public enum RecorderError: Error, Sendable {
 /// when a permission is denied.
 @available(macOS 14.4, *)
 public final class Recorder {
-    private let mic: MicCapture
-    private let systemTap: SystemAudioTap
+    private let lanes: any RecorderLanes
 
     private var outputDirectory: URL?
     private var isRecording = false
@@ -41,7 +40,7 @@ public final class Recorder {
     /// (both words reset on stop), read at ~20 Hz by `MeetingPillBridge`.
     public var levels: AudioLevels {
         guard isRecording else { return .zero }
-        return AudioLevels(mic: mic.level.level, system: systemTap.level.level)
+        return lanes.levels
     }
 
     /// Canonical file names within the output directory.
@@ -50,14 +49,27 @@ public final class Recorder {
     public static let combinedFileName = "combined.m4a"
 
     public init() {
-        self.mic = MicCapture()
-        self.systemTap = SystemAudioTap()
+        lanes = DeviceLanes()
+    }
+
+    /// Tests: lanes that record what the recorder hands them.
+    init(lanes: any RecorderLanes) {
+        self.lanes = lanes
     }
 
     /// The microphone to open — a CoreAudio device UID — or nil for the
     /// system input. Read at `start(outputDir:)`; the same app-wide pick the
     /// dictation and screen-recording captures honour.
     public var inputDeviceId: String?
+
+    /// "Check that" (live-check design §3.2): seconds of each lane to keep in
+    /// memory for a press, or nil for none (the feature off). Read at
+    /// `start(outputDir:)`.
+    public var liveTailSeconds: Int?
+
+    /// The running session's in-memory tail, while recording with
+    /// `liveTailSeconds` set. Released by `stop()` and by a failed start.
+    public private(set) var liveTail: LiveTail?
 
     /// URL of the mic recording within the active/last output directory.
     public var micFileURL: URL? {
@@ -88,22 +100,27 @@ public final class Recorder {
         // Capture the alignment anchor immediately before kicking off IO.
         startAnchor = mach_absolute_time()
 
+        // The tail's clock starts here, just before either lane's first buffer.
+        let tail = liveTailSeconds.map { LiveTail(seconds: $0) }
+        liveTail = tail
+
         do {
-            try systemTap.start(writingTo: systemURL)
+            try lanes.startSystem(writingTo: systemURL, tail: tail?.system)
         } catch {
             startAnchor = nil
             outputDirectory = nil
+            liveTail = nil
             throw error
         }
 
         do {
-            mic.inputDeviceId = inputDeviceId
-            try mic.start(writingTo: micURL)
+            try lanes.startMic(writingTo: micURL, inputDeviceId: inputDeviceId, tail: tail?.mic)
         } catch {
             // Roll back the system tap so we don't leak a running device.
-            systemTap.stop()
+            lanes.stopSystem()
             startAnchor = nil
             outputDirectory = nil
+            liveTail = nil
             throw error
         }
 
@@ -119,7 +136,7 @@ public final class Recorder {
 
     /// Whether the microphone lane failed to write a buffer during the last
     /// session, so `mic.m4a` is short or empty. Valid after ``stop()``.
-    public var micWriteFailed: Bool { mic.didEncounterWriteFailure }
+    public var micWriteFailed: Bool { lanes.micWriteFailed }
 
     /// Stops recording and finalizes both output files. Idempotent.
     public func stop() throws {
@@ -127,8 +144,11 @@ public final class Recorder {
         // Stop the mic engine first, then the system device; both teardown
         // paths are themselves idempotent and quiesce their audio threads
         // before closing files.
-        mic.stop()
-        systemTap.stop()
+        lanes.stopMic()
+        lanes.stopSystem()
+        // Both audio threads are quiesced and the lanes let go of the tail:
+        // its memory goes with this reference.
+        liveTail = nil
         isRecording = false
     }
 
@@ -464,5 +484,53 @@ final class MonoLaneReader: @unchecked Sendable {
             vDSP_vsmul(out, 1, &scale, out, 1, length)
         }
         return block
+    }
+}
+
+/// The two captures behind a ``Recorder``: the devices (``DeviceLanes``), or
+/// fakes in tests that check what each lane is handed and lets go of. A lane
+/// given a tail drops it when it stops, and when its own start fails.
+protocol RecorderLanes: AnyObject {
+    var levels: AudioLevels { get }
+    var micWriteFailed: Bool { get }
+    func startSystem(writingTo url: URL, tail: LaneTail?) throws
+    func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws
+    func stopMic()
+    func stopSystem()
+}
+
+/// The microphone engine and the system-audio process tap.
+@available(macOS 14.4, *)
+final class DeviceLanes: RecorderLanes {
+    private let mic = MicCapture()
+    private let systemTap = SystemAudioTap()
+
+    var levels: AudioLevels { AudioLevels(mic: mic.level.level, system: systemTap.level.level) }
+    var micWriteFailed: Bool { mic.didEncounterWriteFailure }
+
+    /// The tap's IO block holds the lane's feeder until `stop` destroys the
+    /// IO proc (a failed start tears it down the same way).
+    func startSystem(writingTo url: URL, tail: LaneTail?) throws {
+        try systemTap.start(writingTo: url, tail: tail)
+    }
+
+    func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws {
+        mic.inputDeviceId = inputDeviceId
+        mic.tail = tail
+        do {
+            try mic.start(writingTo: url)
+        } catch {
+            mic.tail = nil
+            throw error
+        }
+    }
+
+    func stopMic() {
+        mic.stop()
+        mic.tail = nil   // the render thread is quiesced
+    }
+
+    func stopSystem() {
+        systemTap.stop()
     }
 }

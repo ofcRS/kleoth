@@ -163,6 +163,19 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        // Headless "Check that" probe: two lane files (or text) through the app's
+        // tail, Scribe and T3-over-ssh path, with timings. Never reads a meeting.
+        // `livecheck --help`
+        .executableTarget(
+            name: "livecheck",
+            dependencies: [
+                "KleothCapture",
+                .product(name: "KleothCore", package: "kleoth-app"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         // Headless dictation pipeline probe: record N seconds from the mic →
         // prepare → Scribe → polish, print the result. No hotkey, no paste, no
         // Accessibility needed. `dictate [seconds] [--transcriber scribe] [--model <slug>]`

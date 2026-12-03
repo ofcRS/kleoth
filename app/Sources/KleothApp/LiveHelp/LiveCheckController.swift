@@ -1,0 +1,434 @@
+import AppKit
+import Foundation
+import KeyboardShortcuts
+import KleothCapture
+import KleothCore
+import os
+
+extension KeyboardShortcuts.Name {
+    /// "Check that" (live-check design §3.8). ⌥⌘A unless the recording
+    /// shortcut already took it; the user records another in Settings. Held
+    /// only while a meeting records with the feature on (`LiveCheckHotkey`),
+    /// so it is never grabbed system-wide otherwise. (The library registers a
+    /// default when it first seeds it, and a newly recorded one at once:
+    /// `applyHotkey` lets go of both.)
+    static let liveCheck = Self("liveCheck", default: LiveCheckController.defaultShortcut)
+}
+
+/// "Check that" during a meeting (live-check design, docs/plans/2026-12-03-live-check.md):
+/// the hotkey, one request at a time (``LiveCheckMachine``), the meeting's
+/// ``LiveCheckSession``, the card and the Settings Test.
+///
+/// Recording never waits on any of it: the capture only feeds the in-memory
+/// tail (`Recorder.liveTailSeconds`), and every step here runs off a press.
+@MainActor
+final class LiveCheckController: ObservableObject {
+    private(set) static var shared: LiveCheckController?
+
+    /// The one instance: `KleothApp` (Settings) and `AppDelegate` (start)
+    /// both ask; whichever asks first creates it.
+    static func sharedInstance() -> LiveCheckController {
+        if let shared { return shared }
+        let controller = LiveCheckController()
+        shared = controller
+        return controller
+    }
+
+    nonisolated static let defaultShortcut: KeyboardShortcuts.Shortcut? = {
+        let candidate = KeyboardShortcuts.Shortcut(.a, modifiers: [.option, .command])
+        return KeyboardShortcuts.getShortcut(for: .toggleRecording) == candidate ? nil : candidate
+    }()
+
+    private static let log = Logger(subsystem: "dev.kleoth", category: "LiveCheck")
+
+    @Published private(set) var settings = LiveCheckSettings()
+    /// What the card shows. Only this controller changes it.
+    @Published private(set) var machine = LiveCheckMachine()
+    /// The Settings Test's last result, nil while none.
+    @Published private(set) var testResult: TestResult?
+    @Published private(set) var isTesting = false
+    /// The shortcut is the recording shortcut's: never registered, and
+    /// Settings says so.
+    @Published private(set) var shortcutCollides = false
+
+    /// A request is transcribing or waiting for the agent: the updater holds
+    /// its relaunch meanwhile (a Retry can outlive the meeting).
+    var isRequestInFlight: Bool { machine.phase.isInFlight }
+
+    enum TestResult: Equatable {
+        case passed(String)
+        case failed(String)
+    }
+
+    private var started = false
+    private var hotkeyRegistered = false
+    /// The recording meeting's checks: one per meeting, whatever the
+    /// settings do meanwhile (the session itself moves to a new thread when
+    /// the connection settings change, and reads the rest at each press).
+    private var session: LiveCheckSession?
+    /// The meeting folder `session` belongs to.
+    private var sessionDirectory: URL?
+    /// The meeting as the last press described it: a Retry after the
+    /// meeting stopped may still need it for a seed.
+    private var lastMeeting: LiveCheckMeeting?
+    private var request: Task<Void, Never>?
+    private var cardTimer: Task<Void, Never>?
+    private var testTask: Task<Void, Never>?
+    private lazy var card = LiveCheckCardController(controller: self)
+
+    /// Notices ("No meeting is recording") leave on their own after this.
+    static let noticeSeconds: UInt64 = 6
+
+    // MARK: - Lifecycle
+
+    /// Launch: read the settings and follow meetings: the hotkey is held
+    /// while one records, and a new one never inherits the last one's thread.
+    func start() {
+        guard !started, !DemoMode.isOn else { return }
+        started = true
+        reload()
+        RecordingController.shared?.addCaptureObserver { [weak self] event in
+            if case .started = event { self?.meetingStarted() }
+            // `isRecording` has changed before every event (true at `.started`,
+            // false from `.finalizing` / `.stopFailed`).
+            self?.applyHotkey()
+        }
+    }
+
+    /// Re-reads the settings (after any write) and registers or lets go of the hotkey.
+    func reload() {
+        let wasEnabled = settings.enabled
+        settings = AppConfig.settings().liveCheck
+        applyHotkey()
+        // Turned off: whatever the card shows goes, a request in flight is cancelled.
+        if wasEnabled, !settings.enabled, machine.phase.isInFlight || machine.cardVisible {
+            perform(machine.close())
+        }
+    }
+
+    /// Either shortcut was recorded or cleared in Settings.
+    func shortcutsChanged() {
+        applyHotkey()
+    }
+
+    /// Holds the hotkey exactly while `LiveCheckHotkey` says so. The library
+    /// registers per key combination: letting go of the Check that keys also
+    /// lets go of the recording shortcut when the two were the same (a
+    /// collision, or a recorded change from one to the other), so the
+    /// recording shortcut is re-registered last, every time.
+    private func applyHotkey() {
+        let shortcut = KeyboardShortcuts.getShortcut(for: .liveCheck)
+        let state = LiveCheckHotkey.state(
+            enabled: settings.enabled && started,
+            meetingRecording: RecordingController.shared?.isRecording ?? false,
+            demo: DemoMode.isOn,
+            shortcut: shortcut,
+            recordShortcut: KeyboardShortcuts.getShortcut(for: .toggleRecording)
+        )
+        shortcutCollides = state == .collides
+        if state == .on {
+            if hotkeyRegistered {
+                KeyboardShortcuts.enable(.liveCheck)   // a newly recorded combination
+            } else {
+                KeyboardShortcuts.onKeyUp(for: .liveCheck) {
+                    Task { @MainActor in LiveCheckController.shared?.press() }
+                }
+                hotkeyRegistered = true
+            }
+        } else {
+            if hotkeyRegistered {
+                KeyboardShortcuts.removeHandler(for: .liveCheck)
+                hotkeyRegistered = false
+            } else if KeyboardShortcuts.isEnabled(for: .liveCheck) {
+                // Registered by the library itself (a seeded default, a
+                // newly recorded combination), with no handler.
+                KeyboardShortcuts.disable(.liveCheck)
+            }
+        }
+        // Idempotent; nothing else in the app ever disables it.
+        KeyboardShortcuts.enable(.toggleRecording)
+    }
+
+    /// A new meeting supersedes whatever the last one left: its request is
+    /// cancelled (the ssh process killed), its thread forgotten.
+    private func meetingStarted() {
+        if machine.phase.isInFlight || machine.cardVisible { perform(machine.close()) }
+        session = nil
+        sessionDirectory = nil
+        lastMeeting = nil
+    }
+
+    // MARK: - Settings
+
+    /// One stored value (`LiveCheckSettings.Key`), then everything re-read.
+    func set(_ value: String, for key: String) {
+        // A demo launch writes nothing (demo-mode design): the toggle stays off.
+        guard !DemoMode.isOn else { return }
+        _ = Keychain.set(value, key)
+        reload()
+    }
+
+    /// The Test button: ssh, `t3` and the project, nothing started. Reports
+    /// the round trip, or the exact error.
+    func test() {
+        guard !DemoMode.isOn else { return }
+        testTask?.cancel()
+        let settings = self.settings
+        if let problem = settings.configurationProblem {
+            testResult = .failed(problem)
+            return
+        }
+        let agent: T3Agent
+        do {
+            agent = try makeAgent(settings)
+        } catch {
+            testResult = .failed(String(describing: error))
+            return
+        }
+        isTesting = true
+        testResult = nil
+        testTask = Task { [weak self] in
+            let result: TestResult
+            do {
+                let seconds = try await agent.check(project: settings.project, timeout: 30)
+                let key = AppConfig.credentials().elevenLabsKey ?? ""
+                result = .passed(
+                    String(format: "Reached t3 on %@ and found the project in %.1f s.", settings.host, seconds)
+                        + (key.isEmpty ? " Add an ElevenLabs key (Settings → Accounts): Check that transcribes with Scribe." : "")
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                result = .failed(String(describing: error))
+            }
+            self?.isTesting = false
+            self?.testResult = result
+        }
+    }
+
+    // MARK: - Presses
+
+    /// The hotkey: start a check, focus the one in flight, or dismiss the card.
+    func press() {
+        guard settings.enabled else { return }
+        // The cheap checks only; the session is made when the press starts one.
+        let problem = machine.phase.isInFlight || machine.cardVisible ? nil : pressProblem()
+        perform(machine.press(problem: problem))
+    }
+
+    /// The card's Retry.
+    func retry() {
+        guard case .failed(_, true) = machine.phase else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            // Settings that moved the meeting to another thread make the
+            // question a new check (transcribed again), not a resend.
+            let resend = await self.session?.canResend(on: self.settings.connection) ?? false
+            self.perform(self.machine.retry(asking: resend), retrying: resend)
+        }
+    }
+
+    /// The card's close button.
+    func close() {
+        perform(machine.close())
+    }
+
+    /// The card's Copy: the Say line, else the whole reply or the failure.
+    func copy() {
+        let text: String
+        switch machine.phase {
+        case let .answered(answer): text = answer.say ?? answer.full
+        case let .failed(reason, _): text = reason
+        case let .notice(message): text = message
+        default: return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// The press's notice, or nil when a check can start.
+    private func pressProblem() -> String? {
+        guard let facts = RecordingController.shared?.liveMeetingFacts() else {
+            return "No meeting is recording. Check that works while Kleoth records a meeting."
+        }
+        if let problem = settings.configurationProblem { return problem }
+        if facts.tail == nil {
+            return "This meeting started before Check that was turned on. It works from the next meeting."
+        }
+        if (AppConfig.credentials().elevenLabsKey ?? "").isEmpty {
+            return "Check that needs an ElevenLabs API key (Settings → Accounts): it transcribes the call with ElevenLabs Scribe."
+        }
+        return nil
+    }
+
+    private func perform(_ effects: [LiveCheckMachine.Effect], retrying: Bool = false) {
+        for effect in effects {
+            switch effect {
+            case .start: begin(retrying: retrying)
+            case .show: showCard()
+            case .hide:
+                cardTimer?.cancel()
+                card.hide()
+            case .cancel:
+                request?.cancel()
+                request = nil
+            }
+        }
+    }
+
+    private func showCard() {
+        card.show()
+        scheduleExpiry()
+    }
+
+    /// Hides an answer after the user's timeout and a notice after a few
+    /// seconds; a failure and a request in flight stay until closed.
+    private func scheduleExpiry() {
+        cardTimer?.cancel()
+        let shown = machine.phase
+        let seconds: UInt64
+        switch shown {
+        case .notice: seconds = Self.noticeSeconds
+        case .answered where settings.cardSeconds > 0: seconds = UInt64(settings.cardSeconds)
+        default: return
+        }
+        cardTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.perform(self.machine.expire(shown))
+        }
+    }
+
+    private func begin(retrying: Bool) {
+        request?.cancel()
+        // The machine took a new id for this start: everything this request
+        // reports carries it, and lands only while it is still the current one.
+        let id = machine.requestId
+        let session: LiveCheckSession
+        let press: LiveCheckSession.Press
+        let source: LiveCheckSession.Source?
+        do {
+            (session, press, source) = try prepare(needsSource: !retrying)
+        } catch {
+            finish(failure: String(describing: error), canRetry: false, request: id)
+            return
+        }
+        Self.log.info("check: \(retrying ? "retry" : "press", privacy: .public)")
+        request = Task { [weak self] in
+            let stage: @Sendable (LiveCheckSession.Stage) async -> Void = { stage in
+                guard stage == .asking else { return }
+                await MainActor.run { self?.markAsking(request: id) }
+            }
+            do {
+                let outcome: LiveCheckSession.Outcome
+                if let source {
+                    outcome = try await session.check(source, press: press, stage: stage)
+                } else {
+                    outcome = try await session.retry(press: press, stage: stage)
+                }
+                Self.log.info("check \(outcome.entry.number): answered, scribe \(outcome.entry.transcriptionSeconds ?? 0, privacy: .public) s, t3 \(outcome.entry.agentSeconds ?? 0, privacy: .public) s")
+                self?.finish(answer: outcome.answer, request: id)
+            } catch is CancellationError {
+                Self.log.info("check: cancelled")
+            } catch let failure as LiveCheckSession.Failure {
+                Self.log.error("check failed: \(failure.entry?.outcome ?? "?", privacy: .public)")
+                self?.finish(failure: failure.reason, canRetry: failure.canRetry, request: id)
+            } catch {
+                self?.finish(failure: String(describing: error), canRetry: true, request: id)
+            }
+        }
+    }
+
+    private func markAsking(request id: Int) {
+        guard machine.asking(request: id) else { return }
+        card.refresh()
+    }
+
+    /// A late result of a closed or superseded request changes nothing: not
+    /// the card, and not `request`, which is the current one's handle.
+    private func finish(answer: LiveCheckAnswer, request id: Int) {
+        guard machine.answered(answer, request: id) else { return }
+        request = nil
+        card.refresh()
+        scheduleExpiry()
+    }
+
+    private func finish(failure reason: String, canRetry: Bool, request id: Int) {
+        guard machine.failed(reason, canRetry: canRetry, request: id) else { return }
+        request = nil
+        card.refresh()
+        cardTimer?.cancel()
+    }
+
+    /// The meeting's session (made on its first press, kept for the whole
+    /// meeting), this press's settings, meeting facts (the context file read
+    /// now) and agent, and, for a new check, the tail with the transcriber.
+    private func prepare(needsSource: Bool) throws -> (LiveCheckSession, LiveCheckSession.Press, LiveCheckSession.Source?) {
+        guard let facts = RecordingController.shared?.liveMeetingFacts() else {
+            // A retry after the meeting stopped: the same session, the last press's meeting.
+            if !needsSource, let session, let lastMeeting {
+                return (session, LiveCheckSession.Press(settings: settings, meeting: lastMeeting, agent: try makeAgent(settings)), nil)
+            }
+            throw LiveCheckError("No meeting is recording.")
+        }
+        if session == nil || sessionDirectory != facts.directory {
+            session = LiveCheckSession(threadName: meetingName(facts), startedAt: facts.startedAt, meetingDir: facts.directory)
+            sessionDirectory = facts.directory
+        }
+        guard let session else { throw LiveCheckError("No session.") }
+        let meeting = meeting(facts)
+        lastMeeting = meeting
+        let press = LiveCheckSession.Press(settings: settings, meeting: meeting, agent: try makeAgent(settings))
+        guard needsSource else { return (session, press, nil) }
+        guard let tail = facts.tail else {
+            throw LiveCheckError("This meeting started before Check that was turned on.")
+        }
+        guard let key = AppConfig.credentials().elevenLabsKey, !key.isEmpty else {
+            throw LiveCheckError("Check that needs an ElevenLabs API key (Settings → Accounts).")
+        }
+        let transcriber = LiveTailTranscriber(
+            scribe: ScribeClient(apiKey: key, transport: URLSessionTransport()),
+            keyterms: AppConfig.dictionaryStore.sentTerms(),
+            attribution: .mixed
+        )
+        return (session, press, .tail(tail, transcriber))
+    }
+
+    private func makeAgent(_ settings: LiveCheckSettings) throws -> T3Agent {
+        let remote = try SSHT3Remote(
+            settings: settings,
+            controlDirectory: LiveCheckRemote.controlDirectory(),
+            runner: FoundationProcessRunner()
+        )
+        return T3Agent(remote: remote, host: settings.host)
+    }
+
+    // MARK: - What the first press says about the meeting
+
+    /// The meeting's name: the calendar event, else a window title that named
+    /// a meeting, else the call app.
+    private func meetingName(_ facts: RecordingController.LiveMeetingFacts) -> String {
+        if let title = facts.calendar?.title { return title }
+        if let title = facts.context.windowTitle, !title.isEmpty { return title }
+        if let service = facts.context.service ?? facts.context.appName { return "\(service) call" }
+        return "Meeting"
+    }
+
+    private func meeting(_ facts: RecordingController.LiveMeetingFacts) -> LiveCheckMeeting {
+        let file = LiveCheckSession.contextFile(settings.contextFile)
+        return LiveCheckMeeting(
+            title: meetingName(facts),
+            startedAt: facts.startedAt,
+            app: facts.context.service ?? facts.context.appName,
+            attendees: facts.calendar?.participants ?? [],
+            notes: facts.calendar?.notes,
+            contextFileText: file?.text,
+            contextFileName: file?.name
+        )
+    }
+}
+
+struct LiveCheckError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
