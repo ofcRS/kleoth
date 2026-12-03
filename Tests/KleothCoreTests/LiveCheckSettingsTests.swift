@@ -1,0 +1,105 @@
+import Testing
+import Foundation
+@testable import KleothCore
+
+/// "Check that" settings and the character sets that keep user input off
+/// the remote command line (live-check design §3.6, §3.10). Host names and
+/// ids here are invented.
+@Suite struct LiveCheckSettingsTests {
+    @Test func defaultsAreOffWithAFiveMinuteWindow() {
+        let settings = LiveCheckSettings.load(config: [:])
+        #expect(settings.enabled == false)
+        #expect(settings.windowSeconds == 300)
+        #expect(settings.deadlineSeconds == 120)
+        #expect(settings.cardSeconds == 0)
+        #expect(settings.tailSeconds == 360)
+    }
+
+    @Test func onlyTheLiteralTrueTurnsItOn() {
+        for value in ["1", "yes", "TRUE", " "] {
+            #expect(LiveCheckSettings.load(config: ["live_check": value]).enabled == false)
+        }
+        #expect(LiveCheckSettings.load(config: ["live_check": "true"]).enabled)
+    }
+
+    @Test func readsEveryKeyTrimmedAndClampsNumbers() {
+        let settings = LiveCheckSettings.load(config: [
+            "live_check": "true",
+            "live_check_host": " devbox ",
+            "live_check_project": "11111111-2222-3333-4444-555555555555",
+            "live_check_provider": "example_provider",
+            "live_check_model": "example-model-1",
+            "live_check_ssh_options": "-i ~/.ssh/id_example",
+            "live_check_context_file": "~/notes/context.md",
+            "live_check_window_seconds": "5000",
+            "live_check_card_seconds": "120",
+            "live_check_deadline_seconds": "5",
+        ])
+        #expect(settings.host == "devbox")
+        #expect(settings.project == "11111111-2222-3333-4444-555555555555")
+        #expect(settings.provider == "example_provider")
+        #expect(settings.model == "example-model-1")
+        #expect(settings.sshOptions == "-i ~/.ssh/id_example")
+        #expect(settings.contextFile == "~/notes/context.md")
+        #expect(settings.windowSeconds == 900)
+        #expect(settings.cardSeconds == 120)
+        #expect(settings.deadlineSeconds == 20)
+        #expect(settings.configurationProblem == nil)
+    }
+
+    @Test func unparsableNumbersFallBackToDefaults() {
+        let settings = LiveCheckSettings.load(config: ["live_check_window_seconds": "five", "live_check_card_seconds": "-3"])
+        #expect(settings.windowSeconds == 300)
+        #expect(settings.cardSeconds == 0)
+    }
+
+    @Test func configurationProblemNamesWhatIsMissing() {
+        #expect(LiveCheckSettings().configurationProblem?.contains("SSH host") == true)
+        #expect(LiveCheckSettings(host: "devbox").configurationProblem?.contains("T3 project") == true)
+        #expect(LiveCheckSettings(host: "devbox", project: "p1", provider: "x").configurationProblem?.contains("both") == true)
+        #expect(LiveCheckSettings(host: "dev box", project: "p1").configurationProblem?.contains("SSH host") == true)
+        #expect(LiveCheckSettings(host: "devbox", project: "p1", sshOptions: "evil").configurationProblem != nil)
+    }
+
+    // MARK: - Validation
+
+    @Test func hostsAcceptAliasesAndUserAtHost() throws {
+        #expect(try LiveCheckValidation.host("devbox") == "devbox")
+        #expect(try LiveCheckValidation.host("me@dev-1.example.internal") == "me@dev-1.example.internal")
+        for bad in ["", "-oProxyCommand=x", "dev box", "dev;rm", "a@b@c", "dev'box", "dev$(x)", "@dev", "dev\n"] {
+            #expect(throws: LiveCheckValidation.Invalid.self) { try LiveCheckValidation.host(bad) }
+        }
+    }
+
+    @Test func idsAndSlugsRefuseShellCharacters() throws {
+        #expect(try LiveCheckValidation.threadId("mcp:0a1b2c3d-0000-4000-8000-00000000abcd") == "mcp:0a1b2c3d-0000-4000-8000-00000000abcd")
+        #expect(try LiveCheckValidation.project("/home/me/work") == "/home/me/work")
+        #expect(try LiveCheckValidation.slug("vendor/model-1.5", field: "model") == "vendor/model-1.5")
+        for bad in ["", "-x", "a b", "a'b", "a\\b", "a;b", "a$b", "a`b", "a\"b", "a|b", "a\nb", String(repeating: "a", count: 300)] {
+            #expect(throws: LiveCheckValidation.Invalid.self) { try LiveCheckValidation.threadId(bad) }
+            #expect(throws: LiveCheckValidation.Invalid.self) { try LiveCheckValidation.slug(bad, field: "model") }
+        }
+    }
+
+    @Test func titlesAreCleanedNotRefused() {
+        #expect(LiveCheckValidation.title("Weekly 'sync'\n\"team\" \\ $(rm) `x`") == "Weekly sync team $(rm) x")
+        #expect(LiveCheckValidation.title("--help") == "help")
+        let long = LiveCheckValidation.title(String(repeating: "word ", count: 40))
+        #expect(long.count <= 80)
+        #expect(long.hasSuffix("…"))
+        #expect(LiveCheckValidation.title("Планёрка  команды") == "Планёрка команды")
+    }
+
+    @Test func sshOptionsSplitLikeAShellAndRefusePositionals() throws {
+        #expect(try LiveCheckValidation.sshOptions("") == [])
+        #expect(try LiveCheckValidation.sshOptions("-i ~/.ssh/id_example -o IdentityAgent=none")
+            == ["-i", "~/.ssh/id_example", "-o", "IdentityAgent=none"])
+        #expect(try LiveCheckValidation.sshOptions("-o 'ProxyJump=jump host' -4") == ["-o", "ProxyJump=jump host", "-4"])
+        #expect(try LiveCheckValidation.sshOptions("-p2222 -A") == ["-p2222", "-A"])
+        #expect(try LiveCheckValidation.sshOptions("-4i key") == ["-4i", "key"])
+        // A bare word would become the destination or the remote command.
+        for bad in ["otherhost", "-i key extra", "-o", "-i", "-- host", "-o 'unclosed"] {
+            #expect(throws: LiveCheckValidation.Invalid.self) { try LiveCheckValidation.sshOptions(bad) }
+        }
+    }
+}
