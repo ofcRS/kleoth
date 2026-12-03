@@ -11,11 +11,14 @@ import Foundation
     private let project = "11111111-2222-3333-4444-555555555555"
 
     @Test func controlDirectoryIsPrivateAndRefusesAPlantedLink() throws {
-        // Short on purpose: a socket path must fit 104 bytes.
-        let root = URL(fileURLWithPath: "/tmp/kl-\(UUID().uuidString.prefix(8))")
+        // Short on purpose: `<root>/h/Library/Caches/dev.kleoth.app/ssh` must
+        // stay within 45 bytes for the master's socket name to fit.
+        var template = Array("/tmp/kXXX".utf8CString)
+        let rootPath = try #require(template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }.map { String(cString: $0) })
+        let root = URL(fileURLWithPath: rootPath)
         defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appendingPathComponent("home")
-        let temporary = root.appendingPathComponent("tmp")
+        let home = root.appendingPathComponent("h")
+        let temporary = root.appendingPathComponent("t")
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         let made = try #require(LiveCheckRemote.controlDirectory(home: home, temporary: temporary))
         #expect(made.path.hasSuffix("Library/Caches/dev.kleoth.app/ssh"))
@@ -77,6 +80,11 @@ import Foundation
         )
         #expect(arguments.prefix(3) == ["-T", "-o", "BatchMode=yes"])
         #expect(arguments.contains("ConnectTimeout=10"))
+        // No forwarding from ~/.ssh/config rides along: ssh keeps the first
+        // value it reads, and these come before the user's options.
+        let userOptions = try #require(arguments.firstIndex(of: "-i"))
+        #expect(try #require(arguments.firstIndex(of: "ClearAllForwardings=yes")) < userOptions)
+        #expect(try #require(arguments.firstIndex(of: "ForwardAgent=no")) < userOptions)
         #expect(arguments.contains("ControlMaster=auto"))
         #expect(arguments.contains("ControlPath=/tmp/kleoth-ssh-501/%C"))
         #expect(arguments.contains("ControlPersist=600"))
@@ -88,14 +96,28 @@ import Foundation
         }
     }
 
-    @Test func controlPathFitsTheSocketLimit() {
-        let short = URL(fileURLWithPath: "/Users/me/Library/Caches/dev.kleoth/ssh")
+    /// The socket an OpenSSH master binds first is `<dir>/<40 hex>.<16 chars>`:
+    /// it must fit 103 bytes, or ssh exits 255 with "too long for Unix
+    /// domain socket". Realistic homes: `/Users/` + 2…18 characters.
+    @Test func controlPathLeavesRoomForTheMastersTemporarySocket() {
         let fallback = URL(fileURLWithPath: "/tmp/kleoth-ssh-501")
-        #expect(LiveCheckRemote.controlPath(preferred: short, fallback: fallback) == short)
-        let long = URL(fileURLWithPath: "/Users/" + String(repeating: "x", count: 70) + "/Library/Caches/dev.kleoth/ssh")
-        #expect(LiveCheckRemote.controlPath(preferred: long, fallback: fallback) == fallback)
-        let spaced = URL(fileURLWithPath: "/Users/my name/Library/Caches/dev.kleoth/ssh")
+        for length in 2...18 {
+            let preferred = URL(fileURLWithPath: "/Users/" + String(repeating: "u", count: length) + "/Library/Caches/dev.kleoth.app/ssh")
+            let chosen = LiveCheckRemote.controlPath(preferred: preferred, fallback: fallback)
+            let socket = (chosen?.path ?? "") + "/" + String(repeating: "f", count: 40) + "." + String(repeating: "r", count: 16)
+            #expect(socket.utf8.count <= 103, "home of \(length) characters: \(socket.utf8.count) bytes")
+            // Only a home of 4 characters or fewer keeps the Caches folder.
+            #expect(chosen == (length <= 4 ? preferred : fallback), "home of \(length) characters")
+        }
+        // A 5-character user name: the reviewer's /Users/alice.
+        let alice = URL(fileURLWithPath: "/Users/alice/Library/Caches/dev.kleoth.app/ssh")
+        #expect(alice.path.utf8.count + 41 + 17 == 104)
+        #expect(LiveCheckRemote.controlPath(preferred: alice, fallback: fallback) == fallback)
+        let spaced = URL(fileURLWithPath: "/Users/a b/Library/Caches/dev.kleoth/ssh")
         #expect(LiveCheckRemote.controlPath(preferred: spaced, fallback: fallback) == fallback)
+        // A fallback that does not fit either: no sharing at all.
+        let deep = URL(fileURLWithPath: "/tmp/" + String(repeating: "d", count: 41))
+        #expect(LiveCheckRemote.controlPath(preferred: alice, fallback: deep) == nil)
     }
 
     // MARK: - Real shells

@@ -67,15 +67,20 @@ public struct SSHT3Remote: T3Remote {
     }
 
     /// What ssh needs from Kleoth's environment and nothing else: the home
-    /// folder (its config and keys), the agent socket, the locale.
+    /// folder (its config and keys), the agent socket, the locale, and a PATH
+    /// that also finds the Homebrew tools a `ProxyCommand` or `Match exec` in
+    /// `~/.ssh/config` names (`cloudflared`, `tailscale`, …) — the app's own
+    /// PATH is launchd's, without them. System folders first.
     static func environment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         var out: [String: String] = [:]
         for key in ["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
             if let value = base[key] { out[key] = value }
         }
-        out["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        out["PATH"] = childPath
         return out
     }
+
+    static let childPath = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
 }
 
 /// What `t3 thread start|send --wait --json` prints (probed on 0.1.11,

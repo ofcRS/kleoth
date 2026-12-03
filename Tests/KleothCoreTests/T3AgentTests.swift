@@ -190,7 +190,9 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
         #expect(call.arguments.suffix(2).first == "devbox")
         #expect(call.arguments.last?.contains("'mcp:t'") == true)
         #expect(!call.arguments.joined(separator: " ").contains("hello"))
-        #expect(call.environment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin")
+        // System folders first, then Homebrew's, for a ProxyCommand tool.
+        #expect(call.environment["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+        #expect(call.arguments.contains("ClearAllForwardings=yes"))
         #expect(call.environment.keys.allSatisfy { ["HOME", "USER", "LOGNAME", "SSH_AUTH_SOCK", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "PATH"].contains($0) })
     }
 }

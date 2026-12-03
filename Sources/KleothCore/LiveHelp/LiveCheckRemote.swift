@@ -68,8 +68,12 @@ public enum LiveCheckRemote {
     }
 
     /// The argv for `/usr/bin/ssh`: batch mode (never a password prompt), a
-    /// connect timeout, connection reuse through `controlPath` when given,
-    /// the user's extra options, then `--`, the host and the remote command.
+    /// connect timeout, no forwarding of any kind, connection reuse through
+    /// `controlPath` when given, the user's extra options, then `--`, the host
+    /// and the remote command. ssh keeps the FIRST value it gets for an
+    /// option, so Kleoth's own come before the user's and before
+    /// `~/.ssh/config`: a `LocalForward`, `RemoteForward`, `DynamicForward` or
+    /// `ForwardAgent` set for the host there never rides along.
     public static func sshArguments(
         host: String,
         extraOptions: [String],
@@ -83,6 +87,8 @@ public enum LiveCheckRemote {
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3",
             "-o", "LogLevel=ERROR",
+            "-o", "ClearAllForwardings=yes",
+            "-o", "ForwardAgent=no",
         ]
         if let controlPath {
             arguments += [
@@ -112,16 +118,32 @@ public enum LiveCheckRemote {
         return "'" + word + "'"
     }
 
-    /// Where the shared connection's socket lives: `%C` (a hash of the local
-    /// host, remote host, port and user) inside a private directory. A unix
-    /// socket path is limited to 104 bytes, so a long home folder falls back
-    /// to a per-user directory under /tmp. `directory` must exist with mode
-    /// 0700 (the app creates it); nil when neither fits.
+    /// A unix socket path holds at most 103 bytes (`sun_path` is 104 with
+    /// its NUL; a 104-byte bind fails "AF_UNIX path too long", probed
+    /// 2026-12-03).
+    static let socketPathLimit = 103
+    /// `/%C`: the separator and 40 hex characters (a SHA-1 of the local
+    /// host, remote host, port and user).
+    static let controlNameLength = 41
+    /// An OpenSSH master first binds `<ControlPath>.<16 random characters>`
+    /// and renames it into place, so the socket path needs this much more room
+    /// (`unix_listener: path "…" too long for Unix domain socket`, exit 255).
+    static let masterSuffixLength = 17
+    /// The longest control directory that fits: 45 bytes.
+    static var maximumControlDirectoryLength: Int { socketPathLimit - controlNameLength - masterSuffixLength }
+
+    /// Where the shared connection's socket lives: `%C` inside a private
+    /// directory, the first of `preferred` and `fallback` whose path leaves
+    /// room for the master's temporary name. `~/Library/Caches/dev.kleoth.app/ssh`
+    /// fits only a home folder of `/Users/` plus at most 4 characters, so
+    /// most Macs use the per-user `/tmp/kleoth-ssh-<uid>`. The directory must
+    /// exist with mode 0700 (``controlDirectory(home:temporary:uid:)``); nil
+    /// when neither fits.
     public static func controlPath(preferred: URL, fallback: URL) -> URL? {
-        // `%C` expands to 40 hex characters; one more for the separator.
         for directory in [preferred, fallback] {
             let path = directory.path
-            if path.utf8.count + 41 <= 100, !path.contains(where: { $0.isWhitespace || $0 == "%" || $0 == "\"" }) {
+            if path.utf8.count <= maximumControlDirectoryLength,
+               !path.contains(where: { $0.isWhitespace || $0 == "%" || $0 == "\"" }) {
                 return directory
             }
         }
@@ -129,7 +151,8 @@ public enum LiveCheckRemote {
     }
 
     /// The control directory, made private: `~/Library/Caches/dev.kleoth.app/ssh`,
-    /// or `/tmp/kleoth-ssh-<uid>` when the home path is too long for a socket.
+    /// or `/tmp/kleoth-ssh-<uid>` when the home path is too long for a socket
+    /// (``controlPath(preferred:fallback:)``).
     /// Created with mode 0700; an existing one must be a real directory owned
     /// by this user (its mode is then set to 0700). nil = no connection
     /// sharing (every press pays the full handshake, nothing else changes).
