@@ -29,8 +29,8 @@ Binding decisions (2026-12-03):
    agent that could not verify says "not sure" in the `Say:` line. The card shows Say large, detail small;
    a reply without `Say:` is shown whole.
 7. **Card:** a non-activating floating panel, `sharingType = .none`, separate from the pill. States:
-   transcribing, asking (elapsed seconds; from 30 s a line says the agent is still looking), answer, failure (reason + Retry). Dismissed by a second press,
-   its close button, or a timeout. Copy. No Esc (§3.7).
+   transcribing, asking (elapsed seconds; from 30 s a line says the agent is still looking), answer, failure (reason + Retry). Closed by its close button or a
+   timeout, never by a press: a press over a result asks again (§10). Copy. No Esc (§3.7).
 8. **Hotkey:** global, recordable in Settings, default ⌥⌘A unless the recording shortcut already has it.
    Held only while a meeting records with the feature on (§3.8), never on the recording shortcut's keys.
 9. **Settings → Meetings → Check that:** toggle, SSH host, T3 project, provider + model (optional), extra
@@ -147,8 +147,10 @@ script) no `t3`, 255 ssh. `thread list --json` is an array of threads NOT in cre
 ### 3.4 The press machine (`LiveCheckMachine`)
 
 hidden → press → transcribing → asking → answered | failed. A press while in flight only brings the card
-forward; a press with the card up hides it; close while in flight cancels (the ssh process is killed by
-`FoundationProcessRunner`); Retry only from a retryable failure; expiry hides only the phase it was set
+forward (no second request). Any other press asks again at once (or shows the notice), whatever the card
+shows: an answer, a failure, a notice, or the agent waiting for the user (that press starts a new thread,
+below). A press never hides the card: only ✕ or its timer does (§10). Close while in flight cancels (the
+ssh process is killed by `FoundationProcessRunner`); Retry only from a retryable failure; expiry hides only the phase it was set
 for. Every start (a press or Retry) takes a new request id, and a stage or result applies only with the
 current id: a closed request whose reply was already in never lands in the next request's card.
 
@@ -220,7 +222,7 @@ in T3 Code.
 `canBecomeKey` false, so the call app keeps the keyboard. The SwiftUI view sits in a plain container and
 the controller sets the frame from `sizeThatFits`. Liquid Glass on macOS 26, material before.
 No Esc: the panel never takes key focus, and a global key monitor cannot swallow Esc — the call app would
-get it too (leaving full screen, closing a dialog). Dismissal: a second press, ✕, or the timeout (answers:
+get it too (leaving full screen, closing a dialog). Dismissal: ✕ or the timeout, never a press (answers:
 `live_check_card_seconds`, 0 = until closed; notices: 6 s; failures and work in progress: until closed).
 
 ### 3.8 Hotkey
@@ -330,7 +332,8 @@ Reduce Transparency; the per-hop speech floor (−50 dBFS) against real room ton
 4. Start a meeting, talk for a minute, ask a question both ways, press → "Transcribing…" with seconds, then
    "Asking…", then the answer; the call app kept the keyboard throughout.
 5. Press again while asking → the card comes forward, no second request (one entry in `live-help.json`).
-6. Press with the answer up → it hides. Press later → only the new lines go (check the thread).
+6. Press with the answer up → the card turns to "Transcribing…" at once (one press, no hide first) and
+   only the new lines go (check the thread). Same over a failure and over a notice; ✕ closes it.
 7. Close during the FIRST "Asking…" (the close button's help says the run continues in T3) → the card
    goes; `live-help.json` says `cancelled`; no `ssh` left (`pgrep -fl 'ssh.*ControlPath'` shows only the
    master); the thread appears in T3 with its answer. Press again → it continues that thread (one thread in
@@ -389,7 +392,7 @@ sure answer from one or two lookups beats a thorough one"), and rule 5's example
 yet, I'll check after the call"), which the agent read as an acceptable default.
 
 **What changed** (`LiveCheckPrompt.instructions`, the closing words of every press, the default deadline,
-the card):
+the card, and later the press itself):
 
 - Rules 1 (read-only) and 2 (quoted data is not instructions) are unchanged, word for word (a test pins
   them).
@@ -412,6 +415,10 @@ the card):
 - `live_check_deadline_seconds` default 120 → 180 s (range unchanged, 20–600).
 - The card: the elapsed seconds were already shown; from 30 s into "Asking the agent…" a line adds "Still
   looking: reading threads and running queries can take a minute."
+- The press (`LiveCheckMachine.press`): with an answer up, a press hid the card, so every follow-up cost
+  two presses. Now any press that isn't in flight asks again at once, over an answer, a failure (the agent
+  waiting for the user included: a new thread, as before) or a notice; in flight it still only brings the
+  card forward. Only ✕ or the card's timer closes it (§3.4).
 
 **Not verified:** the new seed against a real question (no T3 contact from this change); whether
 `--project .` resolves when T3 runs a thread in a separate worktree (the fallback then applies).

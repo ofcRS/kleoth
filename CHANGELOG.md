@@ -4,6 +4,12 @@ All notable changes to Kleoth are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Check that: one press asks a follow-up.** With an answer, a failure or a notice on the card, pressing the shortcut now asks again at once instead of hiding the card first, so a follow-up question no longer takes two presses. While a check is running, a press still only brings the card forward. The card closes with its close button or when its time is up.
+
 ## [0.5.12] — 2026-12-03
 
 ### Changed
