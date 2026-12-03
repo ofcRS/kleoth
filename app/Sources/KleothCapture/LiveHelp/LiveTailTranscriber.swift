@@ -34,10 +34,26 @@ public struct LiveTailTranscriber: Sendable {
     public let keyterms: [String]
     public let attribution: LiveTailAttribution
 
-    /// Below this RMS a lane holds no speech (room tone, a muted mic), and
-    /// is not sent.
-    public static let silenceRMS: Float = 0.002
+    /// A lane holds speech when at least ``minimumVoicedSeconds`` of its
+    /// 50 ms hops reach this RMS (−50 dBFS); otherwise (room tone, a muted
+    /// mic, a click) it is not sent. Judged per hop, never over the whole
+    /// span: one quiet sentence in a five-minute window averages below any
+    /// sensible floor.
+    public static let speechHopRMS: Float = 0.003
+    public static let minimumVoicedSeconds = 0.25
     public static let hopSeconds = 0.05
+
+    /// Whether a lane's per-hop envelope (``LiveCheckAudio/envelope(_:sampleRate:hopSeconds:)``
+    /// at ``hopSeconds``) holds speech.
+    static func isVoiced(_ envelope: [Float]) -> Bool {
+        let needed = max(1, Int((minimumVoicedSeconds / hopSeconds).rounded()))
+        var loud = 0
+        for value in envelope where value >= speechHopRMS {
+            loud += 1
+            if loud >= needed { return true }
+        }
+        return false
+    }
     /// AAC for the upload: 16 kHz mono tops out at 48 kbps (`AudioFormat.maxAACBitRate`).
     static let bitRate = 48_000
 
@@ -58,8 +74,10 @@ public struct LiveTailTranscriber: Sendable {
     /// clock) are dropped (the previous press sent them).
     public func transcribe(_ snapshot: LiveTailSnapshot, keepFrom: Double) async throws -> LiveTailTranscript {
         let started = ContinuousClock.now
-        let micVoiced = LiveCheckAudio.rms(snapshot.mic[...]) >= Self.silenceRMS
-        let systemVoiced = LiveCheckAudio.rms(snapshot.system[...]) >= Self.silenceRMS
+        let micEnergy = LiveCheckAudio.envelope(snapshot.mic, hopSeconds: Self.hopSeconds)
+        let systemEnergy = LiveCheckAudio.envelope(snapshot.system, hopSeconds: Self.hopSeconds)
+        let micVoiced = Self.isVoiced(micEnergy)
+        let systemVoiced = Self.isVoiced(systemEnergy)
         guard micVoiced || systemVoiced else {
             return LiveTailTranscript(lines: [], billedSeconds: 0, seconds: Self.seconds(since: started), calls: 0, languageCode: nil)
         }
@@ -77,8 +95,8 @@ public struct LiveTailTranscriber: Sendable {
             )
             let words = ChannelAttribution.attribute(
                 words: result.response.words ?? [],
-                micEnergy: LiveCheckAudio.envelope(snapshot.mic, hopSeconds: Self.hopSeconds),
-                systemEnergy: LiveCheckAudio.envelope(snapshot.system, hopSeconds: Self.hopSeconds),
+                micEnergy: micEnergy,
+                systemEnergy: systemEnergy,
                 hopSeconds: Self.hopSeconds
             ).words
             return LiveTailTranscript(

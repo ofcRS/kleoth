@@ -27,7 +27,9 @@ public enum LiveCheckAudio {
         return out
     }
 
-    /// The RMS of the whole span: how the press tells speech from a silent lane.
+    /// The RMS of the whole span (the mix's loudness gain). Never the speech
+    /// test: one quiet sentence in minutes of silence averages below any floor
+    /// (`LiveTailTranscriber.isVoiced` judges per hop).
     public static func rms(_ samples: ArraySlice<Float>) -> Float {
         guard !samples.isEmpty else { return 0 }
         var sum: Float = 0

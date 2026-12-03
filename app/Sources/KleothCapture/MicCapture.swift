@@ -118,8 +118,9 @@ public final class MicCapture {
 
     /// @Sendable real-time callback: one meter store (a single `vDSP_measqv`)
     /// and one (converted) file write, no allocation/await/locks. With "Check
-    /// that" on, then one more conversion into the tail and a short
-    /// unfair-lock append (`LaneTail.append`), after the file write.
+    /// that" on, then one more conversion into the tail (a small per-buffer
+    /// allocation when it resamples, as the file write's converter makes) and
+    /// a short unfair-lock append (`LaneTail.append`), after the file write.
     ///
     /// - Throws: ``ObjCExceptionError`` when AVFoundation raises on a format
     ///   that does not match the hardware (see `DictationCapture.installTap`).

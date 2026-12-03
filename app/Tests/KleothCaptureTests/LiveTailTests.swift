@@ -102,6 +102,30 @@ import Testing
         #expect(LiveCheckAudio.rms(late.mic[...]) > 0.3)
     }
 
+    /// A press ends where both live lanes are: the system tap delivers every
+    /// ~10 ms, the mic every ~85 ms, so ending at the newer lane would commit
+    /// the mic's last buffer as sent before it arrived.
+    @Test func aPressEndsWhereTheLaggingLiveLaneIs() {
+        // Both live: the earlier one.
+        #expect(LiveTail.endOfPress(lanes: [(99.9, true), (100.0, true)], clock: 100.0) == 99.9)
+        // A lane never fed (no tap) or stalled past 2 s is not waited for.
+        #expect(LiveTail.endOfPress(lanes: [(0, false), (100.0, true)], clock: 100.0) == 100.0)
+        #expect(LiveTail.endOfPress(lanes: [(97.5, true), (100.0, true)], clock: 100.0) == 100.0)
+        #expect(LiveTail.endOfPress(lanes: [(98.5, true), (100.0, true)], clock: 100.0) == 98.5)
+        // A replay feeds faster than the clock: both are live.
+        #expect(LiveTail.endOfPress(lanes: [(300, true), (299.5, true)], clock: 0.4) == 299.5)
+        // Nothing live: the newest cursor.
+        #expect(LiveTail.endOfPress(lanes: [(50, true), (40, true)], clock: 100) == 50)
+        #expect(LiveTail.endOfPress(lanes: [(0, false), (0, false)], clock: 1) == 0)
+    }
+
+    @Test func aTailFedOnOneLaneEndsAtThatLane() throws {
+        let tail = LiveTail(seconds: 10)
+        try feed(tail.mic, format: format(rate: 16_000, channels: 1), seconds: 2, voiced: [0])
+        #expect(!tail.system.hasFed)
+        #expect(tail.now == tail.mic.cursorSeconds)
+    }
+
     @Test func snapshotIsOnTheSixteenKilohertzGrid() {
         let tail = LiveTail(seconds: 5)
         let snapshot = tail.snapshot(from: 1.00003, to: 2.5)
@@ -185,6 +209,32 @@ import Testing
         #expect(result.calls == 0)
         #expect(result.lines.isEmpty)
         #expect(result.billedSeconds == 0)
+    }
+
+    /// One quiet second in a five-minute window: its RMS over the whole span
+    /// is 0.0012, under the old whole-span floor (0.002), so the lane was
+    /// never sent. Per hop it is plainly speech.
+    @Test func oneQuietSentenceInALongWindowIsSent() async throws {
+        let seconds = 300.0
+        let quiet = voiced(seconds, from: 150, to: 151).map { $0 * 0.1 }   // 0.03 peak, 0.021 RMS
+        #expect(LiveCheckAudio.rms(quiet[...]) < 0.002)
+        let snapshot = LiveTailSnapshot(start: 0, mic: quiet, system: [Float](repeating: 0, count: quiet.count))
+        let scribe = FakeScribe(words: [ScribeWord(text: "Yes.", start: 150.2, end: 150.6, type: "word", speakerId: "speaker_0")])
+        let result = try await LiveTailTranscriber(scribe: scribe, keyterms: []).transcribe(snapshot, keepFrom: 0)
+        #expect(scribe.options.count == 1)
+        #expect(result.lines.map(\.text) == ["Yes."])
+    }
+
+    @Test func roomToneAndAClickAreNotSpeech() {
+        let hop = Int(LiveTailTranscriber.hopSeconds * LiveCheckAudio.sampleRate)
+        // Room tone at −60 dBFS with one 20 ms click at 0.5.
+        var samples = (0..<(60 * Int(LiveCheckAudio.sampleRate))).map { index in 0.001 * sinf(Float(index) * 0.37) * 1.41 }
+        for index in 0..<320 { samples[10 * hop + index] = 0.5 }
+        let envelope = LiveCheckAudio.envelope(samples, hopSeconds: LiveTailTranscriber.hopSeconds)
+        #expect(!LiveTailTranscriber.isVoiced(envelope))
+        // Five loud hops (0.25 s) are enough.
+        for index in 0..<(5 * hop) { samples[400 * hop + index] = 0.01 }
+        #expect(LiveTailTranscriber.isVoiced(LiveCheckAudio.envelope(samples, hopSeconds: LiveTailTranscriber.hopSeconds)))
     }
 
     @Test func theMixKeepsAQuietMicAudible() throws {

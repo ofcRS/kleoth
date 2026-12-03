@@ -16,19 +16,40 @@ public final class LiveTail: @unchecked Sendable {
     public let mic: LaneTail
     public let system: LaneTail
     public let seconds: Int
+    private let clock: LaneClock
 
     /// `seconds` of each lane are kept (the window plus a margin:
     /// `LiveCheckSettings.tailSeconds`).
     public init(seconds: Int) {
         self.seconds = max(1, seconds)
-        let clock = LaneClock()
+        clock = LaneClock()
         mic = LaneTail(seconds: self.seconds, clock: clock)
         system = LaneTail(seconds: self.seconds, clock: clock)
     }
 
-    /// The newest moment either lane holds, seconds since the session began.
+    /// Where a press ends, seconds since the session began: the moment both
+    /// live lanes have reached (``endOfPress(lanes:clock:)``).
     public var now: Double {
-        max(mic.cursorSeconds, system.cursorSeconds)
+        Self.endOfPress(
+            lanes: [(mic.cursorSeconds, mic.hasFed), (system.cursorSeconds, system.hasFed)],
+            clock: Double(clock.position) / LiveCheckAudio.sampleRate
+        )
+    }
+
+    /// A lane whose newest sample is older than this is not waited for (a
+    /// dead tap, a device switch in progress).
+    static let staleLaneSeconds = 2.0
+
+    /// The newest moment every LIVE lane holds: a lane that has been fed and
+    /// is no more than ``staleLaneSeconds`` behind `clock`. The lanes deliver
+    /// in different sizes (the mic tap ~85 ms, the system tap ~10 ms), so the
+    /// newer lane's last buffers are past the other's end; a press that ended
+    /// there would commit the lagging lane's not-yet-delivered speech as sent,
+    /// and the next press would drop it (its words start before `keepFrom`).
+    /// No live lane: the newest cursor.
+    static func endOfPress(lanes: [(cursor: Double, fed: Bool)], clock: Double) -> Double {
+        let live = lanes.filter { $0.fed && $0.cursor >= clock - staleLaneSeconds }.map(\.cursor)
+        return live.min() ?? lanes.map(\.cursor).max() ?? 0
     }
 
     /// The `livecheck` probe's way in: two lane files fed through the same
@@ -130,8 +151,16 @@ public final class LaneTail: @unchecked Sendable {
         self.clock = clock
     }
 
+    /// Written under `lock`.
+    private var fed = false
+
     var cursorSeconds: Double {
         Double(lock.withLockUnchecked { ring.writeCursor }) / LiveCheckAudio.sampleRate
+    }
+
+    /// Some capture has appended audio (a lane with no tap never has).
+    var hasFed: Bool {
+        lock.withLockUnchecked { fed }
     }
 
     /// Appends 16 kHz mono samples. Audio thread: no allocation, one short lock.
@@ -143,6 +172,7 @@ public final class LaneTail: @unchecked Sendable {
                 ring.fillSilence(through: expected - Int64(count))
             }
             ring.append(UnsafeBufferPointer(start: samples, count: count))
+            fed = true
         }
     }
 
@@ -183,10 +213,13 @@ public final class LaneTail: @unchecked Sendable {
 }
 
 /// Turns one tap's buffers into 16 kHz mono for a ``LaneTail``, on the audio
-/// thread, into buffers allocated up front — the ``TapWriter`` pattern: the
-/// channels are AVERAGED first (``MonoDownmix``; `AVAudioConverter` turns a
-/// discrete layout into silence and keeps only the left of a stereo one),
-/// then only a mono rate change is left to the converter.
+/// thread — the ``TapWriter`` pattern: the channels are AVERAGED first
+/// (``MonoDownmix``; `AVAudioConverter` turns a discrete layout into silence
+/// and keeps only the left of a stereo one), then only a mono rate change is
+/// left to the converter. The mix and the conversion write into buffers
+/// allocated up front; a feed that converts still allocates a little per
+/// buffer, as `TapWriter.write` does: the one-shot holder and the converter's
+/// input block (a few dozen bytes, freed in the same callback).
 ///
 /// `@unchecked Sendable`: only the one audio thread touches it between the
 /// tap's install and its removal.
@@ -241,6 +274,8 @@ final class LaneTailFeeder: @unchecked Sendable {
             if let samples = buffer.floatChannelData?[0] { lane.append(samples, count: Int(buffer.frameLength)) }
             return
         }
+        // Drained synchronously inside `convert`, on this thread. The holder
+        // and the block are this feed's only heap allocations (see the type).
         let source = OneBuffer(buffer)
         var error: NSError?
         scratch.frameLength = 0
