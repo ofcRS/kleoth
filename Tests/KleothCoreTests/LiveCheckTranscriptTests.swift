@@ -126,11 +126,13 @@ import Foundation
         var machine = LiveCheckMachine()
         let now = Date(timeIntervalSince1970: 100)
         #expect(machine.press(problem: nil, now: now) == [.start, .show])
+        let request = machine.requestId
         #expect(machine.phase == .transcribing(since: now))
         #expect(machine.press(problem: nil) == [.show])          // focuses, never a second request
-        machine.asking(now: now)
+        #expect(machine.requestId == request)
+        #expect(machine.asking(request: request, now: now) == true)
         #expect(machine.press(problem: nil) == [.show])
-        machine.answered(LiveCheckAnswer(reply: "Say: Done."))
+        #expect(machine.answered(LiveCheckAnswer(reply: "Say: Done."), request: request) == true)
         #expect(machine.phase == .answered(LiveCheckAnswer(reply: "Say: Done.")))
         #expect(machine.press(problem: nil) == [.hide])          // dismiss
         #expect(machine.press(problem: nil).contains(.start))   // the next press asks again
@@ -139,20 +141,46 @@ import Foundation
     @Test func closeCancelsInFlightAndLateResultsAreIgnored() {
         var machine = LiveCheckMachine()
         _ = machine.press(problem: nil)
+        let request = machine.requestId
         #expect(machine.close() == [.cancel, .hide])
-        machine.answered(LiveCheckAnswer(reply: "late"))
-        machine.failed("late", canRetry: true)
+        #expect(machine.answered(LiveCheckAnswer(reply: "late"), request: request) == false)
+        #expect(machine.failed("late", canRetry: true, request: request) == false)
         #expect(machine.phase == .hidden)
         #expect(machine.close() == [.hide])
+    }
+
+    /// Closed, pressed again: the first request finishes late (its reply was
+    /// in before ssh was killed). Neither its stage nor its result may land
+    /// in the second request's card.
+    @Test func aClosedRequestsLateResultNeverTakesOverTheNextOne() {
+        var machine = LiveCheckMachine()
+        let now = Date(timeIntervalSince1970: 100)
+        _ = machine.press(problem: nil, now: now)
+        let first = machine.requestId
+        _ = machine.close()
+        #expect(machine.press(problem: nil, now: now) == [.start, .show])
+        let second = machine.requestId
+        #expect(second != first)
+        #expect(machine.asking(request: first) == false)
+        #expect(machine.answered(LiveCheckAnswer(reply: "Say: Old."), request: first) == false)
+        #expect(machine.failed("old", canRetry: true, request: first) == false)
+        #expect(machine.phase == .transcribing(since: now))
+        #expect(machine.answered(LiveCheckAnswer(reply: "Say: New."), request: second) == true)
+        #expect(machine.phase == .answered(LiveCheckAnswer(reply: "Say: New.")))
     }
 
     @Test func retryOnlyFromARetryableFailure() {
         var machine = LiveCheckMachine()
         _ = machine.press(problem: nil)
-        machine.failed("Couldn't reach devbox over SSH.", canRetry: true)
+        let first = machine.requestId
+        machine.failed("Couldn't reach devbox over SSH.", canRetry: true, request: first)
         #expect(machine.retry(asking: true) == [.start, .show])
         #expect(machine.phase.isInFlight)
-        machine.failed("t3 isn't installed.", canRetry: false)
+        // Retry is a new request: the failed one's id no longer applies.
+        #expect(machine.failed("old", canRetry: true, request: first) == false)
+        let second = machine.requestId
+        #expect(second != first)
+        #expect(machine.failed("t3 isn't installed.", canRetry: false, request: second) == true)
         #expect(machine.retry(asking: true) == [])
     }
 
@@ -160,9 +188,35 @@ import Foundation
         var machine = LiveCheckMachine()
         _ = machine.press(problem: nil)
         let answer = LiveCheckAnswer(reply: "Say: A.")
-        machine.answered(answer)
+        machine.answered(answer, request: machine.requestId)
         #expect(machine.expire(.answered(LiveCheckAnswer(reply: "Say: B."))) == [])
         #expect(machine.expire(.answered(answer)) == [.hide])
         #expect(machine.cardVisible == false)
+    }
+}
+
+/// When the shortcut is held (design §3.8).
+@Suite struct LiveCheckHotkeyTests {
+    private func state(enabled: Bool = true, recording: Bool = true, demo: Bool = false, _ shortcut: String?, record: String? = "⌥⌘R") -> LiveCheckHotkey.State {
+        LiveCheckHotkey.state(enabled: enabled, meetingRecording: recording, demo: demo, shortcut: shortcut, recordShortcut: record)
+    }
+
+    @Test func onlyDuringAMeetingWithTheFeatureOn() {
+        #expect(state("⌥⌘A") == .on)
+        #expect(state(recording: false, "⌥⌘A") == .off)   // nothing grabbed between meetings
+        #expect(state(enabled: false, "⌥⌘A") == .off)
+        #expect(state(demo: true, "⌥⌘A") == .off)
+        #expect(state(nil) == .off)
+        #expect(state(nil, record: nil) == .off)
+    }
+
+    /// The recording shortcut's keys: never registered (a press would also
+    /// stop the meeting, and letting go would unregister both), whether or
+    /// not a meeting records, so Settings can say so at once.
+    @Test func theRecordingShortcutsKeysAreNeverTaken() {
+        #expect(state("⌥⌘R") == .collides)
+        #expect(state(recording: false, "⌥⌘R") == .collides)
+        #expect(state(enabled: false, "⌥⌘R") == .off)
+        #expect(state("⌥⌘A", record: nil) == .on)
     }
 }

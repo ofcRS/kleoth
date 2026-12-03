@@ -151,7 +151,9 @@ final class UpdaterController: NSObject, ObservableObject {
             // Starts in the turn the recording is saved, when `isActive` is already false.
             recordingTranscription: !(screen?.transcribingPaths.isEmpty ?? true),
             dictation: (dictation?.isSessionActive ?? false) || !(dictation?.busyPendingIds.isEmpty ?? true),
+            // A Check that request can outlive its meeting (a Retry after the stop).
             backgroundJobs: (meetings?.pipelineJobsPending ?? 0) > 0 || !(CoverController.shared?.busyPaths.isEmpty ?? true)
+                || (LiveCheckController.shared?.isRequestInFlight ?? false)
         )
     }
 

@@ -31,6 +31,11 @@ public struct LiveCheckMachine: Sendable, Equatable {
     /// Whether the card is on screen. In flight it can be hidden (✕ cancels,
     /// so in practice only before the first show) and a press brings it back.
     public private(set) var cardVisible = false
+    /// The request the phase belongs to: every start (a press or Retry) takes
+    /// a new one. A result is applied only with its own request's id, so one
+    /// that was closed and still finished (its reply was already in when ssh
+    /// was killed) never lands in the next request's card.
+    public private(set) var requestId = 0
 
     public init() {}
 
@@ -64,23 +69,31 @@ public struct LiveCheckMachine: Sendable, Equatable {
         }
         phase = .transcribing(since: now)
         cardVisible = true
+        requestId &+= 1
         return [.start, .show]
     }
 
     /// The transcript is ready; the message is on its way to the agent.
-    public mutating func asking(now: Date = Date()) {
-        guard phase.isInFlight else { return }
+    /// Returns whether it applied (`request` is the one in flight).
+    @discardableResult
+    public mutating func asking(request: Int, now: Date = Date()) -> Bool {
+        guard request == requestId, case .transcribing = phase else { return false }
         phase = .asking(since: now)
+        return true
     }
 
-    public mutating func answered(_ answer: LiveCheckAnswer) {
-        guard phase.isInFlight else { return }
+    @discardableResult
+    public mutating func answered(_ answer: LiveCheckAnswer, request: Int) -> Bool {
+        guard request == requestId, phase.isInFlight else { return false }
         phase = .answered(answer)
+        return true
     }
 
-    public mutating func failed(_ reason: String, canRetry: Bool) {
-        guard phase.isInFlight else { return }
+    @discardableResult
+    public mutating func failed(_ reason: String, canRetry: Bool, request: Int) -> Bool {
+        guard request == requestId, phase.isInFlight else { return false }
         phase = .failed(reason: reason, canRetry: canRetry)
+        return true
     }
 
     /// The card's Retry. `asking` = the transcript is still good and only the
@@ -89,6 +102,7 @@ public struct LiveCheckMachine: Sendable, Equatable {
         guard case .failed(_, true) = phase else { return [] }
         phase = asking ? .asking(since: now) : .transcribing(since: now)
         cardVisible = true
+        requestId &+= 1
         return [.start, .show]
     }
 

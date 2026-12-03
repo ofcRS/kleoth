@@ -44,7 +44,13 @@ struct SettingsLiveCheckSection: View {
                         Text(seconds == 0 ? "Until closed" : "\(seconds / 60) minute\(seconds == 60 ? "" : "s")").tag(seconds)
                     }
                 }
-                KeyboardShortcuts.Recorder("Shortcut:", name: .liveCheck)
+                KeyboardShortcuts.Recorder("Shortcut:", name: .liveCheck) { _ in live.shortcutsChanged() }
+                if live.shortcutCollides {
+                    Label("This is also the shortcut that starts and stops recording. Pick another: Check that stays off until you do.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(KleothPalette.failureTint)
+                        .font(.callout)
+                }
                 LabeledContent {
                     Button(live.isTesting ? "Testing…" : "Test") {
                         commit()
@@ -120,7 +126,10 @@ struct SettingsLiveCheckSection: View {
         loaded = true
     }
 
-    /// Writes the drafts that changed.
+    /// Writes the drafts that changed, then shows what is in effect: a
+    /// cleared field falls back to `config.json`'s value when it has one
+    /// (`LiveCheckSettings.overlaid`), and the field says so instead of
+    /// staying empty.
     private func commit() {
         guard loaded else { return }
         let settings = live.settings
@@ -132,10 +141,15 @@ struct SettingsLiveCheckSection: View {
             (LiveCheckSettings.Key.sshOptions, sshOptions, settings.sshOptions),
             (LiveCheckSettings.Key.contextFile, contextFile, settings.contextFile),
         ]
+        var wrote = false
         for (key, draft, stored) in drafts {
             let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if value != stored { live.set(value, for: key) }
+            if value != stored {
+                live.set(value, for: key)
+                wrote = true
+            }
         }
+        if wrote { load() }
     }
 
     /// The standard quiet footer caption (the `SettingsMeetingDetectionSection` copy).

@@ -741,7 +741,11 @@ struct SettingsView: View {
 
     private var shortcutsSection: some View {
         Section {
-            KeyboardShortcuts.Recorder("Start / stop recording:", name: .toggleRecording)
+            // Check that never takes the recording shortcut's keys (and re-registers
+            // this one if letting go of a shared key dropped it).
+            KeyboardShortcuts.Recorder("Start / stop recording:", name: .toggleRecording) { _ in
+                LiveCheckController.shared?.shortcutsChanged()
+            }
         } header: {
             Text("Shortcuts")
         } footer: {

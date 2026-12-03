@@ -7,9 +7,11 @@ import os
 
 extension KeyboardShortcuts.Name {
     /// "Check that" (live-check design §3.8). ⌥⌘A unless the recording
-    /// shortcut already took it; the user records another in Settings. The
-    /// handler is registered only while the feature is on, so the shortcut is
-    /// never grabbed system-wide while it is off.
+    /// shortcut already took it; the user records another in Settings. Held
+    /// only while a meeting records with the feature on (`LiveCheckHotkey`),
+    /// so it is never grabbed system-wide otherwise. (The library registers a
+    /// default when it first seeds it, and a newly recorded one at once:
+    /// `applyHotkey` lets go of both.)
     static let liveCheck = Self("liveCheck", default: LiveCheckController.defaultShortcut)
 }
 
@@ -45,6 +47,13 @@ final class LiveCheckController: ObservableObject {
     /// The Settings Test's last result, nil while none.
     @Published private(set) var testResult: TestResult?
     @Published private(set) var isTesting = false
+    /// The shortcut is the recording shortcut's: never registered, and
+    /// Settings says so.
+    @Published private(set) var shortcutCollides = false
+
+    /// A request is transcribing or waiting for the agent: the updater holds
+    /// its relaunch meanwhile (a Retry can outlive the meeting).
+    var isRequestInFlight: Bool { machine.phase.isInFlight }
 
     enum TestResult: Equatable {
         case passed(String)
@@ -72,35 +81,72 @@ final class LiveCheckController: ObservableObject {
 
     // MARK: - Lifecycle
 
-    /// Launch: read the settings, register the hotkey when on, and follow
-    /// meetings so a new one never inherits the last one's thread.
+    /// Launch: read the settings and follow meetings: the hotkey is held
+    /// while one records, and a new one never inherits the last one's thread.
     func start() {
         guard !started, !DemoMode.isOn else { return }
         started = true
         reload()
         RecordingController.shared?.addCaptureObserver { [weak self] event in
             if case .started = event { self?.meetingStarted() }
+            // `isRecording` has changed before every event (true at `.started`,
+            // false from `.finalizing` / `.stopFailed`).
+            self?.applyHotkey()
         }
     }
 
-    /// Re-reads the settings (after any write) and registers or removes the hotkey.
+    /// Re-reads the settings (after any write) and registers or lets go of the hotkey.
     func reload() {
+        let wasEnabled = settings.enabled
         settings = AppConfig.settings().liveCheck
+        applyHotkey()
+        // Turned off: whatever the card shows goes, a request in flight is cancelled.
+        if wasEnabled, !settings.enabled, machine.phase.isInFlight || machine.cardVisible {
+            perform(machine.close())
+        }
+    }
+
+    /// Either shortcut was recorded or cleared in Settings.
+    func shortcutsChanged() {
         applyHotkey()
     }
 
+    /// Holds the hotkey exactly while `LiveCheckHotkey` says so. The library
+    /// registers per key combination: letting go of the Check that keys also
+    /// lets go of the recording shortcut when the two were the same (a
+    /// collision, or a recorded change from one to the other), so the
+    /// recording shortcut is re-registered last, every time.
     private func applyHotkey() {
-        let wanted = settings.enabled && started && !DemoMode.isOn
-        if wanted, !hotkeyRegistered {
-            KeyboardShortcuts.onKeyUp(for: .liveCheck) {
-                Task { @MainActor in LiveCheckController.shared?.press() }
+        let shortcut = KeyboardShortcuts.getShortcut(for: .liveCheck)
+        let state = LiveCheckHotkey.state(
+            enabled: settings.enabled && started,
+            meetingRecording: RecordingController.shared?.isRecording ?? false,
+            demo: DemoMode.isOn,
+            shortcut: shortcut,
+            recordShortcut: KeyboardShortcuts.getShortcut(for: .toggleRecording)
+        )
+        shortcutCollides = state == .collides
+        if state == .on {
+            if hotkeyRegistered {
+                KeyboardShortcuts.enable(.liveCheck)   // a newly recorded combination
+            } else {
+                KeyboardShortcuts.onKeyUp(for: .liveCheck) {
+                    Task { @MainActor in LiveCheckController.shared?.press() }
+                }
+                hotkeyRegistered = true
             }
-            hotkeyRegistered = true
-        } else if !wanted, hotkeyRegistered {
-            KeyboardShortcuts.removeHandler(for: .liveCheck)
-            hotkeyRegistered = false
-            perform(machine.close())
+        } else {
+            if hotkeyRegistered {
+                KeyboardShortcuts.removeHandler(for: .liveCheck)
+                hotkeyRegistered = false
+            } else if KeyboardShortcuts.isEnabled(for: .liveCheck) {
+                // Registered by the library itself (a seeded default, a
+                // newly recorded combination), with no handler.
+                KeyboardShortcuts.disable(.liveCheck)
+            }
         }
+        // Idempotent; nothing else in the app ever disables it.
+        KeyboardShortcuts.enable(.toggleRecording)
     }
 
     /// A new meeting supersedes whatever the last one left: its request is
@@ -255,20 +301,23 @@ final class LiveCheckController: ObservableObject {
 
     private func begin(retrying: Bool) {
         request?.cancel()
+        // The machine took a new id for this start: everything this request
+        // reports carries it, and lands only while it is still the current one.
+        let id = machine.requestId
         let session: LiveCheckSession
         let press: LiveCheckSession.Press
         let source: LiveCheckSession.Source?
         do {
             (session, press, source) = try prepare(needsSource: !retrying)
         } catch {
-            finish(failure: String(describing: error), canRetry: false)
+            finish(failure: String(describing: error), canRetry: false, request: id)
             return
         }
         Self.log.info("check: \(retrying ? "retry" : "press", privacy: .public)")
         request = Task { [weak self] in
             let stage: @Sendable (LiveCheckSession.Stage) async -> Void = { stage in
                 guard stage == .asking else { return }
-                await MainActor.run { self?.markAsking() }
+                await MainActor.run { self?.markAsking(request: id) }
             }
             do {
                 let outcome: LiveCheckSession.Outcome
@@ -278,34 +327,35 @@ final class LiveCheckController: ObservableObject {
                     outcome = try await session.retry(press: press, stage: stage)
                 }
                 Self.log.info("check \(outcome.entry.number): answered, scribe \(outcome.entry.transcriptionSeconds ?? 0, privacy: .public) s, t3 \(outcome.entry.agentSeconds ?? 0, privacy: .public) s")
-                self?.finish(answer: outcome.answer)
+                self?.finish(answer: outcome.answer, request: id)
             } catch is CancellationError {
                 Self.log.info("check: cancelled")
             } catch let failure as LiveCheckSession.Failure {
                 Self.log.error("check failed: \(failure.entry?.outcome ?? "?", privacy: .public)")
-                self?.finish(failure: failure.reason, canRetry: failure.canRetry)
+                self?.finish(failure: failure.reason, canRetry: failure.canRetry, request: id)
             } catch {
-                self?.finish(failure: String(describing: error), canRetry: true)
+                self?.finish(failure: String(describing: error), canRetry: true, request: id)
             }
         }
     }
 
-    private func markAsking() {
-        guard case .transcribing = machine.phase else { return }
-        machine.asking()
+    private func markAsking(request id: Int) {
+        guard machine.asking(request: id) else { return }
         card.refresh()
     }
 
-    private func finish(answer: LiveCheckAnswer) {
+    /// A late result of a closed or superseded request changes nothing: not
+    /// the card, and not `request`, which is the current one's handle.
+    private func finish(answer: LiveCheckAnswer, request id: Int) {
+        guard machine.answered(answer, request: id) else { return }
         request = nil
-        machine.answered(answer)
         card.refresh()
         scheduleExpiry()
     }
 
-    private func finish(failure reason: String, canRetry: Bool) {
+    private func finish(failure reason: String, canRetry: Bool, request id: Int) {
+        guard machine.failed(reason, canRetry: canRetry, request: id) else { return }
         request = nil
-        machine.failed(reason, canRetry: canRetry)
         card.refresh()
         cardTimer?.cancel()
     }

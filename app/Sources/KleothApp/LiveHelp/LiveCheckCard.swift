@@ -186,8 +186,19 @@ struct LiveCheckCardView: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
-            .help(controller.machine.phase.isInFlight ? "Stop and close" : "Close")
-            .accessibilityLabel(controller.machine.phase.isInFlight ? "Stop and close" : "Close")
+            .help(closeHelp)
+            .accessibilityLabel("Close")
+            .accessibilityHint(closeHelp == "Close" ? "" : closeHelp)
+        }
+    }
+
+    /// Closing kills Kleoth's ssh, never the agent's run on the VM (design
+    /// §3.4): once the message is out, the card says the run goes on.
+    private var closeHelp: String {
+        switch controller.machine.phase {
+        case .transcribing: "Close. Nothing has been sent to the agent yet."
+        case .asking: "Close. The agent's run continues in T3 Code, and its answer stays in the meeting's thread."
+        default: "Close"
         }
     }
 
