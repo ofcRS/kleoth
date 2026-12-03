@@ -518,7 +518,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `livecheck` on invented audio. Review fixes in (control path length, per-message quote codes, one session per
   meeting, orphaned starts, waiting threads, request ids, lane end, per-hop speech, hotkey only during a meeting).
   Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing (design §7).
-  First real use (same day): the seed made the agent refuse the lookups; rewritten on `fix/live-check-seed` (design
-  §10). Not yet: the new seed against a real question.
+  First real use (same day): the seed made the agent refuse the lookups; rewritten in v0.5.12 (design
+  §10); one live probe with the same question then answered from production and the project threads in 75 s.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
