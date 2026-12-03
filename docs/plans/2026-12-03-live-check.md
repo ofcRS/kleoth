@@ -206,7 +206,7 @@ account-wide row in Settings → Usage; there is no separate tally.
 | Feature on mid-meeting (no tail) | "This meeting started before Check that was turned on. …" | — | no |
 | Host / project missing, provider without model, invalid value | the `configurationProblem` sentence | — | no |
 | No ElevenLabs key | "Check that needs an ElevenLabs API key (Settings → Accounts) …" | — | no |
-| Silence in the window | the agent gets "nobody said anything new" / no lines | — | yes |
+| Silence in the window (no Scribe call) | the agent is told nothing was heard (first check) or nothing new (later), and answers so | — | `answered` |
 | Scribe timeout / offline / HTTP error (after its one retry) | "Transcription failed. <dictation retry's words>" | full press again | `transcription_failed` |
 | ssh can't connect or authenticate (255) | "Couldn't reach <host> over SSH: <ssh's first line>" | resend | `unreachable` |
 | No `t3` on the far side (127) | "t3 isn't installed on <host> …" | no | `not_installed` |

@@ -9,7 +9,10 @@ import Testing
 /// length and level, and a press's transcription sends what it should. No
 /// microphone, no network.
 @Suite struct LiveTailTests {
-    private func format(rate: Double, channels: UInt32, discrete: Bool = false) throws -> AVAudioFormat {
+    private func format(rate: Double, channels: UInt32, discrete: Bool = false, interleaved: Bool = false) throws -> AVAudioFormat {
+        if interleaved {
+            return try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: channels, interleaved: true))
+        }
         if discrete {
             let layout = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels))
             return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, interleaved: false, channelLayout: layout)
@@ -24,8 +27,14 @@ import Testing
         let planes = try #require(buffer.floatChannelData)
         for frame in 0..<Int(frames) {
             let value = amplitude * sinf(2 * .pi * 440 * Float(start + frame) / Float(format.sampleRate))
-            for channel in 0..<Int(format.channelCount) {
-                planes[channel][frame] = voiced.contains(channel) ? value : 0
+            let channels = Int(format.channelCount)
+            for channel in 0..<channels {
+                let sample = voiced.contains(channel) ? value : 0
+                if format.isInterleaved {
+                    planes[0][frame * channels + channel] = sample
+                } else {
+                    planes[channel][frame] = sample
+                }
             }
         }
         return buffer
@@ -45,19 +54,21 @@ import Testing
 
     /// (format, voiced channels): the MacBook's 3-channel array with a tone
     /// on one capsule only, a 48 kHz stereo tap with sound on the right only
-    /// (a converter keeping the left would hear silence), a 16 kHz headset.
-    static let formats: [(rate: Double, channels: UInt32, discrete: Bool, voiced: Set<Int>)] = [
-        (44_100, 3, true, [2]),
-        (48_000, 2, false, [1]),
-        (16_000, 1, false, [0]),
-        (24_000, 1, false, [0]),
+    /// (a converter keeping the left would hear silence), the system tap's
+    /// interleaved stereo, a 16 kHz headset.
+    static let formats: [(rate: Double, channels: UInt32, discrete: Bool, interleaved: Bool, voiced: Set<Int>)] = [
+        (44_100, 3, true, false, [2]),
+        (48_000, 2, false, false, [1]),
+        (48_000, 2, false, true, [1]),
+        (16_000, 1, false, false, [0]),
+        (24_000, 1, false, false, [0]),
     ]
 
     @Test(arguments: 0..<formats.count)
     func everyTapFormatBecomesSixteenKilohertzMono(_ index: Int) throws {
         let spec = Self.formats[index]
         let tail = LiveTail(seconds: 10)
-        try feed(tail.mic, format: format(rate: spec.rate, channels: spec.channels, discrete: spec.discrete), seconds: 2, voiced: spec.voiced)
+        try feed(tail.mic, format: format(rate: spec.rate, channels: spec.channels, discrete: spec.discrete, interleaved: spec.interleaved), seconds: 2, voiced: spec.voiced)
         // The feeder was made right after the tail, so the lane starts near 0.
         let held = tail.mic.cursorSeconds
         #expect(held > 1.9 && held < 2.3, "held \(held) s")

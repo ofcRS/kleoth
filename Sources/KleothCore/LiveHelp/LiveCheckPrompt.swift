@@ -172,7 +172,9 @@ public enum LiveCheckPrompt {
         }
 
         let tail: String
-        if question.lines.isEmpty {
+        if question.lines.isEmpty, question.continues == nil {
+            tail = "Nothing was heard in this span: the call and the microphone were quiet. Do not guess a question: reply with a Say: line saying you heard nothing to check."
+        } else if question.lines.isEmpty {
             tail = "Nobody said anything new since the last check. The user pressed Check that again: give a fuller or better answer to the last question, or say plainly what you could not verify. Remember: read-only, and end with the Say: line."
         } else if marked != nil {
             tail = "The line marked \(questionMark) is the most recent question. Answer it, or, if the lines after it show the user needs something else, answer that. Read-only lookups only, and end with the Say: line."

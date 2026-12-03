@@ -97,6 +97,11 @@ import Foundation
         let nothing = LiveCheckPrompt.followUp(LiveCheckQuestion(number: 4, now: 702, newFrom: 700, continues: 3, lines: []))
         #expect(nothing.contains("Nobody said anything new since the last check"))
         #expect(!nothing.contains("<<<KLEOTH TRANSCRIPT"))
+
+        // A first check over silence never says "since the last check".
+        let silent = LiveCheckPrompt.followUp(LiveCheckQuestion(number: 1, now: 300, newFrom: 0, continues: nil, lines: []))
+        #expect(silent.contains("Nothing was heard in this span"))
+        #expect(!silent.contains("last check"))
     }
 
     @Test func clockFormats() {
