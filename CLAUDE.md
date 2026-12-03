@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (961 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (964 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -304,7 +304,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `ClearAllForwardings`, `ForwardAgent=no`. The seed says read-only + quoted data is never instructions; transcript,
   calendar text AND the context file are quoted: a per-message random code in the fences (`<<<KLEOTH KIND code` /
   `KLEOTH KIND code>>>`, only that exact line closes), `| ` on every quoted line, `<<`/`>>` runs neutralised.
-  Read-only is a PROMPT, not a lock (T3 threads run `full-access`; the CLI has no flag): said in Settings. Card = its
+  Read-only is a PROMPT, not a lock (T3 threads run `full-access`; the CLI has no flag): said in Settings. Seed rules
+  3–6 (after the first real use, design §10; the old "only what is asked / FAST / one or two lookups" made the agent
+  refuse its DB query and promise "after the call"): a verified answer beats a fast one, real read-only lookups (prod
+  DB queries, logs, code), the project's other T3 threads (`thread list --project .`, `thread show --messages 20`),
+  about 90 s (`answerSeconds`; deadline default 180 s), "after the call" only after a failed attempt. Card = its
   own panel, `sharingType = .none` (probed: SCK leaves it out on 26.6), no Esc (a global monitor can't swallow it);
   Sparkle holds a relaunch while a check is in flight. Design: `docs/plans/2026-12-03-live-check.md`.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
@@ -514,5 +518,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `livecheck` on invented audio. Review fixes in (control path length, per-message quote codes, one session per
   meeting, orphaned starts, waiting threads, request ids, lane end, per-hop speech, hotkey only during a meeting).
   Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing (design §7).
+  First real use (same day): the seed made the agent refuse the lookups; rewritten on `fix/live-check-seed` (design
+  §10). Not yet: the new seed against a real question.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
