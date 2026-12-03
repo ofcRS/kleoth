@@ -54,6 +54,12 @@ public final class MicCapture {
     /// connected falls back to the system input (`InputDevices.select`).
     public var inputDeviceId: String?
 
+    /// "Check that": the lane that also gets every buffer, at 16 kHz mono
+    /// (live-check design §3.2). Set by `Recorder` before `start`, cleared
+    /// after `stop`; nil = no tail. Each tap install makes its own feeder for
+    /// that tap's format, so the lane keeps going across a device change.
+    var tail: LaneTail?
+
     /// Installs a tap on the input node and starts the engine, writing all
     /// captured audio to a freshly created file at `outputURL`.
     ///
@@ -111,7 +117,9 @@ public final class MicCapture {
     private static let tapBufferSize: AVAudioFrameCount = 4096
 
     /// @Sendable real-time callback: one meter store (a single `vDSP_measqv`)
-    /// and one (converted) file write, no allocation/await/locks.
+    /// and one (converted) file write, no allocation/await/locks. With "Check
+    /// that" on, then one more conversion into the tail and a short
+    /// unfair-lock append (`LaneTail.append`), after the file write.
     ///
     /// - Throws: ``ObjCExceptionError`` when AVFoundation raises on a format
     ///   that does not match the hardware (see `DictationCapture.installTap`).
@@ -119,6 +127,9 @@ public final class MicCapture {
         let failed = writeFailed
         let level = level
         let input = engine.inputNode
+        // Built here, on the control thread, for this tap's format; the
+        // render callback only feeds it, after the file write.
+        let feeder = tail?.makeFeeder(for: writer.sourceFormat, bufferSize: Self.tapBufferSize)
         try catchingObjCExceptions {
             input.installTap(onBus: 0, bufferSize: Self.tapBufferSize, format: writer.sourceFormat) { @Sendable buffer, _ in
                 // `inputFormat(forBus:)` is float32 non-interleaved on every
@@ -132,6 +143,8 @@ public final class MicCapture {
                 } catch {
                     failed.raise()
                 }
+                // After the file: the recording never waits on the tail.
+                feeder?.feed(buffer)
             }
         }
         tapFormat = writer.sourceFormat   // only once AVFoundation accepted it

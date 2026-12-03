@@ -73,10 +73,15 @@ public final class SystemAudioTap {
     public init() {}
 
     /// Starts the process tap and writes captured system audio to a freshly
-    /// created file at `outputURL`.
+    /// created file at `outputURL`. With a `tail` ("Check that", live-check
+    /// design §3.2), every buffer also goes to it, after the file write.
     ///
     /// - Note: requires signed bundle + TCC grant at runtime.
     public func start(writingTo outputURL: URL) throws {
+        try start(writingTo: outputURL, tail: nil)
+    }
+
+    func start(writingTo outputURL: URL, tail: LaneTail?) throws {
         try start { resolvedFormat in
             // Build the writer using the resolved tap format.
             guard let format = resolvedFormat else { return nil }
@@ -95,15 +100,20 @@ public final class SystemAudioTap {
                 commonFormat: format.commonFormat,
                 interleaved: format.isInterleaved
             )
-            // Write-only @Sendable handler; AVAudioFile.write is the only work.
+            // Write-only @Sendable handler; AVAudioFile.write is the only work
+            // (plus the tail's conversion and append when there is one).
             let fileBox = SendableAudioFileBox(file)
             let failed = self.writeFailed
+            // The IO cycle is a few hundred frames; 4096 sizes the feeder's
+            // scratch with the same headroom the mic's taps get.
+            let feeder = tail?.makeFeeder(for: format, bufferSize: 4096)
             return { @Sendable buffer in
                 do {
                     try fileBox.file.write(from: buffer)
                 } catch {
                     failed.raise()
                 }
+                feeder?.feed(buffer)
             }
         }
     }

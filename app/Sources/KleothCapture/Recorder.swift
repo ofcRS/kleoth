@@ -59,6 +59,15 @@ public final class Recorder {
     /// dictation and screen-recording captures honour.
     public var inputDeviceId: String?
 
+    /// "Check that" (live-check design §3.2): seconds of each lane to keep in
+    /// memory for a press, or nil for none (the feature off). Read at
+    /// `start(outputDir:)`.
+    public var liveTailSeconds: Int?
+
+    /// The running session's in-memory tail, while recording with
+    /// `liveTailSeconds` set. Released by `stop()` and by a failed start.
+    public private(set) var liveTail: LiveTail?
+
     /// URL of the mic recording within the active/last output directory.
     public var micFileURL: URL? {
         outputDirectory?.appendingPathComponent(Self.micFileName)
@@ -88,22 +97,30 @@ public final class Recorder {
         // Capture the alignment anchor immediately before kicking off IO.
         startAnchor = mach_absolute_time()
 
+        // The tail's clock starts here, just before either lane's first buffer.
+        let tail = liveTailSeconds.map { LiveTail(seconds: $0) }
+        liveTail = tail
+
         do {
-            try systemTap.start(writingTo: systemURL)
+            try systemTap.start(writingTo: systemURL, tail: tail?.system)
         } catch {
             startAnchor = nil
             outputDirectory = nil
+            liveTail = nil
             throw error
         }
 
         do {
             mic.inputDeviceId = inputDeviceId
+            mic.tail = tail?.mic
             try mic.start(writingTo: micURL)
         } catch {
             // Roll back the system tap so we don't leak a running device.
             systemTap.stop()
             startAnchor = nil
             outputDirectory = nil
+            mic.tail = nil
+            liveTail = nil
             throw error
         }
 
@@ -129,6 +146,9 @@ public final class Recorder {
         // before closing files.
         mic.stop()
         systemTap.stop()
+        // Both audio threads are quiesced: the tail's memory can go.
+        mic.tail = nil
+        liveTail = nil
         isRecording = false
     }
 
