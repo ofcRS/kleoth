@@ -102,7 +102,7 @@ final class LiveCheckController: ObservableObject {
         reload()
         RecordingController.shared?.addCaptureObserver { [weak self] event in
             switch event {
-            case .started: self?.meetingStarted()
+            case let .started(_, directory): self?.meetingStarted(directory: directory)
             case .finalizing, .stopFailed: self?.meetingStopped()
             case .saved: break
             }
@@ -121,10 +121,11 @@ final class LiveCheckController: ObservableObject {
         if wasEnabled, !settings.enabled, machine.phase.isInFlight || machine.cardVisible {
             perform(machine.close())
         }
-        // Switched off mid-meeting: no more chunks, no preparation that has
-        // not started. (Switched on: from the next meeting, whose ring is
-        // sized for it.) A preparation already running finishes and records
-        // itself; killing ssh would not stop it on the VM.
+        // Switched off mid-meeting: no more chunks, at once, for the rest of
+        // the meeting; no preparation that has not started. (Switched on:
+        // from the next meeting, whose ring is sized for it.) A preparation
+        // already running finishes and records itself; killing ssh would not
+        // stop it on the VM.
         if !settings.enabled || !settings.backgroundTranscription, let session {
             Task { await session.stopBackground() }
         }
@@ -136,6 +137,34 @@ final class LiveCheckController: ObservableObject {
     /// Either shortcut was recorded or cleared in Settings.
     func shortcutsChanged() {
         applyHotkey()
+    }
+
+    /// Settings' main switch. On writes the feature and both §11 switches
+    /// (`LiveCheckSettings.turnedOnValues`): their captions are right under
+    /// it, where the user switches either off. Off writes only the feature.
+    func setEnabled(_ on: Bool) {
+        guard !DemoMode.isOn else { return }
+        if on {
+            // The switches first: the feature's own write re-reads everything once.
+            for (key, value) in LiveCheckSettings.turnedOnValues where key != LiveCheckSettings.Key.enabled {
+                _ = Keychain.set(value, key)
+            }
+        }
+        set(on ? "true" : "false", for: LiveCheckSettings.Key.enabled)
+    }
+
+    /// Whether a press could happen now (`LiveCheckSettings.readyForPresses`):
+    /// the background sends audio and the preparation starts only then.
+    private func readyForPresses() -> Bool {
+        let hotkey = LiveCheckHotkey.state(
+            enabled: settings.enabled && started,
+            meetingRecording: RecordingController.shared?.isRecording ?? false,
+            demo: DemoMode.isOn,
+            shortcut: KeyboardShortcuts.getShortcut(for: .liveCheck),
+            recordShortcut: KeyboardShortcuts.getShortcut(for: .toggleRecording)
+        )
+        let hasKey = !(AppConfig.credentials().elevenLabsKey ?? "").isEmpty
+        return settings.readyForPresses(hasScribeKey: hasKey, hotkey: hotkey)
     }
 
     /// Holds the hotkey exactly while `LiveCheckHotkey` says so. The library
@@ -176,25 +205,46 @@ final class LiveCheckController: ObservableObject {
         KeyboardShortcuts.enable(.toggleRecording)
     }
 
+    /// The new meeting's setup, waiting for its turn.
+    private var meetingSetup: Task<Void, Never>?
+
     /// A new meeting supersedes whatever the last one left: its request is
-    /// cancelled (the ssh process killed), its thread forgotten. With the
-    /// feature on, the new meeting's session starts at once: background
-    /// transcription, and its preparation ``LiveCheckPreparation/delaySeconds``
-    /// in (design §11).
-    private func meetingStarted() {
+    /// cancelled (the ssh process killed), its thread forgotten — at once,
+    /// so no press can reach the old session. With the feature on, the new
+    /// meeting's session is set up a main-actor turn later, off the
+    /// recording's synchronous start (the calendar lookup and the dictionary
+    /// read run off the main actor): background transcription, and the
+    /// preparation ``LiveCheckPreparation/delaySeconds`` in (design §11). A
+    /// press that comes first makes the same session itself (`session(for:)`).
+    private func meetingStarted(directory: URL) {
         if machine.phase.isInFlight || machine.cardVisible { perform(machine.close()) }
         if let session { Task { await session.stopBackground() } }
         cancelPreparation()
+        meetingSetup?.cancel()
+        meetingSetup = nil
         session = nil
         sessionDirectory = nil
         lastMeeting = nil
-        guard settings.enabled, !DemoMode.isOn, let facts = RecordingController.shared?.liveMeetingFacts(),
-              let tail = facts.tail else { return }
-        let session = session(for: facts)
-        if settings.backgroundTranscription, let transcriber = makeTranscriber() {
-            Task { await session.startBackground(tail: tail, transcriber: transcriber) }
+        guard settings.enabled, !DemoMode.isOn else { return }
+        meetingSetup = Task { [weak self] in
+            await self?.setUpMeeting(directory: directory)
         }
-        if settings.prepare { schedulePreparation(directory: facts.directory) }
+    }
+
+    private func setUpMeeting(directory: URL) async {
+        guard let recording = RecordingController.shared,
+              let facts = await recording.liveMeetingFactsLookingUpCalendar(),
+              !Task.isCancelled, settings.enabled, facts.directory == directory,
+              recording.liveMeetingFacts(calendar: false)?.directory == directory,
+              let tail = facts.tail
+        else { return }
+        let session = session(for: facts)
+        if settings.backgroundTranscription, let transcriber = await makeTranscriberOffMain(), !Task.isCancelled,
+           sessionDirectory == directory {
+            let gate: @Sendable () async -> Bool = { [weak self] in await self?.readyForPresses() ?? false }
+            Task { await session.startBackground(tail: tail, transcriber: transcriber, gate: gate) }
+        }
+        if settings.prepare, !Task.isCancelled, sessionDirectory == directory { schedulePreparation(directory: directory) }
     }
 
     /// The capture slot is free: no more chunks, and a preparation that has
@@ -202,6 +252,8 @@ final class LiveCheckController: ObservableObject {
     /// thread). One running finishes and records itself. The session stays
     /// for a Retry.
     private func meetingStopped() {
+        meetingSetup?.cancel()
+        meetingSetup = nil
         if let session { Task { await session.stopBackground() } }
         if preparationPending { cancelPreparation() }
     }
@@ -219,14 +271,15 @@ final class LiveCheckController: ObservableObject {
 
     /// The meeting's thread, started ``LiveCheckPreparation/delaySeconds``
     /// after the recording: skipped when the meeting stopped, the feature or
-    /// the setting went off, the settings can't reach T3, or a press came first.
+    /// the setting went off, no press could happen then (the settings can't
+    /// reach T3, no ElevenLabs key, no usable shortcut), or a press came first.
     private func schedulePreparation(directory: URL) {
         preparationPending = true
         preparation = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(LiveCheckPreparation.delaySeconds * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             self.preparationPending = false
-            guard self.settings.enabled, self.settings.prepare, self.settings.configurationProblem == nil,
+            guard self.settings.enabled, self.settings.prepare, self.readyForPresses(),
                   let facts = RecordingController.shared?.liveMeetingFacts(), facts.directory == directory,
                   let session = self.session, self.sessionDirectory == directory,
                   let agent = try? self.makeAgent(self.settings)
@@ -531,6 +584,17 @@ final class LiveCheckController: ObservableObject {
             scribe: ScribeClient(apiKey: key, transport: URLSessionTransport()),
             keyterms: AppConfig.dictionaryStore.sentTerms(),
             attribution: .mixed
+        )
+    }
+
+    /// ``makeTranscriber()`` with the dictionary read off the main actor
+    /// (the meeting's setup).
+    private func makeTranscriberOffMain() async -> LiveTailTranscriber? {
+        guard let key = AppConfig.credentials().elevenLabsKey, !key.isEmpty else { return nil }
+        let store = AppConfig.dictionaryStore
+        let terms = await Task.detached(priority: .utility) { store.sentTerms() }.value
+        return LiveTailTranscriber(
+            scribe: ScribeClient(apiKey: key, transport: URLSessionTransport()), keyterms: terms, attribution: .mixed
         )
     }
 

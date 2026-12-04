@@ -421,8 +421,8 @@ public final class RecordingController: ObservableObject {
     }
 
     /// nil when no meeting records. `tail` is nil when the meeting started
-    /// with the feature off.
-    func liveMeetingFacts() -> LiveMeetingFacts? {
+    /// with the feature off. `calendar` false: no EventKit query (`calendar` nil).
+    func liveMeetingFacts(calendar: Bool = true) -> LiveMeetingFacts? {
         guard isRecording, #available(macOS 14.4, *),
               let recorder = recorderBox as? Recorder,
               let directory = activeRecordingDir, let startedAt = activeRecordingStartedAt
@@ -430,8 +430,21 @@ public final class RecordingController: ObservableObject {
         let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
         return LiveMeetingFacts(
             directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
-            calendar: calendarMeetingInfo(at: startedAt, serviceHint: context.service)
+            calendar: calendar ? calendarMeetingInfo(at: startedAt, serviceHint: context.service) : nil
         )
+    }
+
+    /// ``liveMeetingFacts(calendar:)`` with the calendar event looked up off
+    /// the main actor (EventKit builds a store and queries it): Check that's
+    /// setup at a meeting's start.
+    func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
+        guard var facts = liveMeetingFacts(calendar: false) else { return nil }
+        guard calendarAuthorized else { return facts }
+        let start = facts.startedAt, hint = facts.context.service
+        facts.calendar = await Task.detached(priority: .userInitiated) {
+            CalendarLookup.meetingInfo(at: start, serviceHint: hint)
+        }.value
+        return facts
     }
 
     /// Calendar naming for a meeting that has no stop-time naming: a folder
