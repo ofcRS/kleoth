@@ -1,6 +1,8 @@
 # Check that: live help through T3 Code — design
 
 Status: shipped in 0.5.11 (2026-12-03). Off by default. First real use the same day: the seed changed (§10).
+2026-12-04: the thread is prepared when the recording starts, and the whole meeting reaches it (§11; decisions
+1, 3, 11 and 12 below are amended there).
 
 ## 1 The ask
 
@@ -13,13 +15,16 @@ Binding decisions (2026-12-03):
 
 1. **Lazy thread, one per meeting.** The first press runs `t3 thread start --wait --json` with the seed
    and the question; later presses run `t3 thread send --wait --json`. A meeting nobody pressed in makes
-   no thread. A second thread only when the connection settings change mid-meeting or the agent stops to
+   no thread. *(§11: with "Prepare when the recording starts", on by default, the thread is started 20 s
+   into every recorded meeting and the first press is a send.)* A second thread only when the connection settings change mid-meeting or the agent stops to
    ask the user something (§3.4); `live-help.json` lists every thread.
 2. **Seed:** a fixed instruction block, the meeting's title, start time, calendar attendees and notes (only
    with calendar access already given), and an optional user context file (capped).
 3. **Delta only.** Each press transcribes the last N seconds (setting, default 300) not already sent,
    labelled You/Them with times relative to the meeting's start, the most recent question marked. No
-   background or streaming transcription.
+   background or streaming transcription. *(§11: with "Transcribe in the background", on by default, the
+   meeting is transcribed in closed chunks while it records and a press sends everything the thread has not
+   had, from 00:00; N is then only the fallback span.)*
 4. **Audio:** the lane files can't be read mid-recording (measured, §2), so each lane also feeds an
    in-memory ring at 16 kHz mono, made per session and released on every exit.
 5. **Scribe** through `ScribeClient` with the personal dictionary's keyterms. One mixed, diarized call
@@ -40,9 +45,10 @@ Binding decisions (2026-12-03):
     one pure, tested builder for the remote string. Deadline 180 s, then Retry. A cancelled or superseded
     request kills its ssh process; **Kleoth cannot interrupt the agent's run on the VM** (§3.4). One request
     in flight per meeting; a press during one brings the card forward.
-11. **`live-help.json`** in the meeting folder: one entry per press.
+11. **`live-help.json`** in the meeting folder: one entry per press (§11: and per preparation and chunk).
 12. **Never break recording.** The capture only copies samples into the ring after its file write; every
-    other step runs off a press.
+    other step runs off a press (§11: or the preparation's timer, or the background loop, which only reads
+    the ring a second at a time).
 
 ## 2 Measurements (2026-12-03, this Mac on macOS 26.6.2, the VM on the local network, t3 0.1.11)
 
@@ -136,7 +142,8 @@ script) no `t3`, 255 ssh. `thread list --json` is an array of threads NOT in cre
   (with ASCII or look-alike characters), forge a heading or a rule at the start of a line, or forge the
   mark. The marked line is the last one with `?` or `？`. Tests: multi-line notes that try each.
 - **Budget:** a message stays under 110,000 characters (t3's limit is 120,000); the oldest transcript
-  lines go first, with "[earlier lines cut to fit]".
+  lines go first, with "[earlier lines cut to fit]". *(§11.3: counted in UTF-16 units, and the message
+  names the cut span.)*
 - **Context file:** read at each press (at most 80,000 bytes); a cut inside a multi-byte character backs off
   to the last whole one, and a file that isn't UTF-8 is decoded with replacement characters. Unset,
   missing or empty → no notes block; a press never fails for it.
@@ -245,7 +252,8 @@ turned off.
 Keys (strings, Keychain overlay over `config.json`): `live_check` (strict `"true"`), `live_check_host`,
 `live_check_project`, `live_check_provider`, `live_check_model`, `live_check_ssh_options`,
 `live_check_context_file`, `live_check_window_seconds` (30–900, default 300), `live_check_card_seconds`
-(0/60/120/300), `live_check_deadline_seconds` (20–600, default 180; no field: config only). An empty value
+(0/60/120/300), `live_check_deadline_seconds` (20–600, default 180; no field: config only),
+`live_check_prepare` and `live_check_background_transcription` (§11: strict `"true"`, §11.7). An empty value
 is unset, as in every other Settings section: clearing a field brings back `config.json`'s value, which the
 field then shows.
 
@@ -264,6 +272,9 @@ account-wide row in Settings → Usage; there is no separate tally.
 - **What leaves the Mac, on a press only:** the window's audio to ElevenLabs Scribe; the transcript, the
   meeting's title, start time, app, calendar attendees and notes, and the context file to the user's own
   machine over SSH, where T3 Code keeps them in the meeting's thread. Settings says so in its caption.
+  *(§11: with background transcription the meeting's audio goes to ElevenLabs every ~2½ minutes all through
+  the meeting, and with preparation the meeting's facts go to T3 20 s into every recorded meeting. Each is
+  its own switch, and its Settings caption says so.)*
 - **Read-only is an instruction, not a lock.** T3 threads run in T3's `full-access` runtime mode (every
   thread listed on the probe VM), and `t3 thread start` 0.1.11 has no flag to change that. The seed tells
   the agent the thread is read-only for the whole meeting, that transcript, calendar text (written by
@@ -299,6 +310,11 @@ account-wide row in Settings → Usage; there is no separate tally.
 | Close / a new meeting while in flight | card hidden; the agent's run goes on in T3; a start's thread is looked up at the next start | — | `cancelled` |
 | Connection settings changed mid-meeting | — (the next press starts a new thread) | a pending question becomes a new check | the new thread added to `threads` |
 | Reply without `Say:` | the whole reply | — | `answered` |
+| Preparation fails, times out, or asks the user (§11.1) | nothing shown; the next press starts its own thread | — | `kind: preparation` with its outcome |
+| A press while the preparation runs (§11.1) | "The agent is finishing its preparation…" up to 90 s of preparation, then "Asking…" | — | the press as usual |
+| A background chunk fails (§11.2) | nothing shown; retried after 30/60/120/240 s; a press transcribes the span | — | `kind: chunk`, `transcription_failed` |
+| Scribe down longer than the ring holds (§11.2) | the thread is told "Not transcribed …: mm:ss–mm:ss" | — | `gap_seconds` |
+| A whole meeting over T3's limit (§11.3) | the oldest lines left out, the message says which | — | `cut_before`, `lines_sent` |
 
 ## 6 Verified / not verified
 
@@ -422,3 +438,209 @@ the card, and later the press itself):
 
 **Not verified:** the new seed against a real question (no T3 contact from this change); whether
 `--project .` resolves when T3 runs a thread in a separate worktree (the fallback then applies).
+
+## 11 Addendum (2026-12-04): the thread prepared at the start, the whole meeting sent
+
+**Why** (two real meetings; timings only, from their `live-help.json`):
+
+- The first press is the slow one: 49–51 s of agent time on a `thread start`, 11–23 s on later sends. The
+  user called that first wait unbearably long and asked to create the thread and gather the context at the
+  meeting's start; their workaround (record early, say the topic, press once) worked.
+- A press 27 minutes after the previous one sent only 1353–1653 s: the thread never saw 33–1353 s, 22
+  minutes of the call. The 300 s window loses most of a call's context.
+- On that press Scribe took 23 s for the 300 s tail, about half the wait.
+
+### 11.1 Preparation (`LiveCheckPreparation`, `LiveCheckPrompt.preparation`, `LiveCheckSession.prepare`)
+
+- Setting `live_check_prepare`, on only as the string `"true"` (an absent key is off: §11.7), acting only
+  with Check that on. Settings → Check that → "Prepare when the recording starts", whose caption says it makes
+  one thread per recorded meeting, even when nobody presses, and that it only reads.
+- **When:** 20 s after the recording starts (`LiveCheckPreparation.delaySeconds`): a meeting stopped sooner
+  (a start by mistake) makes no thread, and the call app has had time to name the meeting in its window
+  title. Skipped when the meeting stopped, the feature or the setting went off, no press could happen then
+  (`LiveCheckSettings.readyForPresses`: host and project valid, an ElevenLabs key, the shortcut held — set and
+  not the recording shortcut's keys), or a press came first (that press starts the thread, as before).
+- **The message:** the seed's head unchanged — the instructions (rules 1 and 2 still pinned word for word;
+  only the introduction now says a message is "a preparation when the recording starts, or a press"), the
+  quote code, the meeting, the user's notes — then a PREPARATION block instead of a question: nobody has
+  asked yet; read-only (rule 1); from the title, invite and notes (quoted data, rule 2) find this project's
+  threads, notes, docs and code on the meeting's topic and people (rule 4) and read where that work stands;
+  no unrelated work; about 60 s; reply with one short line, no `Say:` line; ask the user nothing. No
+  transcript: the presses bring it.
+- **A preparation only reads** what is written down (`LiveCheckPrompt.preparationLimit`, every topic, pinned
+  by a test): the project's threads, the user's notes, the docs and the code. No database queries, no logs,
+  dashboards or metrics, no numbers looked up. It is an automatic run nobody watches, steered by invite text;
+  rule 3's real lookups wait for a press, which the user starts and whose answer the user sees.
+- **Nothing to prepare for** (`LiveCheckPreparation.topic`): no calendar notes or attendees and a generic
+  title ("Meeting", "Zoom call", "<app> call", a call app's own window title, a bare Meet code). With the
+  user's notes file the agent reads it and lists the project's threads (about 30 s); without, it is told
+  to do little: list the threads, read none, stop. The thread is warm either way, and the first press is a
+  quick send.
+- **The first press** then is `thread send`: CHECK 1 into a thread that already holds the rules and the
+  meeting.
+- **A press while the preparation runs** transcribes meanwhile, then waits for the run (the card: "The agent
+  is finishing its preparation… Your question goes in next."), at most until the run is 90 s old
+  (`LiveCheckPreparation.patienceSeconds`), then sends to the prepared thread. Why wait on Kleoth's side
+  rather than send at once and let t3 queue it: `start --wait` gives the thread id only when the run ends,
+  and t3 would run the press's message after the preparation anyway (§2: a message to a busy thread is
+  queued as its next turn), so waiting costs one ssh round trip at most and keeps the outcome (exit 2, the
+  reply) Kleoth's to read. Past 90 s the press starts a thread of its own, as without preparation (title
+  part + 1); the preparation's thread is listed when it ends, never used (`error: "superseded"`).
+- **Failures never delay a press.** A failed, refused or unreachable preparation leaves the next press to
+  seed its own thread. Every failure that may have made a thread keeps its title part — all but a refusal
+  before ssh ran and "t3 not installed" (`LiveCheckSession.isLocal`) — so a press whose own start is lost can
+  never adopt the preparation's orphan by title. Timed out: a press waiting for it is let go first, then one
+  title lookup inside the preparation; found → listed, not used. The press never waits on a lookup. Exit 2
+  (the agent asks the user): that thread is left to the user, as after a press.
+  Connection settings changed while it runs: its thread is never used. The meeting stopped while it runs: it
+  finishes and records itself (killing ssh would not stop it on the VM). The updater holds its relaunch
+  while it runs.
+- **Recorded:** a `live-help.json` entry with `kind: "preparation"` (number 0): agent seconds, exit status,
+  outcome, its one-line reply, its thread.
+
+### 11.2 Background transcription (`LiveCheckChunking`, `LiveCheckHeard`, `LiveCheckSession.backgroundStep`)
+
+- Setting `live_check_background_transcription`, on only as `"true"` (§11.7); decided when the meeting
+  starts (the ring is sized then): switched off mid-meeting stops the chunks at once (final for that
+  meeting), switched on applies from the next meeting. Settings → "Transcribe in the background", whose
+  caption says the meeting's audio goes to ElevenLabs all through the meeting, not only on a press. Off = the
+  old press-only behaviour.
+- **The gate:** a chunk starts only while a press could happen (`readyForPresses`, asked before every chunk:
+  feature on, host and project valid, an ElevenLabs key, the shortcut held). While it says no, nothing goes to
+  ElevenLabs; once it says yes, the background catches up on what the ring still holds.
+- **Chunks of about 150 s** (`targetSeconds`). Scribe's time grows with the audio on top of a fixed part
+  per call (§11.5: 5–6 s for 150 s, 10–12 s for 300 s): a press now waits for the remainder since the last
+  chunk, 75 s on average and at most about 155 s, instead of 300 s, while an hour is 24 calls. Scribe bills
+  by the second, so smaller chunks would cost no less (each adds the 1.5 s overlap) and give diarization and
+  the language guess less to work with.
+- **The cut** (`LiveCheckChunking.cut`): in the chunk's last 20 s, the middle of the longest run of 50 ms
+  hops where both lanes are under twice the span's quietest level (a room's steady tone counts as quiet;
+  never under the −50 dBFS speech floor); the later of equal runs. With no joint pause, the quietest moment.
+- **The safe end** (`committedEnd`): the text stops before a word that ends within 0.25 s of the cut (Scribe
+  heard it cut off), and before speech that runs into the cut with no word covering it (Scribe may drop a
+  half-heard word, measured in §11.5) — in the middle of the silence before it. The next chunk starts there,
+  hears the 1.5 s before it again, and keeps only the words that start there: no word split, none repeated.
+- **Words, not lines** (`LiveCheckWord`, `LiveCheckHeard`): the session keeps the meeting as words on the
+  meeting clock; lines are rebuilt for each message, so a line across a cut reads as one, and a boundary (a
+  cut, the last press) can fall between two words of a line without losing the rest of it.
+- **Never in the way:** one chunk at a time, at utility priority, a look every 5 s; the ring is read a second
+  at a time under its lock, so the capture never waits. A failed chunk is tried again after 30, 60, 120,
+  then 240 s, never piled up; meanwhile a press transcribes the span. An overdue chunk catches up at most
+  300 s; what the ring no longer holds is a gap (`LiveCheckHeard.gaps`), which the thread is told about with
+  its cause ("Not transcribed (the transcription failed for longer than Kleoth keeps the audio): mm:ss–mm:ss",
+  or "(background transcription was off or held for longer than …)") and the record keeps (`gap_seconds`).
+  Ring: `tailSeconds` =
+  max(window, 300) + 60 = 360 s at the defaults, as before (≈ 11.5 MB per lane). At the stop
+  (`.finalizing`/`.stopFailed`) the loop ends, no chunk starts again, and a chunk in flight is cancelled; a
+  late result is recorded (`superseded`/`cancelled`) and adds nothing. A cancelled chunk or press keeps what
+  Scribe billed: `LiveTailTranscriber` counts a call as billed once its upload finished or its answer came
+  (`LiveTailCancelled`), and the entry carries that audio's cost. The loop holds the tail weakly.
+- **The press:** cancels a chunk in flight (the press covers its span), transcribes from where the text ends
+  as far back as the ring holds (`LiveCheckChunking.oldestHeld`) — never capped by the window, which with the
+  background on only sizes the ring (at least 300 s; Settings: "Audio kept for a press to catch up") — and
+  sends every word since the thread's last answered check that starts before the press's audio end (a word at
+  the press moment, or past a lane that stalled, goes with the next press, once): the whole meeting on the
+  first. Switched off mid-meeting, presses still continue the kept text the same way. The
+  marked question must be from the last 5 minutes (`questionLookbackSeconds`): with the whole meeting in the
+  message, the last "?" can be half an hour old. The ledger still commits only after an answer; a new thread
+  (connection change, an agent waiting for the user) gets the whole meeting.
+- The text stays in memory for the meeting; nothing of it is written to disk.
+
+### 11.3 T3's 120,000-character limit
+
+Counted in UTF-16 units, as T3 counts (an emoji is two), in `T3Agent` and in the message budget (110,000).
+A message over the budget drops its oldest lines and keeps the newest whole, and says so: "The oldest N
+lines (00:00–mm:ss) did not fit T3's message limit and were left out". One line too long on its own (a
+monologue with no pause) keeps its newest part ("…" at the cut) rather than nothing, and the note says "the
+start of the line at mm:ss". The entry records `cut_before` and `lines_sent`. 110,000 characters is roughly
+1½–2 hours of continuous speech.
+
+### 11.4 `live-help.json`
+
+New fields: `kind` (`press`, `preparation`, `chunk`; absent in older files = a press), `heard_through`,
+`lines_sent`, `cut_before`, `gap_seconds`. Chunk outcomes: `transcribed`, `silent` (no Scribe call),
+`transcription_failed`, `superseded`, `cancelled`. Each chunk's cost is recorded as a press's is: Scribe at
+$0.22 per hour of audio, so background transcription costs about that much per recorded hour. A press closed
+while transcribing, after it, or while it waits for the preparation writes a `cancelled` entry with the
+transcription's time and what Scribe billed.
+
+### 11.5 Measurements (2026-12-04, invented two-lane audio of 343.6 s, `livecheck --chunks --compare`)
+
+| What | Result |
+|---|---|
+| Scribe, one ~150 s chunk cut at a pause (148.5 s) | 5.66, 5.64, 5.21 s |
+| Scribe, the second chunk (135–150 s) | 5.77, 4.74, 4.96 s |
+| Scribe, the press's remainder (40–62 s of audio) | 1.88–3.57 s (5 runs) |
+| Scribe, the old press's 300 s window | 10.63–11.88 s (5 runs) |
+| Scribe, one pass over the whole 343.6 s | 10.57–14.14 s |
+| Chunks at pauses + remainder vs one pass (3 runs) | 951 vs 951 words; 0 or 1 differences ("Anna"/"Ana", 40 s from any cut) |
+| Five forced cuts in mid-speech (`--cut-at`), before the trailing-speech rule | one word lost: Scribe dropped a word 0.1 s before a cut instead of returning half of it |
+| The same, after it | no word lost or repeated at any cut; the remaining differences are numbers Scribe wrote differently ("5%" / "five percent"), 8 s or more from a cut |
+| Live, one throwaway thread (warm ssh, a read-only git question): the preparation | 20.9 s of agent time on a thin topic; it listed the threads, searched the notes, replied with one line |
+| Live, the first press after it | remainder 62 s: Scribe 2.4 s + `thread send` 9.6 s = 12.3 s to the answer, carrying the whole 5:43 meeting (6,790 characters) |
+
+**The app's ring** (360 s; `--ring 360` feeds the files into a ring that lets go of old audio as the clock
+moves, where the rows above used a ring holding the whole file), invented audio repeated three times
+(1,030.8 s):
+
+| What | Result |
+|---|---|
+| Seven chunks, `--ring 360` (two runs) | the same cuts both times (148.48, 282.73, 431.23 … 1026.41 s); Scribe 4.9–6.6 s per chunk; no gap: a chunk never needs audio older than the ring (it holds 675.77–1030.77 s at the press) |
+| The press after them | remainder 5.85 s of audio, Scribe 0.60–0.66 s, against 9.3–11.4 s for the old 300 s window |
+| Chunks against one pass (31 s of Scribe for 1,030 s) | 2,850 vs 2,853 words, 2,840 in common; every difference is a number written two ways ("$12" / "twelve dollars", "two-forty") or "Anna"/"Ana", the nearest 1.9 s after a cut; no word lost or repeated at any cut |
+| `--fail-chunks 4` (Scribe down for the first four chunks, 150–360 s on the clock) | back-off 30/60/120 s; at 600 s the ring holds only 245 s on: chunk 5 covers 245–534 s (Scribe 9.1 s) and 0–245 s is a gap "(the transcription failed …)"; then chunks as usual; 2,165 words |
+| Without `--ring` (the ring holds the whole file) | the same first cut (148.50 s); later cuts can pick the other of two near-equal pauses (295.79 instead of 282.73 s), from sub-sample differences in how the files are fed; 2,846 words |
+
+Found on the way: the probe fed one lane's whole file before the other's, and the lanes sit on host time, so on
+this file the second lane was padded with the first's decode time in silence (shifted about 1–2 s); the replay
+now feeds the lane that is behind first (`LiveTailReplay`). The app's taps are unaffected (they feed in real
+time); the §11.5 rows above used the 343.6 s file, whose decode stayed under the 1 s lag allowance (its first cut
+matches the ring run's).
+
+**Expected press latency.** Before: Scribe for 300 s (10–12 s on the probe, 23 s in the real meeting) plus a
+start (49–51 s real) on the first press or a send (11–23 s real) later: about 70–75 s first, 35–45 s after.
+Now: the remainder (2–6 s on the probe for up to 150 s; perhaps twice that in a real meeting) plus a send
+(11–23 s real): about 15–35 s, the first press included once the preparation is done.
+
+### 11.6 Not verified
+
+The two settings, the card's preparation line and the Settings captions by eye; a real meeting with both on
+(real room tone against the cut, Scribe's time across an hour of chunks, the cost); a press during a real
+preparation and one after a 90 s wait; whether a send carrying an hour of meeting makes the agent slower;
+the preparation against a real calendar event (the live probe had a thin topic); a stop mid-chunk in the app;
+whether ElevenLabs bills a call cancelled after its upload (Kleoth records it as billed); the gate as the
+hotkey or key changes mid-meeting; a preparation that obeys its read-only limit on a real invite.
+
+### 11.7 Review round (2026-12-04)
+
+An independent review of §11 before release; every finding verified, each fix with a test.
+
+- **Consent on update.** In 0.5.11–0.5.13 neither key existed, and "on unless `"false"`" would have turned
+  both on for everyone who had Check that on: audio to ElevenLabs all meeting and an agent run per meeting,
+  unasked. Both keys are strict `"true"` opt-ins; turning Check that on in Settings writes `"true"` for both
+  (`LiveCheckSettings.turnedOnValues`: their switches and captions are right there, either switches off); a
+  switch off writes `"false"`. An existing user sees both off after the update.
+- **The gate** (§11.2) and the preparation's own check (§11.1) use the same `readyForPresses`: nothing is
+  sent and no agent run starts while a press could not happen.
+- **The window no longer caps a press with the background on.** Before, a press took `max(heard, now −
+  window)`: with a 60 s window, a chunk ending at 290 and a press at 400, 290–340 became a "gap" the ring still
+  held, explained as a failed transcription; switched off mid-meeting, every later press named a false gap.
+  Now the press goes back to the ring's oldest safe moment and only audio the ring really lost is a gap, with
+  its cause.
+- **The preparation only reads** (§11.1).
+- **Cancelled work keeps its cost** (§11.2, §11.4). Dictation's retry policy is unchanged: it still drops a
+  billed answer that comes after a cancel (`DictationTranscription.run`).
+- **Touching words at a boundary.** With no silence before the guarded word (or the speech that runs into the
+  end), the text stopped exactly at its start; the next pass, timing it 20 ms earlier, dropped it as already
+  covered. It now stops `touchingBackoffSeconds` (0.12 s) before, at most halfway into the word before.
+- **Preparation titles and waiters** (§11.1).
+- **A single line over T3's budget** keeps its newest part (§11.3).
+- **Words past the press's end** go with the next press, once (§11.2), also after the tail's clock stepped
+  back behind a lagging lane.
+- **Setup off the recording's start.** `meetingStarted` (run synchronously from `notifyCapture`) now only
+  resets the last meeting's state; the session, background and preparation are set up a main-actor turn
+  later, with the calendar lookup and the dictionary read off the main actor (the preparation's own calendar
+  lookup too). The credentials read stays on the main actor (the Keychain overlay is cached per launch;
+  `AppConfig` is main-actor), but no longer on the synchronous start path.
+- **Settings captions** say what is true: switching the background off stops it at once, on applies from the
+  next meeting; the window picker reads "Audio kept for a press to catch up" with the background on.

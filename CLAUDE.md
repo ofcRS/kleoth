@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (966 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (998 + 6 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -36,7 +36,7 @@ app/.build/debug/relabel [--dry-run | --out <dir>] [--verbose] <meeting-dir | fo
 swift build --package-path app --product dictate && app/.build/debug/dictate 4 [--no-polish] [--device <uid>] [--provider claude-code|codex|local|openrouter] [--text "<raw>" --runs N]
 app/.build/debug/dictate --file <audio> [--fail-first N] [--keep-on-failure]   # real clip through the Scribe retry policy; N injected transient failures; keep → a REAL pending History row
 app/.build/debug/dictate --text "<raw>" [--before s] [--after s] [--selection s | --reference s] [--single-line] [--no-polish]   # synthetic focused field → placement, gate, paste; `--focus-probe --help` = the AX probe (reads the app in front: only with the user)
-swift build --package-path app --product livecheck && app/.build/debug/livecheck --help   # Check that headless: lane files (or --text) → tail → Scribe → T3 over ssh, timings; --transcribe-only, --dry-run, --check (= Settings Test); a live run starts a REAL T3 thread
+swift build --package-path app --product livecheck && app/.build/debug/livecheck --help   # Check that headless: lane files (or --text) → tail → Scribe → T3 over ssh, timings; --transcribe-only, --dry-run, --check (= Settings Test), --chunks [--cut-at …] [--compare] [--ring s] [--fail-chunks n] (background chunks vs one pass, no T3; --ring 360 = the app's ring letting go of old audio, --fail-chunks = backoff + gap); a live run (--prepare, --background) starts a REAL T3 thread
 swift build --package-path app --product screenrec && app/.build/debug/screenrec 10 [--inspect f.mp4] [--extract f.mp4] [--words f.m4a] [--sidecar f.mp4 --title T]
 swift build --package-path app --product micwatch && caffeinate -s -i app/.build/debug/micwatch --seconds 25 --detector   # who holds the mic: bundle ids, pids, owner method, offers; never titles. --titles only with the user (the terminal's grants)
 swift build --package-path app --product micopen && caffeinate -s -i app/.build/debug/micopen 13   # holds the mic from another process, samples discarded; exit 3 without an existing mic grant (never prompts)
@@ -71,7 +71,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   Sparkle may relaunch, who shows a scheduled find), `LiveHelp/` ("Check that": `LiveCheckSettings` + validation,
   `LiveCheckRemote` = the one ssh/remote-string builder, `T3Agent` + exit-code map, `LiveCheckPrompt` = seed/check
   messages with fenced quoted data, `LiveCheckLedger`/`LiveCheckAnswer`, `LiveCheckMachine`, `LiveCheckRecordStore`,
-  `PCMTailRing`).
+  `PCMTailRing`, `LiveCheckChunking` + `LiveCheckHeard` = background chunks and the meeting's words,
+  `LiveCheckPreparation` = when and how much to prepare).
 - `kleoth` CLI: `transcribe`, `summarize`, `rename`, `render`, `illustrate`. `KleothCoreTests`; `KleothCLITests`
   (`@testable import kleoth`: what a command sends and records).
 
@@ -128,12 +129,15 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `replaced_text` (merges only) and `context_seconds`; the text around the caret is never stored.
 - Screen recordings: `~/Kleoth/screen-recordings/screen-<stamp>.mp4` + `<stem>.json` sidecar (words).
 - Check that: `live-help.json` in the meeting folder (`threads` = every thread reached, never overwritten, + one entry
-  per press: its `thread_id`, window, chars sent, Scribe and t3 seconds, cost, exit status, outcome, the answer,
-  `adopted_thread`; never the transcript). Keys `live_check` (`"true"` opt-in),
+  per press, preparation and background chunk — `kind` `press`/`preparation`/`chunk`, absent = press: its `thread_id`,
+  window, chars sent, Scribe and t3 seconds, cost, exit status, outcome, the answer, `adopted_thread`,
+  `heard_through`, `lines_sent`, `cut_before`, `gap_seconds`; never the transcript, which stays in memory). Keys
+  `live_check` (`"true"` opt-in),
   `live_check_{host,project,provider,model,ssh_options,context_file,window_seconds,card_seconds,deadline_seconds}`
-  (empty = unset: config.json's value shows); UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets (0700) in
-  `~/Library/Caches/dev.kleoth.app/ssh` only when that dir is ≤ 45 bytes (a home name ≤ 4 chars), else
-  `/tmp/kleoth-ssh-<uid>`.
+  (empty = unset: config.json's value shows), `live_check_prepare` and `live_check_background_transcription` (on ONLY
+  as the STRING `"true"`: an absent key is off, so an update opts nobody in; Settings' main switch on writes both);
+  UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets (0700) in `~/Library/Caches/dev.kleoth.app/ssh` only when
+  that dir is ≤ 45 bytes (a home name ≤ 4 chars), else `/tmp/kleoth-ssh-<uid>`.
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
   account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
@@ -313,6 +317,32 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   about 90 s (`answerSeconds`; deadline default 180 s), "after the call" only after a failed attempt. Card = its
   own panel, `sharingType = .none` (probed: SCK leaves it out on 26.6), no Esc (a global monitor can't swallow it);
   Sparkle holds a relaunch while a check is in flight. Design: `docs/plans/2026-12-03-live-check.md`.
+- **Check that prepared + whole meeting (2026-12-04, design §11; first press 49–51 s and a press that missed 22
+  minutes in real meetings):** both OPT-IN (absent key = off; turning Check that on in Settings writes both "true",
+  their switches and captions right there; existing users keep both off), each its own switch whose caption says what
+  it sends. Both run only while a press could (`readyForPresses`: feature on, host + project valid, an ElevenLabs key,
+  the hotkey held), asked before every chunk and before the preparation. PREPARE: 20 s into the recording
+  (`LiveCheckPreparation.delaySeconds`; a stop before = no thread) the session `thread start`s with the seed's head +
+  a PREPARATION block (read up on topic and people, ~60 s, one-line reply; a generic title with no invite/notes = "do
+  little"; ONLY READS threads, notes, docs, code — no queries, logs, dashboards or numbers, pinned: an unseen run
+  steered by invite text); the first press is then a `send`. A press during it waits (card: "finishing its
+  preparation") until the run is 90 s old (`patienceSeconds`), else starts its own thread (title part +1; the late one
+  listed, never used). Any failure leaves the press today's seed + question start, never a lookup wait; every failure
+  that may have made a thread (all but refused-before-ssh and no t3) keeps its title part, and a timed-out one lets a
+  waiting press go before its title lookup. BACKGROUND: closed ~150 s chunks of the tail (`LiveCheckChunking`), cut in
+  the middle of the longest joint pause in the last 20 s (under 2× the span's quietest level); the text stops before a
+  word within 0.25 s of the cut OR speech running into it (Scribe drops half-heard words; 0.12 s before it when
+  nothing silent precedes, as the next pass times it a little earlier) and the next chunk re-hears it — no split or
+  repeated word on invented audio, forced mid-speech cuts included. Kept as WORDS (`LiveCheckHeard`), lines rebuilt
+  per message. One chunk at a time, 30/60/120/240 s backoff, overdue ≤ 300 s, older = a gap told with its cause
+  (failed / off or held); stop (or the switch off) cancels and is final. A cancel after Scribe had the audio (upload
+  done or answer in: `LiveTailCancelled`) records the bill. A press cancels a chunk in flight, transcribes from where
+  the text ends as far back as the RING holds (never capped by the window: with the background on the window only
+  sizes the ring, ≥ 300 s), sends every word since the last answered check that starts before its audio end (all of it
+  on the first), marks a "?" only from the last 5 min; ledger commits after an answer as before. T3's 120k counted in
+  UTF-16; newest lines kept whole (one line alone too long keeps its newest part), the cut named. Ring = max(window,
+  300) + 60 (360 s default, unchanged). The session is set up a main-actor turn after the recording's start (calendar
+  + dictionary off main), never inside `notifyCapture`.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -337,6 +367,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   it didn't (`meeting.m4a` ×3, the other side slowed); `MeetingAudioRepair` rebuilds those at launch, once per output
   folder (it tells old files by rate, new ones by the `dev.kleoth.combine` xattr every combine sets).
 - Off-main audio work: `Recorder.combine`, `ChannelAudio.mixToMono` take seconds — `Task.detached`.
+- `LiveTail` lanes sit on HOST time (`LaneClock`): a lane fed more than 1 s after the clock gets silence first. Feed
+  synthetic or file audio to both lanes in turn (`LiveTailReplay`, the tests' filler); one whole file before the other
+  shifted the second lane by the first's decode time (livecheck `--chunks` without `--ring`, a 17-minute file).
 - `CoverDrawing.draw` runs off the main actor as a nonisolated async call — never wrap it in `Task.detached`
   (cancellation would not propagate). Holds while `NonisolatedNonsendingByDefault` stays off.
 - The meeting page's `NSScrollView` runs under the toolbar (`contentInsets.top` 52 pt on macOS 26): at rest its
@@ -522,5 +555,13 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing (design §7).
   First real use (same day): the seed made the agent refuse the lookups; rewritten in v0.5.12 (design
   §10); one live probe with the same question then answered from production and the project threads in 75 s.
+- Unreleased (`feature/live-check-prepare`, 2026-12-04): Check that prepares the thread at the start and sends the
+  whole meeting (design §11). Measured on invented audio: Scribe 150 s chunk 4.7–5.8 s, a 40–62 s remainder 1.9–3.6 s
+  vs 10.6–11.9 s for the old 300 s window; one live throwaway thread: preparation 20.9 s, first press 12.3 s end to
+  end. Review round (design §11.7): both switches opt-in, the press gate, ring-bound presses with gap causes, the
+  read-only preparation, cancelled costs, touching-word back-off; the app's 360 s ring on 17 min of invented audio:
+  seven chunks, no gap, 2,850 vs 2,853 words against one pass, no word lost or repeated at a cut; four failed chunks =
+  a 245 s gap named as failed. Not yet: the app by eye, a real meeting with both on, ElevenLabs' billing of a
+  cancelled call.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

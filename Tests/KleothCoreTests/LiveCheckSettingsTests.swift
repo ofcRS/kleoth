@@ -15,6 +15,92 @@ import Foundation
         #expect(settings.tailSeconds == 360)
     }
 
+    /// Preparation and background transcription (§11) are opt-ins, like the
+    /// feature: on only as the string "true". An absent key is off, so a user
+    /// who turned Check that on before they existed gets neither from an update.
+    @Test func prepareAndBackgroundAreOnOnlyWhenTurnedOn() {
+        let defaults = LiveCheckSettings.load(config: [:])
+        #expect(!defaults.prepare)
+        #expect(!defaults.backgroundTranscription)
+        #expect(!LiveCheckSettings().prepare)
+        #expect(!LiveCheckSettings().backgroundTranscription)
+        // Check that on from 0.5.11–0.5.13: neither key was ever written.
+        let updated = LiveCheckSettings.load(config: ["live_check": "true", "live_check_host": "devbox"])
+        #expect(updated.enabled)
+        #expect(!updated.prepare)
+        #expect(!updated.backgroundTranscription)
+        for value in ["", "false", "no", "1", "True", "yes"] {
+            let settings = LiveCheckSettings.load(config: ["live_check_prepare": value, "live_check_background_transcription": value])
+            #expect(!settings.prepare, "\(value)")
+            #expect(!settings.backgroundTranscription, "\(value)")
+        }
+        let on = LiveCheckSettings.load(config: ["live_check_prepare": " true ", "live_check_background_transcription": "true"])
+        #expect(on.prepare)
+        #expect(on.backgroundTranscription)
+        #expect(LiveCheckSettings.load(config: on.config) == on)
+        let off = LiveCheckSettings.load(config: ["live_check_prepare": "false", "live_check_background_transcription": "false"])
+        #expect(LiveCheckSettings.load(config: off.config) == off)
+        #expect(LiveCheckSettings.Key.all.contains("live_check_prepare"))
+        #expect(LiveCheckSettings.Key.all.contains("live_check_background_transcription"))
+        // The app's Keychain overlay: a "false" written by a switch wins over
+        // config.json's "true", and the other way round.
+        #expect(!on.overlaid(with: [LiveCheckSettings.Key.prepare: "false"]).prepare)
+        let overlaid = off.overlaid(with: [LiveCheckSettings.Key.prepare: "true"])
+        #expect(overlaid.prepare)
+        #expect(!overlaid.backgroundTranscription)
+    }
+
+    /// Turning Check that on in Settings writes the feature and both switches
+    /// on (their captions are right under it); a switch turned off writes "false".
+    @Test func turningTheFeatureOnTurnsBothSwitchesOn() {
+        let values = LiveCheckSettings.turnedOnValues
+        #expect(Set(values.keys) == [LiveCheckSettings.Key.enabled, LiveCheckSettings.Key.prepare, LiveCheckSettings.Key.backgroundTranscription])
+        #expect(values.values.allSatisfy { $0 == "true" })
+        let updated = LiveCheckSettings.load(config: ["live_check": "true"])
+        let turnedOn = updated.overlaid(with: values)
+        #expect(turnedOn.enabled && turnedOn.prepare && turnedOn.backgroundTranscription)
+        let switchedOff = turnedOn.overlaid(with: [LiveCheckSettings.Key.backgroundTranscription: "false"])
+        #expect(switchedOff.prepare && !switchedOff.backgroundTranscription)
+    }
+
+    /// The background and the preparation run only while a press could
+    /// happen: everything a press needs, the hotkey held included.
+    @Test func backgroundAndPreparationNeedEverythingAPressNeeds() {
+        let ready = LiveCheckSettings(enabled: true, host: "devbox", project: "11111111-2222-3333-4444-555555555555")
+        #expect(ready.readyForPresses(hasScribeKey: true, hotkey: .on))
+        #expect(!ready.readyForPresses(hasScribeKey: false, hotkey: .on))
+        #expect(!ready.readyForPresses(hasScribeKey: true, hotkey: .off))
+        #expect(!ready.readyForPresses(hasScribeKey: true, hotkey: .collides))
+        var off = ready
+        off.enabled = false
+        #expect(!off.readyForPresses(hasScribeKey: true, hotkey: .on))
+        var noHost = ready
+        noHost.host = ""
+        #expect(!noHost.readyForPresses(hasScribeKey: true, hotkey: .on))
+        var badProject = ready
+        badProject.project = "a project"
+        #expect(!badProject.readyForPresses(hasScribeKey: true, hotkey: .on))
+        // The hotkey as the app works it out: no shortcut, or the recording one.
+        let none: String? = nil
+        #expect(LiveCheckHotkey.state(enabled: true, meetingRecording: true, demo: false, shortcut: none, recordShortcut: "⌥⌘R") == .off)
+        #expect(LiveCheckHotkey.state(enabled: true, meetingRecording: true, demo: false, shortcut: "⌥⌘R", recordShortcut: "⌥⌘R") == .collides)
+    }
+
+    /// The ring holds the press window, and with background transcription
+    /// also the longest chunk (300 s), plus 60 s of margin.
+    @Test func theRingFollowsTheWindowAndTheBackground() {
+        var settings = LiveCheckSettings(backgroundTranscription: true)
+        #expect(settings.tailSeconds == 360)
+        settings.windowSeconds = 60
+        #expect(settings.tailSeconds == 360)
+        settings.windowSeconds = 900
+        #expect(settings.tailSeconds == 960)
+        settings.backgroundTranscription = false
+        #expect(settings.tailSeconds == 960)
+        settings.windowSeconds = 60
+        #expect(settings.tailSeconds == 120)
+    }
+
     @Test func onlyTheLiteralTrueTurnsItOn() {
         for value in ["1", "yes", "TRUE", " "] {
             #expect(LiveCheckSettings.load(config: ["live_check": value]).enabled == false)

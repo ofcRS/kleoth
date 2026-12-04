@@ -55,6 +55,34 @@ import Foundation
         #expect(store.url.lastPathComponent == "live-help.json")
     }
 
+    /// Presses, the preparation and background chunks share the file,
+    /// told apart by `kind` (§11); a file from before has no kind: presses.
+    @Test func entriesSayWhatKindTheyAre() throws {
+        let dir = try meetingDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LiveCheckRecordStore(meetingDir: dir)
+        var chunk = entry(1, thread: nil)
+        chunk.kind = LiveCheckEntry.Kind.chunk
+        chunk.heardThrough = 148.6
+        chunk.gapSeconds = 12
+        var press = entry(1)
+        press.linesSent = 40
+        press.cutBefore = 600
+        try store.append(chunk)
+        try store.append(press)
+        let text = try String(contentsOf: store.url, encoding: .utf8)
+        for key in ["\"kind\" : \"chunk\"", "\"kind\" : \"press\"", "\"heard_through\"", "\"gap_seconds\"", "\"lines_sent\"", "\"cut_before\""] {
+            #expect(text.contains(key), "missing \(key)")
+        }
+        #expect(store.load()?.checks.map(\.kind) == ["chunk", "press"])
+
+        let old = #"{"threads":["mcp:t1"],"checks":[{"asked_at":"2026-12-03T14:05:00+01:00","number":1,"window_start":0,"window_end":300,"new_from":0,"audio_seconds":300,"characters_sent":10,"outcome":"answered","started_thread":true,"is_retry":false}]}"#
+        try old.write(to: store.url, atomically: true, encoding: .utf8)
+        let read = try #require(store.load()?.checks.first)
+        #expect(read.kind == nil)
+        #expect(read.heardThrough == nil)
+    }
+
     @Test func anUnreadableFileIsSetAsideNotOverwritten() throws {
         let dir = try meetingDir()
         defer { try? FileManager.default.removeItem(at: dir) }

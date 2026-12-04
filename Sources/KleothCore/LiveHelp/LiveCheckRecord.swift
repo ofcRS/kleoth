@@ -1,7 +1,8 @@
 import Foundation
 
-/// `live-help.json` in the meeting folder (design §3.9): every press, for
-/// evaluating the feature later. Private local data, like the transcript.
+/// `live-help.json` in the meeting folder (design §3.9, §11): every press,
+/// the preparation and every background chunk, for evaluating the feature
+/// later. Private local data, like the transcript.
 /// Stored snake_case through `convert{To,From}SnakeCase`, so no stored
 /// property name holds an acronym.
 public struct LiveCheckLog: Codable, Sendable, Equatable {
@@ -24,8 +25,11 @@ public struct LiveCheckLog: Codable, Sendable, Equatable {
     }
 }
 
-/// One press.
+/// One press, the preparation, or one background chunk (`kind`).
 public struct LiveCheckEntry: Codable, Sendable, Equatable {
+    /// `press`, `preparation` or `chunk` (§11). Absent in files from before
+    /// 0.5.14: those hold presses only.
+    public var kind: String?
     /// ISO 8601, when the press began.
     public var askedAt: String
     /// 1 = the press that started the thread.
@@ -47,7 +51,11 @@ public struct LiveCheckEntry: Codable, Sendable, Equatable {
     public var exitStatus: Int?
     /// `answered`, `cancelled`, or why not: `transcription_failed`,
     /// `unreachable`, `not_installed`, `refused`, `run_failed`, `waiting`,
-    /// `unreadable`, `timed_out`.
+    /// `unreadable`, `timed_out`. A chunk: `transcribed`, `silent` (no Scribe
+    /// call), `transcription_failed`, or `superseded`/`cancelled` (a press
+    /// took its span over while Scribe worked). A preparation that came back after a
+    /// press stopped waiting for it, or on another connection: `answered`, its
+    /// thread kept out of the meeting's use (`superseded` in `error`).
     public var outcome: String
     public var error: String?
     /// The agent's reply, whole.
@@ -61,13 +69,32 @@ public struct LiveCheckEntry: Codable, Sendable, Equatable {
     /// The thread was found by its title (`thread list`) after a start whose
     /// id never came back (closed, or past the deadline).
     public var adoptedThread: Bool?
+    /// With background transcription: the meeting clock up to which Kleoth
+    /// held the meeting's text after this chunk or press.
+    public var heardThrough: Double?
+    /// Transcript lines the message carried.
+    public var linesSent: Int?
+    /// The oldest lines were left out to fit T3's limit: those before this
+    /// moment (meeting clock).
+    public var cutBefore: Double?
+    /// Seconds of the meeting that were never transcribed (Scribe failed
+    /// longer than the ring holds), new with this chunk or press.
+    public var gapSeconds: Double?
+
+    public enum Kind {
+        public static let press = "press"
+        public static let preparation = "preparation"
+        public static let chunk = "chunk"
+    }
 
     public init(
         askedAt: String, number: Int, windowStart: Double, windowEnd: Double, newFrom: Double,
         audioSeconds: Double, transcriptionCost: Double?, transcriptionSeconds: Double?, charactersSent: Int,
         agentSeconds: Double?, exitStatus: Int?, outcome: String, error: String?, answer: String?,
-        startedThread: Bool, isRetry: Bool, threadId: String? = nil, adoptedThread: Bool? = nil
+        startedThread: Bool, isRetry: Bool, threadId: String? = nil, adoptedThread: Bool? = nil,
+        kind: String? = Kind.press
     ) {
+        self.kind = kind
         self.threadId = threadId
         self.adoptedThread = adoptedThread
         self.askedAt = askedAt

@@ -276,7 +276,7 @@ import Foundation
         let seed = LiveCheckPrompt.seed(meeting: huge, question: LiveCheckQuestion(number: 1, now: 5_000, newFrom: 0, continues: nil, lines: lines))
         #expect(seed.count <= LiveCheckPrompt.messageBudget)
         #expect(seed.contains("[cut at"))
-        #expect(seed.contains("[earlier lines cut to fit]"))
+        #expect(seed.contains("did not fit T3's message limit and were left out"))
         // The newest lines survive.
         #expect(seed.contains("[1:23:19] Them:"))
     }

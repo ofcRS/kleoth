@@ -4,6 +4,14 @@ All notable changes to Kleoth are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.14] — 2026-12-04
+
+### Changed
+
+- **Check that: the first answer comes as fast as the later ones (opt-in).** With "Prepare when the recording starts" on, twenty seconds into every meeting you record Kleoth starts the meeting's T3 Code thread with its title, invite and your context file, and the agent reads the project's threads, notes, docs and code on the topic, so your first press is a quick follow-up instead of a new thread. The preparation only reads: it runs no database queries and reads no logs or dashboards; those wait for a press, whose answer you see. A meeting with nothing to go on (no calendar event, a generic title, no notes) gets a thread that does almost nothing. A press while the agent is still preparing waits for it (the card says so), at most until the preparation has run 90 seconds; a preparation that fails or runs late never holds a press up. This makes one thread per recorded meeting even when you never press.
+- **Check that: the agent hears the whole meeting (opt-in).** With "Transcribe in the background" on, Kleoth transcribes the meeting in pieces of about 2½ minutes while it records, cut at pauses so no word is split, and a press sends everything the agent has not heard yet — from the meeting's start on the first press — instead of only the last five minutes. A press waits only for the minutes since the last piece, and when the background has fallen behind it catches up on everything Kleoth still holds in memory (at least five minutes, more with a longer window setting); only audio older than that is left out, and the agent is told why. A meeting too long for T3's message limit keeps its newest part and tells the agent what was left out. This sends the meeting's audio to ElevenLabs all through the meeting, not only when you press. Switching it off stops it at once.
+- **Both are off until you choose them.** Turning Check that on in Settings now turns both on, with their switches and what they do shown right there. If you turned Check that on in 0.5.11–0.5.13, both stay off after this update until you switch them on. Either runs only while a press could work: the SSH host and T3 project set, an ElevenLabs key, and a shortcut that is not the recording one. `live-help.json` records the preparation and every piece with its time and cost, cancelled ones too. `livecheck --chunks [--ring s] [--fail-chunks n]` measures it on lane files.
+
 ## [0.5.13] — 2026-12-03
 
 ### Changed
