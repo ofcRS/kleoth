@@ -56,22 +56,28 @@ import Testing
         + said("The backfill finished at noon", at: 900, .you)
         + said("And the export?", at: 990)
 
-    /// `seconds` of a lane at 16 kHz into the tail: a 220 Hz tone in `voiced`, silence elsewhere.
-    private static func fill(_ lane: LaneTail, seconds: Double, voiced: [Range<Double>], amplitude: Float = 0.3) {
+    /// `seconds` of both lanes at 16 kHz into the tail, a second of each in
+    /// turn (the lanes sit on host time: one fed long after the other would
+    /// be padded with silence): a 220 Hz tone in `mic`/`system`, silence elsewhere.
+    private static func fill(_ tail: LiveTail, seconds: Double, mic: [Range<Double>], system: [Range<Double>], amplitude: Float = 0.3) {
         let rate = LiveCheckAudio.sampleRate
         let total = Int(seconds * rate)
-        var samples = [Float](repeating: 0, count: total)
-        for span in voiced {
-            let from = Int(span.lowerBound * rate), to = min(total, Int(span.upperBound * rate))
-            for index in from..<to { samples[index] = amplitude * sinf(2 * .pi * 220 * Float(index) / Float(rate)) }
-        }
-        samples.withUnsafeBufferPointer { buffer in
-            var offset = 0
-            while offset < total {
-                let run = min(16_000, total - offset)
-                lane.append(buffer.baseAddress! + offset, count: run)
-                offset += run
+        func lane(_ voiced: [Range<Double>]) -> [Float] {
+            var samples = [Float](repeating: 0, count: total)
+            for span in voiced {
+                let from = Int(span.lowerBound * rate), to = min(total, Int(span.upperBound * rate))
+                for index in from..<to { samples[index] = amplitude * sinf(2 * .pi * 220 * Float(index) / Float(rate)) }
             }
+            return samples
+        }
+        let lanes = [(tail.mic, lane(mic)), (tail.system, lane(system))]
+        var offset = 0
+        while offset < total {
+            let run = min(16_000, total - offset)
+            for (target, samples) in lanes {
+                samples.withUnsafeBufferPointer { target.append($0.baseAddress! + offset, count: run) }
+            }
+            offset += run
         }
     }
 
@@ -215,8 +221,7 @@ import Testing
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let tail = LiveTail(seconds: 360)
-        Self.fill(tail.mic, seconds: 160, voiced: [10..<20])
-        Self.fill(tail.system, seconds: 160, voiced: [30..<40])
+        Self.fill(tail, seconds: 160, mic: [10..<20], system: [30..<40])
         let scribe = GatedScribe(gated: true, reportsUpload: reportsUpload, throwsWhenCancelled: throwsWhenCancelled)
         let transcriber = LiveTailTranscriber(scribe: scribe, keyterms: [])
         let session = session(dir: dir)
@@ -296,8 +301,7 @@ import Testing
     /// quiet 135–138 s inside the 130–150 s search.
     @Test func theChunkIsCutAtThePauseInTheTail() async throws {
         let tail = LiveTail(seconds: 360)
-        Self.fill(tail.mic, seconds: 160, voiced: [0..<135, 138..<160])
-        Self.fill(tail.system, seconds: 160, voiced: [120..<132, 141..<150])
+        Self.fill(tail, seconds: 160, mic: [0..<135, 138..<160], system: [120..<132, 141..<150])
         let scribe = ScriptedScribe(Self.meetingWords)
         let session = session()
         await session.enableBackgroundText()
@@ -312,8 +316,7 @@ import Testing
     /// before that speech, and the next press transcribes from there.
     @Test func speechRunningIntoAPressIsLeftForTheNext() async throws {
         let tail = LiveTail(seconds: 360)
-        Self.fill(tail.system, seconds: 130, voiced: [100..<103])
-        Self.fill(tail.mic, seconds: 130, voiced: [108..<113])
+        Self.fill(tail, seconds: 130, mic: [108..<113], system: [100..<103])
         let scribe = GatedScribe(words: [
             ScribeWord(text: "Is", start: 100.2, end: 100.5, type: "word", speakerId: "speaker_1"),
             ScribeWord(text: " ", start: 100.5, end: 100.6, type: "spacing", speakerId: "speaker_1"),

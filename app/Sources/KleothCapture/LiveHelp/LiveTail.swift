@@ -101,17 +101,33 @@ public final class LiveTailReplay {
         }
     }
 
-    /// Feeds both files up to `moment` seconds (nil = their ends).
+    /// Feeds both files up to `moment` seconds (nil = their ends), the lane
+    /// that is behind first, so neither waits on the other's decoding: the
+    /// lanes are placed on host time, and one fed only after the other's
+    /// whole file would be padded with silence for that decode time (more
+    /// than a second on a long file) and shifted later.
     public func advance(to moment: Double?) throws {
-        for (file, feeder, buffer) in inputs {
-            let limit = min(moment.map { AVAudioFramePosition($0 * file.processingFormat.sampleRate) } ?? file.length, file.length)
-            while file.framePosition < limit {
-                let frames = AVAudioFrameCount(min(4096, limit - file.framePosition))
-                try file.read(into: buffer, frameCount: frames)
-                guard buffer.frameLength > 0 else { break }
-                feeder.feed(buffer)
-            }
+        let limits = inputs.map { input in
+            min(moment.map { AVAudioFramePosition($0 * input.file.processingFormat.sampleRate) } ?? input.file.length, input.file.length)
         }
+        var done = Set<Int>()
+        while true {
+            let open = inputs.indices.filter { !done.contains($0) && inputs[$0].file.framePosition < limits[$0] }
+            guard let next = open.min(by: { position(of: $0) < position(of: $1) }) else { return }
+            let (file, feeder, buffer) = inputs[next]
+            let frames = AVAudioFrameCount(min(4096, limits[next] - file.framePosition))
+            try file.read(into: buffer, frameCount: frames)
+            guard buffer.frameLength > 0 else {
+                done.insert(next)
+                continue
+            }
+            feeder.feed(buffer)
+        }
+    }
+
+    private func position(of index: Int) -> Double {
+        let file = inputs[index].file
+        return Double(file.framePosition) / file.processingFormat.sampleRate
     }
 }
 
