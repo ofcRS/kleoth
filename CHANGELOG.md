@@ -4,6 +4,13 @@ All notable changes to Kleoth are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Check that: the first answer comes as fast as the later ones.** Twenty seconds into every meeting you record with Check that on, Kleoth starts the meeting's T3 Code thread with its title, invite and your context file, and the agent reads up on the topic and the people, so your first press is a quick follow-up instead of a new thread. A meeting with nothing to go on (no calendar event, a generic title, no notes) gets a thread that does almost nothing. A press while the agent is still preparing waits for it (the card says so), at most until the preparation has run 90 seconds; a preparation that fails or runs late never holds a press up. This makes one thread per recorded meeting even when you never press: Settings → Meetings → Check that → "Prepare when the recording starts" turns it off.
+- **Check that: the agent hears the whole meeting.** Kleoth now transcribes the meeting in pieces of about 2½ minutes while it records, cut at pauses so no word is split, and a press sends everything the agent has not heard yet — from the meeting's start on the first press — instead of only the last five minutes. A press waits only for the minutes since the last piece. A meeting too long for T3's message limit keeps its newest part whole and tells the agent what was left out. This sends the meeting's audio to ElevenLabs all through the meeting, not only when you press: "Transcribe in the background" in the same section turns it off, and the window setting is now only how far back a press transcribes when the background has fallen behind (or always, with it off). `live-help.json` records the preparation and every piece with its time and cost. `livecheck --chunks` measures it on lane files.
+
 ## [0.5.13] — 2026-12-03
 
 ### Changed
