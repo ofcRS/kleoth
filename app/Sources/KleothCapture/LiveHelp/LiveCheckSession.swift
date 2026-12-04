@@ -155,6 +155,12 @@ public actor LiveCheckSession {
     /// A press is transcribing: no chunk starts meanwhile (it would cover
     /// the same span).
     private var pressTranscribing = false
+    /// The background was stopped (the meeting ended, or the switch or the
+    /// feature went off): no chunk ever starts again in this session.
+    private var backgroundStopped = false
+    /// Asked before each chunk: whether a press could happen now (the app:
+    /// `LiveCheckSettings.readyForPresses`). nil = always (the probe, tests).
+    private var backgroundGate: (@Sendable () async -> Bool)?
 
     /// `threadId`: an existing thread to continue (the probe's `--thread`);
     /// the app always starts with none.
@@ -209,10 +215,15 @@ public actor LiveCheckSession {
 
         let now: Double
         let background: Bool
+        var oldestHeld = 0.0
         switch source {
         case let .tail(tail, _, at):
             now = at ?? tail.now
+            // Once the meeting's text is kept (background on, or switched off
+            // since), a press continues it: bounded by what the ring holds,
+            // never by the window (§11).
             background = heard != nil
+            oldestHeld = LiveCheckChunking.oldestHeld(now: now, ringSeconds: Double(tail.seconds))
         case let .lines(_, at):
             now = at
             background = false
@@ -224,7 +235,7 @@ public actor LiveCheckSession {
             chunkTranscription?.cancel()
         }
         let plan = background
-            ? ledger.plan(now: now, spanSeconds: Double(press.settings.windowSeconds), heardThrough: heard?.through ?? 0)
+            ? ledger.plan(now: now, oldestHeld: oldestHeld, heardThrough: heard?.through ?? 0)
             : ledger.plan(now: now, windowSeconds: Double(press.settings.windowSeconds))
 
         // The SSH connection comes up while Scribe works (≈ 2.7 s saved
@@ -248,10 +259,12 @@ public actor LiveCheckSession {
                 defer { pressTranscribing = false }
                 do {
                     transcription = try await transcriber.transcribe(snapshot, keepFrom: plan.keepFrom)
-                } catch is CancellationError {
-                    throw CancellationError()
+                } catch let billed as LiveTailCancelled {
+                    throw cancelled(plan: plan, transcription: nil, billed: billed)
                 } catch {
-                    try Task.checkCancellation()
+                    if Task.isCancelled || DictationTranscription.isCancellation(error) {
+                        throw cancelled(plan: plan, transcription: nil)
+                    }
                     let reason = "Transcription failed. \(Self.describe(error))"
                     let entry = makeEntry(plan: plan, transcription: nil, message: nil, outcome: "transcription_failed", error: reason, isRetry: false)
                     append(entry)
@@ -263,13 +276,21 @@ public actor LiveCheckSession {
                 // background holds from there, then this press's own words up
                 // to the press (a word the last press already sent, heard
                 // again in the overlap, is left out; the rest of its line is
-                // not). The session keeps the part that is safe to continue
-                // from: the words before the transcription's safe end.
-                let earlier = held.words(from: plan.messageFrom)
-                let fresh = (transcription?.words ?? []).filter { $0.start >= plan.messageFrom }
+                // not). Only words that start before the press's end: the
+                // ledger moves to that end, so a word after it (held after
+                // the lagging lane's clock stepped back) goes with the next
+                // press, once. The session keeps the part that is safe to
+                // continue from: the words before the transcription's safe end.
+                let earlier = held.words(from: plan.messageFrom, before: plan.audioEnd)
+                let fresh = (transcription?.words ?? []).filter { $0.start >= plan.messageFrom && $0.start < plan.audioEnd }
                 let gapsBefore = held.gaps.reduce(0) { $0 + $1.seconds }
                 if let transcription {
-                    held.append(transcription.words, from: plan.keepFrom, through: max(plan.keepFrom, transcription.committedEnd))
+                    // Audio the ring lost before the press: Scribe failed (the
+                    // last chunk did), or the background was off or held.
+                    held.append(
+                        transcription.words, from: plan.keepFrom, through: max(plan.keepFrom, transcription.committedEnd),
+                        gapCause: chunkFailures > 0 ? .failed : .off
+                    )
                 }
                 let lost = held.gaps.reduce(0) { $0 + $1.seconds } - gapsBefore
                 gapSeconds = lost > 0 ? Self.round(lost) : nil
@@ -280,12 +301,16 @@ public actor LiveCheckSession {
                 lines = transcription?.lines ?? []
             }
         }
-        try Task.checkCancellation()
+        if Task.isCancelled { throw cancelled(plan: plan, transcription: transcription, gapSeconds: gapSeconds) }
         if let appendedLine { lines.append(appendedLine) }
         let question = LiveCheckQuestion(
             number: plan.number, now: plan.audioEnd, newFrom: plan.messageFrom, continues: plan.continues, lines: lines, gaps: gaps
         )
-        try await waitForPreparation(press: press, stage: stage)
+        do {
+            try await waitForPreparation(press: press, stage: stage)
+        } catch {
+            throw cancelled(plan: plan, transcription: transcription, gapSeconds: gapSeconds)
+        }
         await stage(.asking)
         return try await ask(
             Pending(plan: plan, question: question, transcription: transcription, gapSeconds: gapSeconds), press: press, isRetry: false
@@ -533,6 +558,7 @@ public actor LiveCheckSession {
                 preparedThread = answer.threadId
             }
         case let .failure(error):
+            var lookUp = false
             if let failure = error as? T3Agent.Failure {
                 entry.outcome = Self.outcome(failure.reason)
                 entry.error = failure.reason.description
@@ -545,19 +571,13 @@ public actor LiveCheckSession {
                     noteUnusedThread(made)
                     entry.threadId = made
                     entry.startedThread = true
-                } else if case .timedOut = failure.reason {
-                    // The run may have made its thread: listed if found, its
-                    // title kept otherwise. Never used: a press starts its own.
-                    if let found = await press.agent.findThread(
-                        project: press.settings.project, title: title,
-                        createdAtOrAfter: startedAt.addingTimeInterval(-Self.clockSkewSeconds),
-                        excluding: Set(threads), timeout: 15
-                    ) {
-                        noteUnusedThread(found)
-                        entry.threadId = found
-                    } else {
-                        reservePreparationPart()
-                    }
+                } else if !Self.isLocal(failure.reason, exitStatus: failure.exitStatus) {
+                    // The run may have made its thread without Kleoth getting
+                    // its id (a dropped connection, a run that failed, a
+                    // deadline): its title is kept, so no later lookup by
+                    // title can take it for a press's own.
+                    reservePreparationPart()
+                    if case .timedOut = failure.reason { lookUp = true }
                 }
             } else if error is CancellationError {
                 entry.outcome = "cancelled"
@@ -565,13 +585,44 @@ public actor LiveCheckSession {
             } else {
                 entry.outcome = "unreadable"
                 entry.error = String(describing: error)
+                reservePreparationPart()
+            }
+            if lookUp {
+                // A press waiting for this run goes first (it starts its own
+                // thread under the next title); then the run's thread is looked
+                // up, and listed if found. Never used.
+                endPreparation()
+                if let found = await press.agent.findThread(
+                    project: press.settings.project, title: title,
+                    createdAtOrAfter: startedAt.addingTimeInterval(-Self.clockSkewSeconds),
+                    excluding: Set(threads), timeout: 15
+                ) {
+                    noteUnusedThread(found)
+                    entry.threadId = found
+                }
             }
         }
-        preparationTask = nil
+        endPreparation()
         append(entry)
+        return entry
+    }
+
+    /// The run is over: no press waits for it any longer.
+    private func endPreparation() {
+        preparationTask = nil
         for waiter in preparationWaiters.values { waiter.resume(returning: true) }
         preparationWaiters = [:]
-        return entry
+    }
+
+    /// A failure that never reached the far side: refused before ssh ran
+    /// (an invalid value, a message over T3's limit), or no t3 there. No
+    /// thread can exist, so no title is kept for it.
+    static func isLocal(_ reason: T3Failure, exitStatus: Int32?) -> Bool {
+        switch reason {
+        case .notInstalled: return true
+        case .refused: return exitStatus == nil
+        default: return false
+        }
     }
 
     private func reservePreparationPart() {
@@ -641,9 +692,14 @@ public actor LiveCheckSession {
     /// the last chunk. One chunk at a time, at utility priority, off the
     /// capture's threads (the ring is only read). The loop holds the tail
     /// weakly: it ends when the recorder lets go of it at the stop, or at
-    /// ``stopBackground()``.
-    public func startBackground(tail: LiveTail, transcriber: any LiveCheckTranscribing) {
-        guard backgroundLoop == nil else { return }
+    /// ``stopBackground()``, after which it never starts again. `gate` is
+    /// asked before every chunk: no audio leaves while it says no (the app:
+    /// whether a press could happen now).
+    public func startBackground(
+        tail: LiveTail, transcriber: any LiveCheckTranscribing, gate: (@Sendable () async -> Bool)? = nil
+    ) {
+        guard backgroundLoop == nil, !backgroundStopped else { return }
+        backgroundGate = gate
         if heard == nil { heard = LiveCheckHeard() }
         backgroundLoop = Task(priority: .utility) { [weak self, weak tail] in
             while !Task.isCancelled {
@@ -657,9 +713,12 @@ public actor LiveCheckSession {
         }
     }
 
-    /// The meeting stopped (or the feature went off): no more chunks; one in
-    /// flight is cancelled and its result dropped. The text stays for a Retry.
+    /// The meeting stopped (or the feature or the switch went off): no more
+    /// chunks, ever, in this session; one in flight is cancelled and its
+    /// result dropped (recorded with what Scribe billed). The text stays: a
+    /// later press still continues it, and a Retry resends.
     public func stopBackground() {
+        backgroundStopped = true
         backgroundLoop?.cancel()
         backgroundLoop = nil
         chunkGeneration += 1
@@ -669,9 +728,10 @@ public actor LiveCheckSession {
 
     /// Turns background transcription on for a session (the probe, the
     /// tests) without the loop: ``backgroundStep(tail:transcriber:now:)``
-    /// is then driven by hand.
-    public func enableBackgroundText() {
+    /// is then driven by hand, asking `gate` (when given) before each chunk.
+    public func enableBackgroundText(gate: (@Sendable () async -> Bool)? = nil) {
         if heard == nil { heard = LiveCheckHeard() }
+        if let gate { backgroundGate = gate }
     }
 
     /// What one look at the tail did.
@@ -689,12 +749,20 @@ public actor LiveCheckSession {
     @discardableResult
     public func backgroundStep(tail: LiveTail, transcriber: any LiveCheckTranscribing, now: Double) async -> BackgroundStep {
         let tick = LiveCheckChunking.tickSeconds
-        guard let held = heard, !pressTranscribing else { return BackgroundStep(wait: tick) }
+        guard !backgroundStopped, !Task.isCancelled, heard != nil, !pressTranscribing else { return BackgroundStep(wait: tick) }
         if now < chunkNotBefore { return BackgroundStep(wait: min(tick, chunkNotBefore - now)) }
-        let oldest = max(0, now - Double(tail.seconds) + LiveCheckChunking.ringMarginSeconds)
-        guard let span = LiveCheckChunking.nextSpan(through: held.through, now: now, oldestHeld: oldest) else {
-            return BackgroundStep(wait: min(tick, max(1, held.through + LiveCheckChunking.targetSeconds - now)))
+        let oldest = LiveCheckChunking.oldestHeld(now: now, ringSeconds: Double(tail.seconds))
+        guard let due = heard, LiveCheckChunking.nextSpan(through: due.through, now: now, oldestHeld: oldest) != nil else {
+            let through = heard?.through ?? 0
+            return BackgroundStep(wait: min(tick, max(1, through + LiveCheckChunking.targetSeconds - now)))
         }
+        // A chunk is due: only while a press could happen. The gate is asked
+        // first, and everything read again after it (a press or the stop may
+        // have come meanwhile).
+        if let gate = backgroundGate, !(await gate()) { return BackgroundStep(wait: tick) }
+        guard !backgroundStopped, !Task.isCancelled, let held = heard, !pressTranscribing,
+              let span = LiveCheckChunking.nextSpan(through: held.through, now: now, oldestHeld: oldest)
+        else { return BackgroundStep(wait: tick) }
         let generation = chunkGeneration
         let audioStart = span.gapFrom == nil ? max(0, span.start - LiveCheckLedger.overlapSeconds) : span.start
         // The 20 s to cut in first, then the chunk itself: one copy of it.
@@ -722,12 +790,19 @@ public actor LiveCheckSession {
         // A press took this span over meanwhile, or the background stopped:
         // the text is the press's. Still recorded, with what Scribe billed.
         if generation != chunkGeneration || heard?.through != held.through {
-            if case let .success(transcript) = result {
+            switch result {
+            case let .success(transcript):
                 entry.outcome = "superseded"
                 entry.audioSeconds = Self.round(transcript.billedSeconds)
                 entry.transcriptionCost = LiveCheckRecordStore.cost(audioSeconds: transcript.billedSeconds)
                 entry.transcriptionSeconds = Self.round(transcript.seconds)
-            } else {
+            case let .failure(billed as LiveTailCancelled):
+                // Cancelled after Scribe had the audio: billed all the same.
+                entry.outcome = "cancelled"
+                entry.audioSeconds = Self.round(billed.billedSeconds)
+                entry.transcriptionCost = LiveCheckRecordStore.cost(audioSeconds: billed.billedSeconds)
+                entry.transcriptionSeconds = Self.round(billed.seconds)
+            case .failure:
                 entry.outcome = "cancelled"
             }
             append(entry)
@@ -737,9 +812,13 @@ public actor LiveCheckSession {
         case let .success(transcript):
             // A chunk always moves the text on: one whose first word was cut
             // off (a degenerate span) keeps everything up to the cut instead
-            // of asking Scribe for the same span again.
+            // of asking Scribe for the same span again. A gap before it is
+            // the failures' (the last chunk failed) or the gate's.
             let safe = transcript.committedEnd > span.start + 1
-            heard?.append(transcript.words, from: span.start, through: safe ? transcript.committedEnd : cut.at)
+            heard?.append(
+                transcript.words, from: span.start, through: safe ? transcript.committedEnd : cut.at,
+                gapCause: chunkFailures > 0 ? .failed : .off
+            )
             chunkFailures = 0
             entry.outcome = transcript.calls == 0 ? "silent" : "transcribed"
             entry.audioSeconds = Self.round(transcript.billedSeconds)
@@ -806,6 +885,24 @@ public actor LiveCheckSession {
         entry.cutBefore = message?.cutBefore.map(Self.round)
         entry.gapSeconds = gapSeconds
         return entry
+    }
+
+    /// A press closed after its plan was made (while transcribing, after
+    /// it, or waiting for the preparation): recorded as cancelled, with what
+    /// Scribe billed for it.
+    private func cancelled(
+        plan: LiveCheckLedger.Plan, transcription: LiveTailTranscript?, billed: LiveTailCancelled? = nil, gapSeconds: Double? = nil
+    ) -> CancellationError {
+        var entry = makeEntry(
+            plan: plan, transcription: transcription, message: nil, outcome: "cancelled", error: nil, isRetry: false, gapSeconds: gapSeconds
+        )
+        if let billed {
+            entry.audioSeconds = Self.round(billed.billedSeconds)
+            entry.transcriptionCost = LiveCheckRecordStore.cost(audioSeconds: billed.billedSeconds)
+            entry.transcriptionSeconds = Self.round(billed.seconds)
+        }
+        append(entry)
+        return CancellationError()
     }
 
     /// Never fails a press: a record that can't be written is only missing.

@@ -48,6 +48,61 @@ public struct LiveTailTranscript: Sendable {
     }
 }
 
+/// A transcription cancelled (a press closed, the background stopped) after
+/// Scribe had the audio: its upload had finished, or its answer was in.
+/// ElevenLabs bills it all the same, so the record keeps what it cost.
+/// Thrown in place of `CancellationError`; a cancel before that is a plain
+/// `CancellationError` (nothing billed).
+public struct LiveTailCancelled: Error, Sendable {
+    /// Audio seconds Scribe bills for.
+    public var billedSeconds: Double
+    /// Wall clock until the cancel.
+    public var seconds: TimeInterval
+
+    public init(billedSeconds: Double, seconds: TimeInterval) {
+        self.billedSeconds = billedSeconds
+        self.seconds = seconds
+    }
+}
+
+/// Notes when a Scribe call has the audio: its upload reached the end, or
+/// it answered. One per call.
+final class LiveTailBill: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent = false
+
+    var isSent: Bool { lock.withLock { sent } }
+
+    func markSent() {
+        lock.withLock { sent = true }
+    }
+}
+
+/// Scribe, telling a ``LiveTailBill`` when it has the audio. The dictation
+/// retry policy (`DictationTranscription.run`) drops an answer that arrives
+/// after a cancel; this keeps the fact that it was billed.
+struct MeteredTranscriber: Transcriber {
+    let inner: any Transcriber
+    let bill: LiveTailBill
+
+    var usdPerHour: Double { inner.usdPerHour }
+
+    func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
+        var options = options
+        let bill = bill
+        let given = options.onUploadProgress
+        options.onUploadProgress = { fraction in
+            given?(fraction)
+            if fraction >= 0.999 { bill.markSent() }
+        }
+        let response = try await inner.transcribe(fileURL: fileURL, options: options)
+        bill.markSent()
+        return response
+    }
+
+    func modelIdentifier(for options: ScribeOptions) -> String { inner.modelIdentifier(for: options) }
+}
+
 /// The tail → lines seam: ``LiveTailTranscriber`` in the app and the probe,
 /// a scripted one in the session's tests.
 public protocol LiveCheckTranscribing: Sendable {
@@ -102,8 +157,25 @@ public struct LiveTailTranscriber: LiveCheckTranscribing {
 
     /// Transcribes `snapshot`; words that start before `keepFrom` (meeting
     /// clock) are dropped (the previous press sent them).
+    ///
+    /// - Throws: ``LiveTailCancelled`` when cancelled after Scribe had the
+    ///   audio, `CancellationError` when cancelled before; a Scribe failure.
     public func transcribe(_ snapshot: LiveTailSnapshot, keepFrom: Double) async throws -> LiveTailTranscript {
         let started = ContinuousClock.now
+        let bills = [LiveTailBill(), LiveTailBill()]
+        do {
+            return try await transcribe(snapshot, keepFrom: keepFrom, started: started, bills: bills)
+        } catch {
+            guard DictationTranscription.isCancellation(error) || Task.isCancelled else { throw error }
+            let sent = bills.filter(\.isSent).count
+            guard sent > 0 else { throw CancellationError() }
+            throw LiveTailCancelled(billedSeconds: snapshot.duration * Double(sent), seconds: Self.seconds(since: started))
+        }
+    }
+
+    private func transcribe(
+        _ snapshot: LiveTailSnapshot, keepFrom: Double, started: ContinuousClock.Instant, bills: [LiveTailBill]
+    ) async throws -> LiveTailTranscript {
         let micEnergy = LiveCheckAudio.envelope(snapshot.mic, hopSeconds: Self.hopSeconds)
         let systemEnergy = LiveCheckAudio.envelope(snapshot.system, hopSeconds: Self.hopSeconds)
         let micVoiced = Self.isVoiced(micEnergy)
@@ -124,7 +196,8 @@ public struct LiveTailTranscriber: LiveCheckTranscribing {
             options.diarize = true
             options.tagAudioEvents = false
             let result = try await DictationTranscription.run(
-                scribe, fileURL: file, options: options, policy: Self.policy(audioSeconds: duration)
+                MeteredTranscriber(inner: scribe, bill: bills[0]), fileURL: file, options: options,
+                policy: Self.policy(audioSeconds: duration)
             )
             let words = ChannelAttribution.attribute(
                 words: result.response.words ?? [],
@@ -143,8 +216,8 @@ public struct LiveTailTranscriber: LiveCheckTranscribing {
             var options = ScribeOptions.meeting(keyterms: keyterms)
             options.diarize = false
             options.tagAudioEvents = false
-            async let mic = micVoiced ? lane(snapshot.mic, options: options, duration: duration) : nil
-            async let system = systemVoiced ? lane(snapshot.system, options: options, duration: duration) : nil
+            async let mic = micVoiced ? lane(snapshot.mic, options: options, duration: duration, bill: bills[0]) : nil
+            async let system = systemVoiced ? lane(snapshot.system, options: options, duration: duration, bill: bills[1]) : nil
             let (micResponse, systemResponse) = try await (mic, system)
             let calls = (micVoiced ? 1 : 0) + (systemVoiced ? 1 : 0)
             let micWords = micResponse?.words ?? [], systemWords = systemResponse?.words ?? []
@@ -176,11 +249,13 @@ public struct LiveTailTranscriber: LiveCheckTranscribing {
         )
     }
 
-    private func lane(_ samples: [Float], options: ScribeOptions, duration: Double) async throws -> ScribeResponse {
+    private func lane(_ samples: [Float], options: ScribeOptions, duration: Double, bill: LiveTailBill) async throws -> ScribeResponse {
         let file = try Self.temporaryFile()
         defer { try? FileManager.default.removeItem(at: file) }
         try Self.write(samples, to: file)
-        return try await DictationTranscription.run(scribe, fileURL: file, options: options, policy: Self.policy(audioSeconds: duration)).response
+        return try await DictationTranscription.run(
+            MeteredTranscriber(inner: scribe, bill: bill), fileURL: file, options: options, policy: Self.policy(audioSeconds: duration)
+        ).response
     }
 
     // MARK: - Audio files

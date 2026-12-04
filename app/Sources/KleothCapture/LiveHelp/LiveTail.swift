@@ -57,31 +57,9 @@ public final class LiveTail: @unchecked Sendable {
     /// decode, up to `through` seconds (nil = the whole file). Each file's
     /// first sample lands at 0 on the session clock.
     public static func replay(mic: URL?, system: URL?, seconds: Int, through: Double? = nil) throws -> LiveTail {
-        let tail = LiveTail(seconds: seconds)
-        var inputs: [(AVAudioFile, LaneTailFeeder)] = []
-        // Every feeder before any feeding: each moves its lane up to the clock.
-        for (url, lane) in [(mic, tail.mic), (system, tail.system)] {
-            guard let url else { continue }
-            let file = try AVAudioFile(forReading: url)
-            guard let feeder = lane.makeFeeder(for: file.processingFormat, bufferSize: 4096) else {
-                throw ChannelAudio.AudioError.formatUnavailable
-            }
-            inputs.append((file, feeder))
-        }
-        for (file, feeder) in inputs {
-            let format = file.processingFormat
-            let limit = through.map { AVAudioFramePosition($0 * format.sampleRate) } ?? file.length
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else {
-                throw ChannelAudio.AudioError.bufferAllocationFailed
-            }
-            while file.framePosition < min(limit, file.length) {
-                let frames = AVAudioFrameCount(min(4096, min(limit, file.length) - file.framePosition))
-                try file.read(into: buffer, frameCount: frames)
-                guard buffer.frameLength > 0 else { break }
-                feeder.feed(buffer)
-            }
-        }
-        return tail
+        let replay = try LiveTailReplay(mic: mic, system: system, seconds: seconds)
+        try replay.advance(to: through)
+        return replay.tail
     }
 
     /// Both lanes over `[from, to)` on the session clock. Positions a lane
@@ -96,6 +74,44 @@ public final class LiveTail: @unchecked Sendable {
             mic: mic.read(from: start, count: count),
             system: system.read(from: start, count: count)
         )
+    }
+}
+
+/// Two lane files fed into a tail as a simulated clock advances (the
+/// `livecheck` probe), through the same feeders a recording uses, in
+/// tap-sized buffers: a ring shorter than the files lets go of old audio as
+/// the app's does. Each file's first sample lands at 0 on the session clock.
+public final class LiveTailReplay {
+    public let tail: LiveTail
+    private var inputs: [(file: AVAudioFile, feeder: LaneTailFeeder, buffer: AVAudioPCMBuffer)] = []
+
+    public init(mic: URL?, system: URL?, seconds: Int) throws {
+        tail = LiveTail(seconds: seconds)
+        // Every feeder before any feeding: each moves its lane up to the clock.
+        for (url, lane) in [(mic, tail.mic), (system, tail.system)] {
+            guard let url else { continue }
+            let file = try AVAudioFile(forReading: url)
+            guard let feeder = lane.makeFeeder(for: file.processingFormat, bufferSize: 4096) else {
+                throw ChannelAudio.AudioError.formatUnavailable
+            }
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else {
+                throw ChannelAudio.AudioError.bufferAllocationFailed
+            }
+            inputs.append((file, feeder, buffer))
+        }
+    }
+
+    /// Feeds both files up to `moment` seconds (nil = their ends).
+    public func advance(to moment: Double?) throws {
+        for (file, feeder, buffer) in inputs {
+            let limit = min(moment.map { AVAudioFramePosition($0 * file.processingFormat.sampleRate) } ?? file.length, file.length)
+            while file.framePosition < limit {
+                let frames = AVAudioFrameCount(min(4096, limit - file.framePosition))
+                try file.read(into: buffer, frameCount: frames)
+                guard buffer.frameLength > 0 else { break }
+                feeder.feed(buffer)
+            }
+        }
     }
 }
 
