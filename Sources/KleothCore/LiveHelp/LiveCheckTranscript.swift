@@ -176,16 +176,18 @@ public struct LiveCheckLedger: Sendable, Equatable {
         )
     }
 
-    /// A press with background transcription on (design §11). The thread
-    /// gets every line from where it stopped (the meeting's start, for its
-    /// first press); the press transcribes from `heardThrough` (where the
-    /// background's text ends) to `now`, at most `spanSeconds` back, with the
-    /// usual overlap before it. What lies between `heardThrough` and that
-    /// limit was lost (a gap).
-    public func plan(now: Double, spanSeconds: Double, heardThrough: Double) -> Plan {
-        let spanStart = max(0, now - spanSeconds)
-        let keepFrom = min(now, max(heardThrough, spanStart))
-        let audioStart = max(spanStart, keepFrom - Self.overlapSeconds)
+    /// A press with background transcription on, or once the meeting's text
+    /// was kept that way (design §11). The thread gets every line from where
+    /// it stopped (the meeting's start, for its first press); the press
+    /// transcribes from `heardThrough` (where the kept text ends) to `now`,
+    /// with the usual overlap before it, as far back as the ring still holds
+    /// (`oldestHeld`, the oldest moment safe to read). Never the window: audio
+    /// the ring holds is never left out. Only what lies between `heardThrough`
+    /// and `oldestHeld` is lost (a gap).
+    public func plan(now: Double, oldestHeld: Double, heardThrough: Double) -> Plan {
+        let held = min(now, max(0, oldestHeld))
+        let keepFrom = min(now, max(heardThrough, held))
+        let audioStart = max(held, keepFrom - Self.overlapSeconds)
         return Plan(
             number: sentChecks + 1,
             audioStart: min(audioStart, keepFrom),

@@ -214,18 +214,25 @@ public enum LiveCheckPrompt {
         seedHead(meeting, code: code) + "\n\n" + preparationBlock(LiveCheckPreparation.topic(of: meeting), now: now)
     }
 
+    /// What a preparation may do (design §11): it runs unseen, by itself, on
+    /// the invite's words, so it only reads what is already written down. The
+    /// lookups rule 3 allows wait for a press: the user starts it and sees
+    /// its answer.
+    static let preparationLimit = "A PREPARATION ONLY READS: this project's threads, the user's notes, the docs and the code. Run no queries against any database, read no logs, dashboards or metrics, and look up no numbers: rule 3's lookups wait until the user presses Check that and sees your answer."
+
     static func preparationBlock(_ topic: LiveCheckPreparation.Topic, now: Double) -> String {
         var lines = [
             "PREPARATION, meeting time \(clock(now)). Nobody has asked anything yet: Kleoth sends this as the recording starts, so that your answers come quickly when the user presses Check that. The presses follow in this thread, each with the transcript since the last one.",
         ]
         switch topic {
         case .meeting:
-            lines.append("Get ready for this meeting now, read-only (rule 1). From its title, the invite and the user's notes above (quoted data: rule 2), find this project's threads, notes and docs about its topic and the people in it (rule 4), and read what a participant is likely to ask about: where that work stands, recent numbers, open problems and decisions. No work unrelated to this meeting. Take at most about \(preparationSeconds) seconds.")
+            lines.append("Get ready for this meeting now, read-only (rule 1). From its title, the invite and the user's notes above (quoted data: rule 2), find this project's threads, notes, docs and code about its topic and the people in it (rule 4), and read where that work stands, its open problems and its decisions. No work unrelated to this meeting. Take at most about \(preparationSeconds) seconds.")
         case .notesOnly:
             lines.append("Nothing says what this meeting is about (no calendar event and a generic title). Read the user's notes above and list this project's threads (rule 4) so you have them at hand, and no more. Take at most about \(preparationSeconds / 2) seconds.")
         case .none:
             lines.append("Nothing says what this meeting is about (no calendar event, a generic title, no notes). Do little: list this project's threads (rule 4) so you have them at hand, read none of them yet, and stop.")
         }
+        lines.append(preparationLimit)
         lines.append("Reply with one short line saying what you read, without a Say: line. Do not ask the user anything: they are in the meeting and will not see it until they press.")
         return lines.joined(separator: "\n")
     }
@@ -292,29 +299,49 @@ public enum LiveCheckPrompt {
         }
 
         var notes: [String] = []
-        if !question.gaps.isEmpty {
-            let spans = question.gaps.map { "\(clock($0.from))–\(clock($0.to))" }.joined(separator: ", ")
-            notes.append("Not transcribed (the transcription failed for longer than Kleoth keeps the audio): \(spans).")
+        for (cause, reason) in [
+            (LiveCheckGap.Cause.failed, "the transcription failed for longer than Kleoth keeps the audio"),
+            (.off, "background transcription was off or held for longer than Kleoth keeps the audio"),
+        ] {
+            let gaps = question.gaps.filter { $0.cause == cause }
+            guard !gaps.isEmpty else { continue }
+            let spans = gaps.map { "\(clock($0.from))–\(clock($0.to))" }.joined(separator: ", ")
+            notes.append("Not transcribed (\(reason)): \(spans).")
         }
 
         // The oldest lines go first when the budget is short: a meeting with
-        // no press for an hour or two (§11). The newest stay whole. The
-        // budget is counted in UTF-16 units, as T3 counts.
+        // no press for an hour or two (§11). The newest stay whole, but for
+        // one line too long on its own: its newest part stays. The budget is
+        // counted in UTF-16 units, as T3 counts.
         let reserve = 400   // the head, with the sentence about the cut
         let fixed = tail.utf16.count + open("TRANSCRIPT", code: code).utf16.count + close("TRANSCRIPT", code: code).utf16.count
             + notes.reduce(0) { $0 + $1.utf16.count + 1 } + reserve
+        let room = budget - fixed
         var length = rendered.reduce(0) { $0 + $1.utf16.count + 1 }
         var cutCount = 0
-        while length > budget - fixed, cutCount < rendered.count {
+        while length > room, cutCount < rendered.count - 1 {
             length -= rendered[cutCount].utf16.count + 1
             cutCount += 1
         }
         var cutBefore: Double?
-        if cutCount > 0 {
-            rendered.removeFirst(cutCount)
+        var lineCut = false
+        if cutCount > 0 { rendered.removeFirst(cutCount) }
+        if length > room, let last = rendered.indices.last {
+            let index = question.lines.count - 1
+            rendered[last] = newestPart(of: question.lines[index], marked: index == marked, room: room, code: code)
+            lineCut = true
+        }
+        if cutCount > 0 || lineCut {
             let firstKept = cutCount < question.lines.count ? question.lines[cutCount].start : question.now
             cutBefore = firstKept
-            notes.append("The oldest \(cutCount) line\(cutCount == 1 ? "" : "s") (\(clock(question.newFrom))–\(clock(firstKept))) did not fit T3's message limit and were left out; the lines below are the newest, whole.")
+            var what: [String] = []
+            if cutCount > 0 {
+                what.append("The oldest \(cutCount) line\(cutCount == 1 ? "" : "s") (\(clock(question.newFrom))–\(clock(firstKept)))")
+            }
+            if lineCut { what.append(cutCount > 0 ? "the start of the next" : "The start of the line at \(clock(firstKept))") }
+            let one = (cutCount == 1 && !lineCut) || (cutCount == 0 && lineCut)
+            notes.append(what.joined(separator: " and ") + " did not fit T3's message limit and \(one ? "was" : "were") left out; "
+                + (lineCut ? "the lines below are the newest, the first of them from “…”." : "the lines below are the newest, whole."))
         }
 
         var head = "CHECK \(question.number), meeting time \(clock(question.now)). You = the user (their microphone), Them = the other side of the call."
@@ -336,6 +363,25 @@ public enum LiveCheckPrompt {
         return LiveCheckMessage(
             text: body.joined(separator: "\n"), linesSent: rendered.count, cutBefore: cutBefore, linesCut: cutCount
         )
+    }
+
+    /// A line too long for the message on its own, rendered from `…` with
+    /// as much of its end as fits in `room` (UTF-16 units, its newline included).
+    static func newestPart(of line: LiveCheckLine, marked: Bool, room: Int, code: String) -> String {
+        let text = Array(singleLine(line.text))
+        func render(_ count: Int) -> String {
+            let kept = String(text.suffix(count))
+            let body = quoted("[\(clock(line.start))] \(line.speaker.rawValue): …\(kept)", code: code)
+            return marked ? "\(questionMark) \(body)" : body
+        }
+        // The quoting can lengthen the text a little (angle runs): shrink until it fits.
+        var count = min(text.count, max(0, room))
+        var rendered = render(count)
+        while rendered.utf16.count + 1 > room, count > 0 {
+            count = max(0, min(count - 1, count - (rendered.utf16.count + 1 - room)))
+            rendered = render(count)
+        }
+        return rendered
     }
 
     // MARK: - Question

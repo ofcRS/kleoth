@@ -41,7 +41,7 @@ import Foundation
 
     /// The ring at the defaults holds a whole overdue chunk plus the overlap.
     @Test func theRingHoldsTheLongestChunk() {
-        let settings = LiveCheckSettings()
+        let settings = LiveCheckSettings(backgroundTranscription: true)
         #expect(Double(settings.tailSeconds) >= LiveCheckChunking.maximumSpanSeconds + LiveCheckLedger.overlapSeconds + LiveCheckChunking.ringMarginSeconds)
         var short = settings
         short.windowSeconds = 60
@@ -99,15 +99,47 @@ import Foundation
         // Nothing near the end: the audio's end.
         #expect(LiveCheckChunking.committedEnd(words: Array(words.prefix(3)), audioEnd: 150, keepFrom: 100) == 150)
         // The last word ends 0.1 s before the end: the text stops between
-        // it and the word before, which run into each other: at its start.
-        #expect(LiveCheckChunking.committedEnd(words: words, audioEnd: 150, keepFrom: 100) == 102.1)
+        // it and the word before, which run into each other: a little
+        // before its start (0.12 s), never on it.
+        #expect(abs(LiveCheckChunking.committedEnd(words: words, audioEnd: 150, keepFrom: 100) - 101.98) < 1e-9)
         // With a gap before it: the middle of the gap.
         let spaced: [(start: Double, end: Double)] = [(140, 141), (149.5, 149.95)]
         #expect(LiveCheckChunking.committedEnd(words: spaced, audioEnd: 150, keepFrom: 100) == 145.25)
         // Words before keepFrom (the overlap) do not count, and the end is
         // never before keepFrom.
-        #expect(LiveCheckChunking.committedEnd(words: [(98, 99), (100.1, 149.9)], audioEnd: 150, keepFrom: 100) == 100.1)
+        #expect(LiveCheckChunking.committedEnd(words: [(98, 99), (100.1, 149.9)], audioEnd: 150, keepFrom: 100) == 100)
         #expect(LiveCheckChunking.committedEnd(words: [(99.9, 149.9)], audioEnd: 150, keepFrom: 100) == 150)
+    }
+
+    /// Touching words (no silence between them) and a boundary on the cut-off
+    /// word's own start: the next pass times every word 20 ms earlier, so
+    /// the word started before the boundary and was dropped by both passes.
+    /// Backed off 0.12 s, each word is kept exactly once.
+    @Test func touchingWordsTimedEarlierNextTimeAreKeptOnce() {
+        func said(_ shift: Double) -> [LiveCheckWord] {
+            [("The", 140.0, 140.5), ("job", 140.5, 141.0), ("runs", 141.0, 141.6), ("nightly", 149.6, 149.95)]
+                .map { LiveCheckWord(start: $0.1 + shift, end: $0.2 + shift, speaker: .them, text: $0.0) }
+        }
+        // First pass: "nightly" is cut off by the end at 150, "runs" runs
+        // straight into it... and so do the words before.
+        let first = said(0)
+        let touching = first.map { word -> LiveCheckWord in
+            var word = word
+            if word.text == "runs" { word.end = 149.6 }
+            return word
+        }
+        let end = LiveCheckChunking.committedEnd(words: touching.map { ($0.start, $0.end) }, audioEnd: 150, keepFrom: 100)
+        #expect(end < 149.6 - 0.1 && end >= 149.6 - LiveCheckChunking.touchingBackoffSeconds - 1e-9)
+        var heard = LiveCheckHeard()
+        heard.append(touching, from: 100, through: end)
+        // The next chunk hears it all again, 20 ms earlier.
+        let second = said(-0.02).map { word -> LiveCheckWord in
+            var word = word
+            if word.text == "runs" { word.end = 149.58 }
+            return word
+        }
+        heard.append(second, from: end, through: 300)
+        #expect(heard.words.map(\.text) == ["The", "job", "runs", "nightly"])
     }
 
     // MARK: - Words and the session's text
@@ -150,13 +182,18 @@ import Foundation
         #expect(heard.words.count == 4)
         // Scribe failed past the ring: the next text starts later, with a gap.
         heard.append([word("Then", 700)], from: 650, through: 800)
-        #expect(heard.gaps == [LiveCheckGap(from: 290, to: 650)])
+        #expect(heard.gaps == [LiveCheckGap(from: 290, to: 650, cause: .failed)])
         #expect(heard.gaps(from: 400) == [LiveCheckGap(from: 400, to: 650)])
-        #expect(heard.gaps(from: 700).isEmpty)
+        // A gap the background left while it was off or held says so.
+        heard.append([word("Later", 1_200)], from: 1_100, through: 1_300, gapCause: .off)
+        #expect(heard.gaps.last == LiveCheckGap(from: 800, to: 1_100, cause: .off))
+        #expect(heard.words(from: 0, before: 700).map(\.text) == ["The", "import", "job", "failed"])
+        #expect(heard.gaps(from: 700) == [LiveCheckGap(from: 800, to: 1_100, cause: .off)])
+        #expect(heard.gaps(from: 1_100).isEmpty)
         // The words before and after the cut at 148.5 are one line again.
         #expect(heard.lines(from: 0).first == LiveCheckLine(start: 10, speaker: .them, text: "The import"))
         #expect(heard.lines(from: 148.6).first?.text == "job failed")
-        #expect(heard.words(from: 149).map(\.text) == ["failed", "Then"])
+        #expect(heard.words(from: 149).map(\.text) == ["failed", "Then", "Later"])
     }
 
     // MARK: - The ledger with background text
@@ -165,7 +202,7 @@ import Foundation
     /// what the chunks have not; the next sends from where it stopped.
     @Test func pressesSendTheWholeMeetingAndTranscribeOnlyTheRemainder() {
         var ledger = LiveCheckLedger()
-        let first = ledger.plan(now: 1_653, spanSeconds: 300, heardThrough: 1_590)
+        let first = ledger.plan(now: 1_653, oldestHeld: 1_298, heardThrough: 1_590)
         #expect(first.number == 1)
         #expect(first.continues == nil)
         #expect(first.messageFrom == 0)
@@ -175,7 +212,7 @@ import Foundation
         #expect(first.hasNewAudio)
         ledger.commit(first)
 
-        let second = ledger.plan(now: 1_700, spanSeconds: 300, heardThrough: 1_652.6)
+        let second = ledger.plan(now: 1_700, oldestHeld: 1_345, heardThrough: 1_652.6)
         #expect(second.number == 2)
         #expect(second.continues == 1)
         #expect(second.messageFrom == 1_653)
@@ -185,24 +222,34 @@ import Foundation
     }
 
     /// A press right after a chunk has (almost) nothing to transcribe, and
-    /// still sends the chunks' text; a background far behind is capped at
-    /// the window, the rest a gap.
+    /// still sends the chunks' text. A background behind is caught up as far
+    /// back as the ring holds, whatever the window: with a 60 s window, the
+    /// last chunk ending at 290 and a press at 400, the ring (360 s) still
+    /// holds 290, so all of 290–400 is transcribed and nothing is a gap. Only
+    /// what the ring let go of is.
     @Test func aPressAfterAChunkOrFarBehindIt() {
         let ledger = LiveCheckLedger()
-        let fresh = ledger.plan(now: 400, spanSeconds: 300, heardThrough: 399)
+        let ring = Double(LiveCheckSettings(windowSeconds: 60, backgroundTranscription: true).tailSeconds)
+        #expect(ring == 360)
+        let fresh = ledger.plan(now: 400, oldestHeld: LiveCheckChunking.oldestHeld(now: 400, ringSeconds: ring), heardThrough: 399)
         #expect(!fresh.hasNewAudio)
         #expect(fresh.messageFrom == 0)
-        let behind = ledger.plan(now: 1_000, spanSeconds: 300, heardThrough: 200)
-        #expect(behind.keepFrom == 700)
-        #expect(behind.audioStart == 700)
+        let behind = ledger.plan(now: 400, oldestHeld: LiveCheckChunking.oldestHeld(now: 400, ringSeconds: ring), heardThrough: 290)
+        #expect(behind.keepFrom == 290)
+        #expect(behind.audioStart == 288.5)
         #expect(behind.messageFrom == 0)
+        // Far behind: from the ring's oldest safe moment (1000 − 360 + 5).
+        let far = ledger.plan(now: 1_000, oldestHeld: LiveCheckChunking.oldestHeld(now: 1_000, ringSeconds: ring), heardThrough: 200)
+        #expect(far.keepFrom == 645)
+        #expect(far.audioStart == 645)
+        #expect(far.messageFrom == 0)
     }
 
     /// Without a commit (no answer) the next press sends the same span again.
     @Test func onlyAnAnswerMovesTheBackgroundLedger() {
         let ledger = LiveCheckLedger()
-        let plan = ledger.plan(now: 500, spanSeconds: 300, heardThrough: 450)
-        let again = ledger.plan(now: 520, spanSeconds: 300, heardThrough: 498)
+        let plan = ledger.plan(now: 500, oldestHeld: 145, heardThrough: 450)
+        let again = ledger.plan(now: 520, oldestHeld: 165, heardThrough: 498)
         #expect(plan.messageFrom == 0)
         #expect(again.messageFrom == 0)
         #expect(again.number == 1)

@@ -32,13 +32,20 @@ public enum LiveCheckChunking {
     /// there when the snapshot is read.
     public static let ringMarginSeconds = 5.0
 
+    /// The oldest moment a ring of `ringSeconds` still holds safely at `now`
+    /// (``ringMarginSeconds`` inside its oldest sample).
+    public static func oldestHeld(now: Double, ringSeconds: Double) -> Double {
+        max(0, now - ringSeconds + ringMarginSeconds)
+    }
+
     /// The next chunk: words from `start` are new; the cut goes in
     /// `searchStart…searchEnd`.
     public struct Span: Sendable, Equatable {
         public var start: Double
         /// Where the text ended when the audio between there and `start` is no
-        /// longer held (Scribe failed for longer than the ring keeps): a gap
-        /// the thread is told about. nil when the chunk follows on.
+        /// longer held (Scribe failed, or the background was held, for longer
+        /// than the ring keeps): a gap the thread is told about. nil when the
+        /// chunk follows on.
         public var gapFrom: Double?
         public var searchStart: Double
         public var searchEnd: Double
@@ -104,10 +111,10 @@ public enum LiveCheckChunking {
     /// may drop a word it heard only half of): `trailingSpeech`, where that
     /// last run of speech starts (``trailingSpeech(mic:system:hopSeconds:from:floor:)``).
     /// Then the text stops in the middle of the silence before that word or
-    /// speech (at its start when the words before run into it), and the next
-    /// chunk hears it whole. The middle of the gap, not the word's start: the
-    /// next pass times the same word a few tens of milliseconds differently,
-    /// and a boundary on the word's own start would lose or repeat it.
+    /// speech (a little before its start when the words before run into it:
+    /// ``touchingBackoffSeconds``), and the next chunk hears it whole. Never
+    /// on the word's own start: the next pass times the same word a few tens
+    /// of milliseconds differently, and a boundary there would lose or repeat it.
     /// `words` on the meeting clock, in any order; only those from `keepFrom`
     /// count.
     public static func committedEnd(
@@ -124,11 +131,21 @@ public enum LiveCheckChunking {
         return min(audioEnd, max(keepFrom, end))
     }
 
-    /// The middle of the silence before `moment` after the last of `words`,
-    /// or `moment` itself when they run into it.
+    /// How far before a word's start the text stops when nothing is silent
+    /// before it (the words touch, or none comes before it): far enough that
+    /// the next pass, timing the word a few tens of milliseconds earlier,
+    /// still finds it after the boundary.
+    public static let touchingBackoffSeconds = 0.12
+
+    /// The middle of the silence before `moment` after the last of `words`;
+    /// when they run into it, ``touchingBackoffSeconds`` before it, but no
+    /// nearer the start of the word before than to `moment` (half its length).
     static func quietBefore(_ moment: Double, words: ArraySlice<(start: Double, end: Double)>) -> Double {
-        guard let before = words.map(\.end).max(), before < moment else { return moment }
-        return (before + moment) / 2
+        if let before = words.map(\.end).max(), before < moment { return (before + moment) / 2 }
+        guard let previous = words.filter({ $0.start < moment }).map(\.start).max() else {
+            return moment - touchingBackoffSeconds
+        }
+        return moment - min(touchingBackoffSeconds, (moment - previous) / 2)
     }
 
     /// How far back ``trailingSpeech(mic:system:hopSeconds:from:floor:)`` looks.
@@ -164,15 +181,26 @@ public enum LiveCheckChunking {
     }
 }
 
-/// A span of the meeting nobody transcribed (Scribe failed for longer than
-/// the ring holds), meeting clock.
+/// A span of the meeting nobody transcribed and the ring no longer holds,
+/// meeting clock.
 public struct LiveCheckGap: Sendable, Equatable {
+    /// Why nobody transcribed it in time: the thread is told in these terms.
+    public enum Cause: String, Sendable, Equatable {
+        /// Scribe failed (the last background chunk before it had failed).
+        case failed
+        /// Background transcription was switched off mid-meeting, or held
+        /// while no press could happen (design §11).
+        case off
+    }
+
     public var from: Double
     public var to: Double
+    public var cause: Cause
 
-    public init(from: Double, to: Double) {
+    public init(from: Double, to: Double, cause: Cause = .failed) {
         self.from = from
         self.to = to
+        self.cause = cause
     }
 
     public var seconds: Double { max(0, to - from) }
@@ -191,11 +219,11 @@ public struct LiveCheckHeard: Sendable, Equatable {
 
     /// Adds a transcription of `from…end`: its words that start there (an
     /// overlap already held is never added twice). `from` past ``through`` =
-    /// the audio between was lost: a gap. Nothing older than ``through``
-    /// changes, and a span that ends before it adds nothing.
-    public mutating func append(_ new: [LiveCheckWord], from: Double, through end: Double) {
+    /// the audio between was lost: a gap, for `cause`. Nothing older than
+    /// ``through`` changes, and a span that ends before it adds nothing.
+    public mutating func append(_ new: [LiveCheckWord], from: Double, through end: Double, gapCause: LiveCheckGap.Cause = .failed) {
         guard end > through else { return }
-        if from > through + 0.001 { gaps.append(LiveCheckGap(from: through, to: from)) }
+        if from > through + 0.001 { gaps.append(LiveCheckGap(from: through, to: from, cause: gapCause)) }
         let start = max(from, through)
         let added = new.enumerated()
             .filter { $0.element.start >= start && $0.element.start < end }
@@ -218,6 +246,11 @@ public struct LiveCheckHeard: Sendable, Equatable {
 
     /// The gaps that reach past `from`, cut to start there.
     public func gaps(from: Double) -> [LiveCheckGap] {
-        gaps.filter { $0.to > from }.map { LiveCheckGap(from: max($0.from, from), to: $0.to) }
+        gaps.filter { $0.to > from }.map { LiveCheckGap(from: max($0.from, from), to: $0.to, cause: $0.cause) }
+    }
+
+    /// The words from `from` up to `end` (not including a word that starts there).
+    public func words(from: Double, before end: Double) -> [LiveCheckWord] {
+        words(from: from).filter { $0.start < end }
     }
 }

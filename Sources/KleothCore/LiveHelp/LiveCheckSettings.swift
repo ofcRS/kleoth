@@ -9,8 +9,11 @@ import Foundation
 /// `live_check_provider`, `live_check_model`, `live_check_ssh_options`,
 /// `live_check_context_file`, `live_check_window_seconds`,
 /// `live_check_card_seconds`, `live_check_deadline_seconds`,
-/// `live_check_prepare` and `live_check_background_transcription` (both on
-/// unless the string `"false"`: they only act with Check that itself on).
+/// `live_check_prepare` and `live_check_background_transcription` (both
+/// strict `"true"` opt-ins, like `live_check` itself: absent = off, so a user
+/// who turned Check that on before they existed is never opted in by an
+/// update; turning Check that on in Settings writes `"true"` for both,
+/// ``turnedOnValues``, with their switches and captions in view).
 public struct LiveCheckSettings: Sendable, Equatable {
     /// Off by default: the feature sends meeting speech to ElevenLabs and to
     /// the user's own machine, so turning it on is the opt-in.
@@ -27,12 +30,12 @@ public struct LiveCheckSettings: Sendable, Equatable {
     public var sshOptions: String
     /// A Markdown file whose text goes into the first message; empty = none.
     public var contextFile: String
-    /// How far back a press transcribes, at most (seconds). Press-only: the
-    /// last this-many seconds (minus what an earlier press sent). With
-    /// background transcription, a press transcribes only what the
-    /// background has not reached yet, normally the minutes since the last
-    /// chunk; this is the fallback span when the background fell behind
-    /// (Scribe slow or failing), and older audio it lost is a gap.
+    /// Press-only: how far back a press transcribes (seconds): the last
+    /// this-many seconds, minus what an earlier press sent. With background
+    /// transcription it sets how much audio the ring keeps (``tailSeconds``,
+    /// at least ``LiveCheckChunking/maximumSpanSeconds``): a press
+    /// transcribes whatever the background has not reached, as far back as
+    /// the ring holds, and only audio the ring lost meanwhile is a gap.
     public var windowSeconds: Int
     /// Seconds an answer stays on screen; 0 = until closed.
     public var cardSeconds: Int
@@ -40,11 +43,13 @@ public struct LiveCheckSettings: Sendable, Equatable {
     public var deadlineSeconds: Int
     /// Start the meeting's T3 thread when the recording starts (design §11):
     /// one thread per recorded meeting, so the first press is a quick send.
+    /// Opt-in, and only while a press could happen (``readyForPresses(hasScribeKey:hotkey:)``).
     public var prepare: Bool
     /// Transcribe the meeting in closed chunks while it records (design
     /// §11): the thread gets the whole meeting, and a press waits only for
     /// the minutes since the last chunk. Sends the audio to ElevenLabs all
-    /// along, not only on a press.
+    /// along, not only on a press: opt-in, and only while a press could
+    /// happen (``readyForPresses(hasScribeKey:hotkey:)``).
     public var backgroundTranscription: Bool
 
     public static let defaultWindowSeconds = 300
@@ -66,8 +71,8 @@ public struct LiveCheckSettings: Sendable, Equatable {
         windowSeconds: Int = LiveCheckSettings.defaultWindowSeconds,
         cardSeconds: Int = 0,
         deadlineSeconds: Int = LiveCheckSettings.defaultDeadlineSeconds,
-        prepare: Bool = true,
-        backgroundTranscription: Bool = true
+        prepare: Bool = false,
+        backgroundTranscription: Bool = false
     ) {
         self.enabled = enabled
         self.host = host
@@ -126,10 +131,28 @@ public struct LiveCheckSettings: Sendable, Equatable {
             windowSeconds: number(Key.windowSeconds, default: defaultWindowSeconds, range: windowRange),
             cardSeconds: card,
             deadlineSeconds: number(Key.deadlineSeconds, default: defaultDeadlineSeconds, range: deadlineRange),
-            // On unless switched off: the string "false" only, as `dictation_context`.
-            prepare: text(Key.prepare) != "false",
-            backgroundTranscription: text(Key.backgroundTranscription) != "false"
+            // Opt-in: an absent key (a user who turned Check that on before
+            // these existed) is off.
+            prepare: text(Key.prepare) == "true",
+            backgroundTranscription: text(Key.backgroundTranscription) == "true"
         )
+    }
+
+    /// What turning Check that on in Settings writes: the feature, and both
+    /// of its §11 switches on, shown with their captions right under it, where
+    /// the user can switch either off. Switching one off writes `"false"`.
+    public static let turnedOnValues: [String: String] = [
+        Key.enabled: "true", Key.prepare: "true", Key.backgroundTranscription: "true",
+    ]
+
+    /// Whether a press could happen now (design §11): the feature on, the
+    /// host and project valid, an ElevenLabs key, and the hotkey held (set,
+    /// not the recording shortcut's, a meeting recording). The background
+    /// and the preparation run only then, checked before every chunk and
+    /// before the preparation starts: no audio goes to ElevenLabs and no
+    /// agent runs for a meeting where nobody could press.
+    public func readyForPresses(hasScribeKey: Bool, hotkey: LiveCheckHotkey.State) -> Bool {
+        enabled && configurationProblem == nil && hasScribeKey && hotkey == .on
     }
 
     /// These settings as the flat config they load from.
