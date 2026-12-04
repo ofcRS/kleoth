@@ -2,7 +2,7 @@ import KeyboardShortcuts
 import KleothCore
 import SwiftUI
 
-/// Settings → Meetings → Check that (live-check design §3.9). Off by default;
+/// Settings → Meetings → Check that (live-check design §3.9, §11). Off by default;
 /// the fields show once it is on. Text fields are drafts written on Return,
 /// on Test and when the page goes away, so a half-typed host is never used.
 struct SettingsLiveCheckSection: View {
@@ -34,7 +34,15 @@ struct SettingsLiveCheckSection: View {
                     .onSubmit(commit)
                 TextField("Context file", text: $contextFile, prompt: Text("optional Markdown file"))
                     .onSubmit(commit)
-                Picker("Transcribe the last", selection: windowBinding) {
+                Toggle(isOn: prepareBinding) {
+                    Text("Prepare when the recording starts")
+                    Text("20 seconds into every meeting you record, Kleoth starts the meeting's T3 thread with its title, invite and your context file, and the agent reads up on the topic, so the first answer comes as fast as the later ones. This makes one thread per recorded meeting, even when you never press.")
+                }
+                Toggle(isOn: backgroundBinding) {
+                    Text("Transcribe in the background")
+                    Text("The meeting's audio goes to ElevenLabs Scribe in pieces of about 2½ minutes all through the meeting, not only when you press, so the agent gets the whole meeting and a press waits only for the last minutes. The text stays in memory until a press sends it. Off: only a press sends audio. A change applies from the next meeting.")
+                }
+                Picker(live.settings.backgroundTranscription ? "If the background falls behind, a press transcribes at most" : "A press transcribes the last", selection: windowBinding) {
                     ForEach(Self.windowChoices, id: \.self) { seconds in
                         Text(seconds < 60 ? "\(seconds) seconds" : "\(seconds / 60) minute\(seconds == 60 ? "" : "s")").tag(seconds)
                     }
@@ -64,7 +72,7 @@ struct SettingsLiveCheckSection: View {
         } header: {
             Text("Check that")
         } footer: {
-            captionFooter("Press the shortcut during a recorded meeting and Kleoth sends the call's last minutes (only what no earlier press sent) to ElevenLabs Scribe, then the transcript, the meeting's title, start time, calendar attendees and notes, and your context file over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says in the call or wrote in the invite as quoted text, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
+            captionFooter("Press the shortcut during a recorded meeting and Kleoth sends what the agent has not heard yet — the whole meeting so far with background transcription, else the last minutes — transcribed by ElevenLabs Scribe, with the meeting's title, start time, calendar attendees and notes and your context file, over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says in the call or wrote in the invite as quoted text, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
         }
         .onAppear(perform: load)
         .onDisappear(perform: commit)
@@ -105,6 +113,20 @@ struct SettingsLiveCheckSection: View {
                 return Self.windowChoices.contains(current) ? current : LiveCheckSettings.defaultWindowSeconds
             },
             set: { live.set(String($0), for: LiveCheckSettings.Key.windowSeconds) }
+        )
+    }
+
+    private var prepareBinding: Binding<Bool> {
+        Binding(
+            get: { live.settings.prepare },
+            set: { live.set($0 ? "true" : "false", for: LiveCheckSettings.Key.prepare) }
+        )
+    }
+
+    private var backgroundBinding: Binding<Bool> {
+        Binding(
+            get: { live.settings.backgroundTranscription },
+            set: { live.set($0 ? "true" : "false", for: LiveCheckSettings.Key.backgroundTranscription) }
         )
     }
 

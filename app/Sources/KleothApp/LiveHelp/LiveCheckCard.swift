@@ -219,7 +219,19 @@ struct LiveCheckCardView: View {
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         case let .transcribing(since):
-            progress("Transcribing the last minutes…", since: since)
+            if controller.isWaitingForPreparation {
+                // §11: the meeting's thread is still reading up; this press's
+                // message goes in right after.
+                VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+                    progress("The agent is finishing its preparation…", since: since)
+                    Text("It read up on this meeting when the recording started. Your question goes in next.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                progress("Transcribing the latest minutes…", since: since)
+            }
         case let .asking(since):
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                 progress("Asking the agent…", since: since)
