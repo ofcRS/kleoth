@@ -1,10 +1,11 @@
 import Foundation
 import KleothCore
 
-/// One meeting's checks (live-check design §3.4–§3.6): what each press
-/// sends, the meeting's T3 thread, and `live-help.json`. The app's controller
-/// and the `livecheck` probe both drive this, so the probe measures the
-/// app's path.
+/// One meeting's checks (live-check design §3.4–§3.6, §11): what each press
+/// sends, the meeting's T3 thread, the preparation that can start it, the
+/// background transcription that keeps the meeting's text, and
+/// `live-help.json`. The app's controller and the `livecheck` probe both
+/// drive this, so the probe measures the app's path.
 ///
 /// One session per meeting, the only writer of its `live-help.json`. Presses
 /// run one at a time, in order: a press (or Retry) waits for the one before
@@ -33,6 +34,9 @@ public actor LiveCheckSession {
 
     public enum Stage: Sendable, Equatable {
         case transcribing
+        /// The words are in, but the preparation is still running: t3 would
+        /// run this press's message after it anyway (§11).
+        case waitingForPreparation
         case asking
     }
 
@@ -53,9 +57,10 @@ public actor LiveCheckSession {
     }
 
     /// Where the words come from: the meeting's tail through Scribe (the
-    /// app), or lines given as text (the probe's `--text`).
+    /// app; `now` = the tail's own clock unless given, as the probe does), or
+    /// lines given as text (the probe's `--text`; never background).
     public enum Source: Sendable {
-        case tail(LiveTail, LiveTailTranscriber)
+        case tail(LiveTail, any LiveCheckTranscribing, now: Double? = nil)
         case lines([LiveCheckLine], now: Double)
     }
 
@@ -73,7 +78,7 @@ public actor LiveCheckSession {
     }
 
     /// The meeting's name in its thread titles (``LiveCheckValidation/threadTitle(name:startedAt:timeZone:part:)``).
-    public let threadName: String
+    public private(set) var threadName: String
     public let startedAt: Date
     public let timeZone: TimeZone
     private let record: LiveCheckRecordStore?
@@ -92,6 +97,7 @@ public actor LiveCheckSession {
         var plan: LiveCheckLedger.Plan
         var question: LiveCheckQuestion
         var transcription: LiveTailTranscript?
+        var gapSeconds: Double?
     }
     private var pending: Pending?
 
@@ -110,13 +116,57 @@ public actor LiveCheckSession {
     private var running = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
+    // MARK: Preparation state (§11)
+
+    /// The thread the preparation started and the meeting now uses.
+    public private(set) var preparedThread: String?
+    private var preparationTask: Task<LiveCheckEntry, Never>?
+    private var preparationConnection: LiveCheckSettings.Connection?
+    private var preparationTried = false
+    /// A press stopped waiting for the preparation, or the connection
+    /// changed under it: whatever it makes is recorded, never used.
+    private var preparationSuperseded = false
+    /// Thread titles kept for a preparation whose thread may exist on the VM
+    /// without Kleoth knowing its id (cancelled, timed out and not found, or
+    /// superseded while running): the next start takes the part after it,
+    /// never the same title.
+    private var reservedParts = 0
+    private var preparationReservedPart = false
+    private var preparationWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    private var pressesBegun = 0
+    private var preparationStarted: ContinuousClock.Instant?
+    /// How long a preparation may have run before a press stops waiting
+    /// for it (``LiveCheckPreparation/patienceSeconds``). Tests shorten it.
+    private let preparationPatience: TimeInterval
+
+    // MARK: Background state (§11)
+
+    /// The meeting's text so far; nil while background transcription is off.
+    public private(set) var heard: LiveCheckHeard?
+    private var backgroundLoop: Task<Void, Never>?
+    private var chunkTranscription: Task<LiveTailTranscript, Error>?
+    /// Bumped by a press (which transcribes the span itself) and by the
+    /// stop: a chunk that finishes after either is dropped.
+    private var chunkGeneration = 0
+    private var chunkFailures = 0
+    /// After a failed chunk, none before this (meeting clock).
+    private var chunkNotBefore = 0.0
+    private var chunkCount = 0
+    /// A press is transcribing: no chunk starts meanwhile (it would cover
+    /// the same span).
+    private var pressTranscribing = false
+
     /// `threadId`: an existing thread to continue (the probe's `--thread`);
     /// the app always starts with none.
-    public init(threadName: String, startedAt: Date, timeZone: TimeZone = .current, meetingDir: URL?, threadId: String? = nil) {
+    public init(
+        threadName: String, startedAt: Date, timeZone: TimeZone = .current, meetingDir: URL?, threadId: String? = nil,
+        preparationPatience: TimeInterval = LiveCheckPreparation.patienceSeconds
+    ) {
         self.threadName = threadName
         self.startedAt = startedAt
         self.timeZone = timeZone
         self.threadId = threadId
+        self.preparationPatience = preparationPatience
         if let threadId { threads = [threadId] }
         record = meetingDir.map { LiveCheckRecordStore(meetingDir: $0) }
     }
@@ -129,7 +179,19 @@ public actor LiveCheckSession {
 
     /// The title the meeting's next new thread gets.
     var nextThreadTitle: String {
-        LiveCheckValidation.threadTitle(name: threadName, startedAt: startedAt, timeZone: timeZone, part: threads.count + 1)
+        LiveCheckValidation.threadTitle(
+            name: threadName, startedAt: startedAt, timeZone: timeZone, part: threads.count + reservedParts + 1
+        )
+    }
+
+    /// A better name for the meeting (the call app named it in its window,
+    /// the calendar answered): taken only while no thread title has been
+    /// used, so a lookup by title still finds what this meeting started.
+    /// Each press and the preparation pass their meeting's title.
+    public func rename(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, threads.isEmpty, threadId == nil, unconfirmedStart == nil, !preparationTried, reservedParts == 0 else { return }
+        threadName = trimmed
     }
 
     /// A press: the words since the last check (or the window), then the
@@ -137,6 +199,8 @@ public actor LiveCheckSession {
     public func check(_ source: Source, press: Press, stage: @escaping @Sendable (Stage) async -> Void) async throws -> Outcome {
         await acquire()
         defer { release() }
+        rename(press.meeting.title)
+        pressesBegun += 1
         use(press.settings.connection)
         pending = nil
         try Task.checkCancellation()
@@ -144,11 +208,24 @@ public actor LiveCheckSession {
         try Task.checkCancellation()
 
         let now: Double
+        let background: Bool
         switch source {
-        case let .tail(tail, _): now = tail.now
-        case let .lines(_, at): now = at
+        case let .tail(tail, _, at):
+            now = at ?? tail.now
+            background = heard != nil
+        case let .lines(_, at):
+            now = at
+            background = false
         }
-        let plan = ledger.plan(now: now, windowSeconds: Double(press.settings.windowSeconds))
+        if background {
+            // The press transcribes whatever the background has not
+            // reached: a chunk in flight covers part of that, so it goes.
+            chunkGeneration += 1
+            chunkTranscription?.cancel()
+        }
+        let plan = background
+            ? ledger.plan(now: now, spanSeconds: Double(press.settings.windowSeconds), heardThrough: heard?.through ?? 0)
+            : ledger.plan(now: now, windowSeconds: Double(press.settings.windowSeconds))
 
         // The SSH connection comes up while Scribe works (≈ 2.7 s saved
         // when the master is cold; nothing when it is warm). Left to finish
@@ -159,36 +236,60 @@ public actor LiveCheckSession {
 
         var transcription: LiveTailTranscript?
         var lines: [LiveCheckLine]
+        var gaps: [LiveCheckGap] = []
+        var gapSeconds: Double?
         switch source {
         case let .lines(given, _):
             lines = given.filter { $0.start >= plan.keepFrom - 0.001 && $0.start < plan.audioEnd }
-        case let .tail(tail, transcriber):
+        case let .tail(tail, transcriber, _):
             if plan.hasNewAudio {
                 let snapshot = tail.snapshot(from: plan.audioStart, to: plan.audioEnd)
+                pressTranscribing = true
+                defer { pressTranscribing = false }
                 do {
-                    let result = try await transcriber.transcribe(snapshot, keepFrom: plan.keepFrom)
-                    transcription = result
-                    lines = result.lines
+                    transcription = try await transcriber.transcribe(snapshot, keepFrom: plan.keepFrom)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
                     let reason = "Transcription failed. \(Self.describe(error))"
-                    let entry = makeEntry(plan: plan, transcription: nil, characters: 0, outcome: "transcription_failed", error: reason, isRetry: false)
+                    let entry = makeEntry(plan: plan, transcription: nil, message: nil, outcome: "transcription_failed", error: reason, isRetry: false)
                     append(entry)
                     throw Failure(reason: reason, canRetry: true, entry: entry)
                 }
+            }
+            if background, var held = heard {
+                // Everything the thread has not had, word by word: what the
+                // background holds from there, then this press's own words up
+                // to the press (a word the last press already sent, heard
+                // again in the overlap, is left out; the rest of its line is
+                // not). The session keeps the part that is safe to continue
+                // from: the words before the transcription's safe end.
+                let earlier = held.words(from: plan.messageFrom)
+                let fresh = (transcription?.words ?? []).filter { $0.start >= plan.messageFrom }
+                let gapsBefore = held.gaps.reduce(0) { $0 + $1.seconds }
+                if let transcription {
+                    held.append(transcription.words, from: plan.keepFrom, through: max(plan.keepFrom, transcription.committedEnd))
+                }
+                let lost = held.gaps.reduce(0) { $0 + $1.seconds } - gapsBefore
+                gapSeconds = lost > 0 ? Self.round(lost) : nil
+                heard = held
+                gaps = held.gaps(from: plan.messageFrom)
+                lines = LiveCheckTranscript.lines(earlier + fresh)
             } else {
-                lines = []
+                lines = transcription?.lines ?? []
             }
         }
         try Task.checkCancellation()
         if let appendedLine { lines.append(appendedLine) }
         let question = LiveCheckQuestion(
-            number: plan.number, now: plan.audioEnd, newFrom: plan.keepFrom, continues: plan.continues, lines: lines
+            number: plan.number, now: plan.audioEnd, newFrom: plan.messageFrom, continues: plan.continues, lines: lines, gaps: gaps
         )
+        try await waitForPreparation(press: press, stage: stage)
         await stage(.asking)
-        return try await ask(Pending(plan: plan, question: question, transcription: transcription), press: press, isRetry: false)
+        return try await ask(
+            Pending(plan: plan, question: question, transcription: transcription, gapSeconds: gapSeconds), press: press, isRetry: false
+        )
     }
 
     /// Resends the question the last failed ask left.
@@ -210,7 +311,8 @@ public actor LiveCheckSession {
     /// Moves the meeting onto `new` connection settings. The first press only
     /// records them (a `--thread` given to the probe stays); a change starts
     /// over: no thread, a fresh ledger (the new thread has seen nothing), no
-    /// pending question. The old thread stays in `threads` and the record.
+    /// pending question. The old thread stays in `threads` and the record; a
+    /// preparation still running on the old ones is never used.
     private func use(_ new: LiveCheckSettings.Connection) {
         defer { connection = new }
         guard let old = connection, old != new else { return }
@@ -219,6 +321,7 @@ public actor LiveCheckSession {
         pending = nil
         unconfirmedStart = nil
         adoptedForNextEntry = false
+        if preparationTask != nil { supersedePreparation() }
     }
 
     /// Before a start: the thread a killed start may have made, found by its
@@ -246,9 +349,10 @@ public actor LiveCheckSession {
         let settings = press.settings
         let startsThread = threadId == nil
         let title = nextThreadTitle
-        var message = startsThread
-            ? LiveCheckPrompt.seed(meeting: press.meeting, question: question.question)
-            : LiveCheckPrompt.followUp(question.question)
+        let built = startsThread
+            ? LiveCheckPrompt.seedMessage(meeting: press.meeting, question: question.question)
+            : LiveCheckPrompt.followUpMessage(question.question)
+        var message = built.text
         if isRetry, !startsThread {
             message = "(Asked again: the last attempt got no answer through to Kleoth.)\n\n" + message
         }
@@ -266,8 +370,8 @@ public actor LiveCheckSession {
             pending = nil
             let parsed = LiveCheckAnswer(reply: answer.reply)
             var entry = makeEntry(
-                plan: question.plan, transcription: question.transcription, characters: message.count,
-                outcome: "answered", error: nil, isRetry: isRetry
+                plan: question.plan, transcription: question.transcription, message: built, characters: message.count,
+                outcome: "answered", error: nil, isRetry: isRetry, gapSeconds: question.gapSeconds
             )
             entry.agentSeconds = Self.round(answer.seconds)
             entry.exitStatus = Int(answer.exitStatus)
@@ -294,8 +398,8 @@ public actor LiveCheckSession {
             }
             pending = failure.reason.isRetryable ? question : nil
             var entry = makeEntry(
-                plan: question.plan, transcription: question.transcription, characters: message.count,
-                outcome: Self.outcome(failure.reason), error: failure.reason.description, isRetry: isRetry
+                plan: question.plan, transcription: question.transcription, message: built, characters: message.count,
+                outcome: Self.outcome(failure.reason), error: failure.reason.description, isRetry: isRetry, gapSeconds: question.gapSeconds
             )
             entry.agentSeconds = Self.round(failure.seconds)
             entry.exitStatus = failure.exitStatus.map(Int.init)
@@ -314,8 +418,8 @@ public actor LiveCheckSession {
             pending = question
             if startsThread { unconfirmedStart = UnconfirmedStart(plan: question.plan, title: title) }
             var entry = makeEntry(
-                plan: question.plan, transcription: question.transcription, characters: message.count,
-                outcome: "cancelled", error: nil, isRetry: isRetry
+                plan: question.plan, transcription: question.transcription, message: built, characters: message.count,
+                outcome: "cancelled", error: nil, isRetry: isRetry, gapSeconds: question.gapSeconds
             )
             entry.startedThread = false
             entry.threadId = threadId
@@ -330,15 +434,328 @@ public actor LiveCheckSession {
         if !threads.contains(id) { threads.append(id) }
     }
 
+    /// A thread this meeting made but will not use (a failed or superseded
+    /// preparation's): listed, so titles move on and no lookup adopts it.
+    private func noteUnusedThread(_ id: String) {
+        if !threads.contains(id) { threads.append(id) }
+        if preparationReservedPart {
+            preparationReservedPart = false
+            reservedParts -= 1
+        }
+    }
+
     /// The agent stopped to ask the user something (exit 2). Anything sent
     /// to that thread now would be read as the answer, so the meeting leaves
     /// it to the user: no Retry, and the next press starts a new thread
-    /// (seeded with the window again) instead of writing into this one.
+    /// (seeded with the window again, or with the whole meeting when the
+    /// background holds it) instead of writing into this one.
     private func park() {
         threadId = nil
         ledger = LiveCheckLedger()
         pending = nil
         unconfirmedStart = nil
+    }
+
+    // MARK: - Preparation (§11)
+
+    /// Starts the meeting's thread before anyone asks: the seed's rules and
+    /// the meeting, and what to read up on (or, with nothing to go on, to do
+    /// little). Kleoth calls it ``LiveCheckPreparation/delaySeconds`` into
+    /// the recording; `now` is that moment on the meeting clock. Skipped when
+    /// a press came first, a thread exists already, or it ran before.
+    /// Returns its record entry (nil when skipped) once the run is over.
+    ///
+    /// It never holds up a press for long: a press that comes in meanwhile
+    /// transcribes as usual, then waits for the run (t3 would queue its
+    /// message behind it anyway) until the run is
+    /// ``LiveCheckPreparation/patienceSeconds`` old; past that it starts a
+    /// thread of its own, as without preparation. Any failure leaves the
+    /// next press to do exactly that.
+    @discardableResult
+    public func prepare(press: Press, now: Double) async -> LiveCheckEntry? {
+        guard !preparationTried, pressesBegun == 0, threadId == nil, unconfirmedStart == nil else { return nil }
+        rename(press.meeting.title)
+        preparationTried = true
+        use(press.settings.connection)
+        let connection = press.settings.connection
+        let settings = press.settings
+        let title = nextThreadTitle
+        let message = LiveCheckPrompt.preparation(meeting: press.meeting, now: now)
+        let agent = press.agent
+        let askedAt = LiveCheckRecordStore.timestamp(Date())
+        preparationConnection = connection
+        preparationStarted = .now
+        let task = Task<LiveCheckEntry, Never> {
+            let result: Result<T3Answer, any Error>
+            do {
+                result = .success(try await agent.ask(
+                    message: message, thread: nil,
+                    start: (settings.project, title, settings.provider.nilIfEmpty, settings.model.nilIfEmpty),
+                    timeout: TimeInterval(settings.deadlineSeconds)
+                ))
+            } catch {
+                result = .failure(error)
+            }
+            return await self.finishPreparation(
+                result, title: title, characters: message.count, askedAt: askedAt, connection: connection, press: press
+            )
+        }
+        preparationTask = task
+        return await task.value
+    }
+
+    /// Whether a preparation is running.
+    public var isPreparing: Bool { preparationTask != nil }
+
+    private func finishPreparation(
+        _ result: Result<T3Answer, any Error>, title: String, characters: Int, askedAt: String,
+        connection: LiveCheckSettings.Connection, press: Press
+    ) async -> LiveCheckEntry {
+        let superseded = preparationSuperseded || connection != self.connection
+        var entry = LiveCheckEntry(
+            askedAt: askedAt, number: 0, windowStart: 0, windowEnd: 0, newFrom: 0, audioSeconds: 0,
+            transcriptionCost: nil, transcriptionSeconds: nil, charactersSent: characters, agentSeconds: nil,
+            exitStatus: nil, outcome: "answered", error: nil, answer: nil, startedThread: false, isRetry: false,
+            kind: LiveCheckEntry.Kind.preparation
+        )
+        switch result {
+        case let .success(answer):
+            entry.agentSeconds = Self.round(answer.seconds)
+            entry.exitStatus = Int(answer.exitStatus)
+            entry.answer = answer.reply
+            entry.threadId = answer.threadId
+            entry.startedThread = true
+            if superseded || threadId != nil {
+                noteUnusedThread(answer.threadId)
+                entry.error = "superseded"
+            } else {
+                noteThread(answer.threadId)
+                preparedThread = answer.threadId
+            }
+        case let .failure(error):
+            if let failure = error as? T3Agent.Failure {
+                entry.outcome = Self.outcome(failure.reason)
+                entry.error = failure.reason.description
+                entry.agentSeconds = Self.round(failure.seconds)
+                entry.exitStatus = failure.exitStatus.map(Int.init)
+                if case let .waitingForAnswer(reply) = failure.reason { entry.answer = reply }
+                if let made = failure.threadId {
+                    // Made but failed, or waiting for the user: never written
+                    // into again; the first press starts a thread of its own.
+                    noteUnusedThread(made)
+                    entry.threadId = made
+                    entry.startedThread = true
+                } else if case .timedOut = failure.reason {
+                    // The run may have made its thread: listed if found, its
+                    // title kept otherwise. Never used: a press starts its own.
+                    if let found = await press.agent.findThread(
+                        project: press.settings.project, title: title,
+                        createdAtOrAfter: startedAt.addingTimeInterval(-Self.clockSkewSeconds),
+                        excluding: Set(threads), timeout: 15
+                    ) {
+                        noteUnusedThread(found)
+                        entry.threadId = found
+                    } else {
+                        reservePreparationPart()
+                    }
+                }
+            } else if error is CancellationError {
+                entry.outcome = "cancelled"
+                reservePreparationPart()
+            } else {
+                entry.outcome = "unreadable"
+                entry.error = String(describing: error)
+            }
+        }
+        preparationTask = nil
+        append(entry)
+        for waiter in preparationWaiters.values { waiter.resume(returning: true) }
+        preparationWaiters = [:]
+        return entry
+    }
+
+    private func reservePreparationPart() {
+        guard !preparationReservedPart else { return }
+        preparationReservedPart = true
+        reservedParts += 1
+    }
+
+    /// The press waited long enough (or moved to other connection settings):
+    /// it starts its own thread under the next title; the preparation's is
+    /// listed when it comes back, never used.
+    private func supersedePreparation() {
+        guard !preparationSuperseded else { return }
+        preparationSuperseded = true
+        reservePreparationPart()
+    }
+
+    /// A press whose words are in, while the preparation still runs: it
+    /// waits for the run (the card says so) until the run is
+    /// `preparationPatience` old. Then the thread is the prepared one, or
+    /// none: the press seeds its own.
+    private func waitForPreparation(press: Press, stage: @escaping @Sendable (Stage) async -> Void) async throws {
+        guard preparationTask != nil, !preparationSuperseded, threadId == nil,
+              preparationConnection == press.settings.connection else { return }
+        let elapsed = preparationStarted.map { Self.seconds($0.duration(to: .now)) } ?? 0
+        let remaining = preparationPatience - elapsed
+        if remaining > 0 {
+            await stage(.waitingForPreparation)
+            _ = await preparationEnded(within: remaining)
+            try Task.checkCancellation()
+        }
+        if preparationTask != nil { supersedePreparation() }
+    }
+
+    static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+
+    /// true when the preparation ended within `seconds`; false on the time
+    /// limit or when the waiting press is cancelled.
+    private func preparationEnded(within seconds: TimeInterval) async -> Bool {
+        guard preparationTask != nil else { return true }
+        let id = UUID()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            await self?.endWait(id)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                preparationWaiters[id] = continuation
+            }
+        } onCancel: {
+            Task { await self.endWait(id) }
+        }
+    }
+
+    private func endWait(_ id: UUID) {
+        preparationWaiters.removeValue(forKey: id)?.resume(returning: false)
+    }
+
+    // MARK: - Background transcription (§11)
+
+    /// Transcribes the meeting in closed chunks while it records, so the
+    /// thread can get all of it and a press waits only for the minutes since
+    /// the last chunk. One chunk at a time, at utility priority, off the
+    /// capture's threads (the ring is only read). The loop holds the tail
+    /// weakly: it ends when the recorder lets go of it at the stop, or at
+    /// ``stopBackground()``.
+    public func startBackground(tail: LiveTail, transcriber: any LiveCheckTranscribing) {
+        guard backgroundLoop == nil else { return }
+        if heard == nil { heard = LiveCheckHeard() }
+        backgroundLoop = Task(priority: .utility) { [weak self, weak tail] in
+            while !Task.isCancelled {
+                let wait: Double
+                do {
+                    guard let self, let current = tail else { break }
+                    wait = await self.backgroundStep(tail: current, transcriber: transcriber, now: current.now).wait
+                }
+                if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            }
+        }
+    }
+
+    /// The meeting stopped (or the feature went off): no more chunks; one in
+    /// flight is cancelled and its result dropped. The text stays for a Retry.
+    public func stopBackground() {
+        backgroundLoop?.cancel()
+        backgroundLoop = nil
+        chunkGeneration += 1
+        chunkTranscription?.cancel()
+        chunkTranscription = nil
+    }
+
+    /// Turns background transcription on for a session (the probe, the
+    /// tests) without the loop: ``backgroundStep(tail:transcriber:now:)``
+    /// is then driven by hand.
+    public func enableBackgroundText() {
+        if heard == nil { heard = LiveCheckHeard() }
+    }
+
+    /// What one look at the tail did.
+    public struct BackgroundStep: Sendable {
+        /// Seconds until the next look (0: look again at once).
+        public var wait: Double
+        /// The chunk this look transcribed, as `live-help.json` has it.
+        public var chunk: LiveCheckEntry?
+    }
+
+    /// One look at the tail at `now`: transcribes the next chunk when one is
+    /// due (``LiveCheckChunking/nextSpan(through:now:oldestHeld:)``), cut at a
+    /// pause, its text kept up to its safe end. The app's loop calls it with
+    /// the tail's clock; the probe and the tests with their own.
+    @discardableResult
+    public func backgroundStep(tail: LiveTail, transcriber: any LiveCheckTranscribing, now: Double) async -> BackgroundStep {
+        let tick = LiveCheckChunking.tickSeconds
+        guard let held = heard, !pressTranscribing else { return BackgroundStep(wait: tick) }
+        if now < chunkNotBefore { return BackgroundStep(wait: min(tick, chunkNotBefore - now)) }
+        let oldest = max(0, now - Double(tail.seconds) + LiveCheckChunking.ringMarginSeconds)
+        guard let span = LiveCheckChunking.nextSpan(through: held.through, now: now, oldestHeld: oldest) else {
+            return BackgroundStep(wait: min(tick, max(1, held.through + LiveCheckChunking.targetSeconds - now)))
+        }
+        let generation = chunkGeneration
+        let audioStart = span.gapFrom == nil ? max(0, span.start - LiveCheckLedger.overlapSeconds) : span.start
+        // The 20 s to cut in first, then the chunk itself: one copy of it.
+        let search = tail.snapshot(from: span.searchStart, to: span.searchEnd)
+        let hop = LiveTailTranscriber.hopSeconds
+        let cut = LiveCheckChunking.cut(
+            mic: LiveCheckAudio.envelope(search.mic, hopSeconds: hop),
+            system: LiveCheckAudio.envelope(search.system, hopSeconds: hop),
+            hopSeconds: hop, from: search.start, floor: LiveTailTranscriber.speechHopRMS
+        )
+        let snapshot = tail.snapshot(from: audioStart, to: cut.at)
+        let askedAt = LiveCheckRecordStore.timestamp(Date())
+        let task = Task { try await transcriber.transcribe(snapshot, keepFrom: span.start) }
+        chunkTranscription = task
+        let result = await task.result
+        if chunkTranscription == task { chunkTranscription = nil }
+        chunkCount += 1
+        var entry = LiveCheckEntry(
+            askedAt: askedAt, number: chunkCount, windowStart: Self.round(snapshot.start),
+            windowEnd: Self.round(snapshot.start + snapshot.duration), newFrom: Self.round(span.start),
+            audioSeconds: 0, transcriptionCost: nil, transcriptionSeconds: nil, charactersSent: 0, agentSeconds: nil,
+            exitStatus: nil, outcome: "transcribed", error: nil, answer: nil, startedThread: false, isRetry: false,
+            kind: LiveCheckEntry.Kind.chunk
+        )
+        // A press took this span over meanwhile, or the background stopped:
+        // the text is the press's. Still recorded, with what Scribe billed.
+        if generation != chunkGeneration || heard?.through != held.through {
+            if case let .success(transcript) = result {
+                entry.outcome = "superseded"
+                entry.audioSeconds = Self.round(transcript.billedSeconds)
+                entry.transcriptionCost = LiveCheckRecordStore.cost(audioSeconds: transcript.billedSeconds)
+                entry.transcriptionSeconds = Self.round(transcript.seconds)
+            } else {
+                entry.outcome = "cancelled"
+            }
+            append(entry)
+            return BackgroundStep(wait: 0, chunk: entry)
+        }
+        switch result {
+        case let .success(transcript):
+            // A chunk always moves the text on: one whose first word was cut
+            // off (a degenerate span) keeps everything up to the cut instead
+            // of asking Scribe for the same span again.
+            let safe = transcript.committedEnd > span.start + 1
+            heard?.append(transcript.words, from: span.start, through: safe ? transcript.committedEnd : cut.at)
+            chunkFailures = 0
+            entry.outcome = transcript.calls == 0 ? "silent" : "transcribed"
+            entry.audioSeconds = Self.round(transcript.billedSeconds)
+            entry.transcriptionCost = LiveCheckRecordStore.cost(audioSeconds: transcript.billedSeconds)
+            entry.transcriptionSeconds = Self.round(transcript.seconds)
+            entry.heardThrough = heard.map { Self.round($0.through) }
+            entry.gapSeconds = span.gapFrom.map { Self.round(span.start - $0) }
+        case let .failure(error):
+            chunkFailures += 1
+            chunkNotBefore = now + LiveCheckChunking.retryDelay(afterFailures: chunkFailures)
+            entry.outcome = "transcription_failed"
+            entry.error = "Transcription failed. \(Self.describe(error))"
+            entry.heardThrough = Self.round(held.through)
+        }
+        append(entry)
+        return BackgroundStep(wait: 0, chunk: entry)
     }
 
     // MARK: - One press at a time
@@ -363,15 +780,15 @@ public actor LiveCheckSession {
     // MARK: - Record
 
     private func makeEntry(
-        plan: LiveCheckLedger.Plan, transcription: LiveTailTranscript?, characters: Int,
-        outcome: String, error: String?, isRetry: Bool
+        plan: LiveCheckLedger.Plan, transcription: LiveTailTranscript?, message: LiveCheckMessage?, characters: Int = 0,
+        outcome: String, error: String?, isRetry: Bool, gapSeconds: Double? = nil
     ) -> LiveCheckEntry {
-        LiveCheckEntry(
+        var entry = LiveCheckEntry(
             askedAt: LiveCheckRecordStore.timestamp(Date()),
             number: plan.number,
             windowStart: Self.round(plan.audioStart),
             windowEnd: Self.round(plan.audioEnd),
-            newFrom: Self.round(plan.keepFrom),
+            newFrom: Self.round(plan.messageFrom),
             audioSeconds: Self.round(transcription?.billedSeconds ?? 0),
             transcriptionCost: transcription.map { LiveCheckRecordStore.cost(audioSeconds: $0.billedSeconds) },
             transcriptionSeconds: transcription.map { Self.round($0.seconds) },
@@ -384,6 +801,11 @@ public actor LiveCheckSession {
             startedThread: false,
             isRetry: isRetry
         )
+        entry.heardThrough = heard.map { Self.round($0.through) }
+        entry.linesSent = message?.linesSent
+        entry.cutBefore = message?.cutBefore.map(Self.round)
+        entry.gapSeconds = gapSeconds
+        return entry
     }
 
     /// Never fails a press: a record that can't be written is only missing.

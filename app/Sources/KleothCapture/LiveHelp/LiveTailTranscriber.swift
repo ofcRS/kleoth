@@ -14,8 +14,12 @@ public enum LiveTailAttribution: String, Sendable, CaseIterable {
     case lanes
 }
 
-/// What a press's transcription produced.
+/// What a press's (or a background chunk's) transcription produced.
 public struct LiveTailTranscript: Sendable {
+    /// The words from `keepFrom` on, meeting clock, in time order: what the
+    /// session keeps (design §11).
+    public var words: [LiveCheckWord]
+    /// The words as lines (the lanes mode groups each lane apart).
     public var lines: [LiveCheckLine]
     /// Audio seconds Scribe bills for (both lanes when sent apart).
     public var billedSeconds: Double
@@ -24,12 +28,38 @@ public struct LiveTailTranscript: Sendable {
     /// Scribe calls made (0 when both lanes were silent).
     public var calls: Int
     public var languageCode: String?
+    /// Where the text safely ends, meeting clock: the audio's end, or before
+    /// a word Scribe heard cut off by it (`LiveCheckChunking.committedEnd`).
+    /// The session's text continues from here (design §11).
+    public var committedEnd: Double
+
+    /// `lines` nil = the words grouped in time order.
+    public init(
+        words: [LiveCheckWord], lines: [LiveCheckLine]? = nil, billedSeconds: Double, seconds: TimeInterval, calls: Int,
+        languageCode: String?, committedEnd: Double
+    ) {
+        self.words = words
+        self.lines = lines ?? LiveCheckTranscript.lines(words)
+        self.billedSeconds = billedSeconds
+        self.seconds = seconds
+        self.calls = calls
+        self.languageCode = languageCode
+        self.committedEnd = committedEnd
+    }
+}
+
+/// The tail → lines seam: ``LiveTailTranscriber`` in the app and the probe,
+/// a scripted one in the session's tests.
+public protocol LiveCheckTranscribing: Sendable {
+    /// Transcribes `snapshot`; words that start before `keepFrom` (meeting
+    /// clock) are dropped (an earlier press or chunk has them).
+    func transcribe(_ snapshot: LiveTailSnapshot, keepFrom: Double) async throws -> LiveTailTranscript
 }
 
 /// The tail → Scribe → lines on the meeting clock. Works on a
 /// ``LiveTailSnapshot`` (plain arrays), so the probe and the tests drive the
 /// same code as the app.
-public struct LiveTailTranscriber: Sendable {
+public struct LiveTailTranscriber: LiveCheckTranscribing {
     public let scribe: any Transcriber
     public let keyterms: [String]
     public let attribution: LiveTailAttribution
@@ -78,10 +108,13 @@ public struct LiveTailTranscriber: Sendable {
         let systemEnergy = LiveCheckAudio.envelope(snapshot.system, hopSeconds: Self.hopSeconds)
         let micVoiced = Self.isVoiced(micEnergy)
         let systemVoiced = Self.isVoiced(systemEnergy)
-        guard micVoiced || systemVoiced else {
-            return LiveTailTranscript(lines: [], billedSeconds: 0, seconds: Self.seconds(since: started), calls: 0, languageCode: nil)
-        }
         let duration = snapshot.duration
+        let audioEnd = snapshot.start + duration
+        guard micVoiced || systemVoiced else {
+            return LiveTailTranscript(
+                words: [], billedSeconds: 0, seconds: Self.seconds(since: started), calls: 0, languageCode: nil, committedEnd: audioEnd
+            )
+        }
         switch attribution {
         case .mixed:
             let file = try Self.temporaryFile()
@@ -99,10 +132,12 @@ public struct LiveTailTranscriber: Sendable {
                 systemEnergy: systemEnergy,
                 hopSeconds: Self.hopSeconds
             ).words
+            let kept = LiveCheckTranscript.words(words, offset: snapshot.start) { $0.speakerId == "speaker_0" ? .you : .them }
+                .filter { $0.start >= keepFrom }
             return LiveTailTranscript(
-                lines: LiveCheckTranscript.lines(attributedWords: words, offset: snapshot.start, keepFrom: keepFrom),
-                billedSeconds: duration, seconds: Self.seconds(since: started), calls: 1,
-                languageCode: result.response.languageCode
+                words: kept, billedSeconds: duration, seconds: Self.seconds(since: started), calls: 1,
+                languageCode: result.response.languageCode,
+                committedEnd: Self.committedEnd(kept, snapshot: snapshot, micEnergy: micEnergy, systemEnergy: systemEnergy, keepFrom: keepFrom)
             )
         case .lanes:
             var options = ScribeOptions.meeting(keyterms: keyterms)
@@ -112,15 +147,33 @@ public struct LiveTailTranscriber: Sendable {
             async let system = systemVoiced ? lane(snapshot.system, options: options, duration: duration) : nil
             let (micResponse, systemResponse) = try await (mic, system)
             let calls = (micVoiced ? 1 : 0) + (systemVoiced ? 1 : 0)
+            let micWords = micResponse?.words ?? [], systemWords = systemResponse?.words ?? []
+            let kept = (LiveCheckTranscript.words(micWords, offset: snapshot.start) { _ in .you }
+                + LiveCheckTranscript.words(systemWords, offset: snapshot.start) { _ in .them })
+                .filter { $0.start >= keepFrom }
+                .enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
             return LiveTailTranscript(
-                lines: LiveCheckTranscript.lines(
-                    micWords: micResponse?.words ?? [], systemWords: systemResponse?.words ?? [],
-                    offset: snapshot.start, keepFrom: keepFrom
-                ),
+                words: kept,
+                lines: LiveCheckTranscript.lines(micWords: micWords, systemWords: systemWords, offset: snapshot.start, keepFrom: keepFrom),
                 billedSeconds: duration * Double(calls), seconds: Self.seconds(since: started), calls: calls,
-                languageCode: systemResponse?.languageCode ?? micResponse?.languageCode
+                languageCode: systemResponse?.languageCode ?? micResponse?.languageCode,
+                committedEnd: Self.committedEnd(kept, snapshot: snapshot, micEnergy: micEnergy, systemEnergy: systemEnergy, keepFrom: keepFrom)
             )
         }
+    }
+
+    /// The words' safe end (`LiveCheckChunking.committedEnd`), with the
+    /// speech that runs into the snapshot's end.
+    static func committedEnd(
+        _ words: [LiveCheckWord], snapshot: LiveTailSnapshot, micEnergy: [Float], systemEnergy: [Float], keepFrom: Double
+    ) -> Double {
+        let trailing = LiveCheckChunking.trailingSpeech(
+            mic: micEnergy, system: systemEnergy, hopSeconds: hopSeconds, from: snapshot.start, floor: speechHopRMS
+        )
+        return LiveCheckChunking.committedEnd(
+            words: words.map { ($0.start, $0.end) }, audioEnd: snapshot.start + snapshot.duration, keepFrom: keepFrom,
+            trailingSpeech: trailing
+        )
     }
 
     private func lane(_ samples: [Float], options: ScribeOptions, duration: Double) async throws -> ScribeResponse {
