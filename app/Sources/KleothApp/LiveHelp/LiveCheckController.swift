@@ -280,7 +280,8 @@ final class LiveCheckController: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.preparationPending = false
             guard self.settings.enabled, self.settings.prepare, self.readyForPresses(),
-                  let facts = RecordingController.shared?.liveMeetingFacts(), facts.directory == directory,
+                  let facts = await RecordingController.shared?.liveMeetingFactsLookingUpCalendar(),
+                  !Task.isCancelled, facts.directory == directory,
                   let session = self.session, self.sessionDirectory == directory,
                   let agent = try? self.makeAgent(self.settings)
             else {
