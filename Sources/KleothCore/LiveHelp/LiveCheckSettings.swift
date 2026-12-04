@@ -8,7 +8,9 @@ import Foundation
 /// `live_check` (strict `"true"` opt-in), `live_check_host`, `live_check_project`,
 /// `live_check_provider`, `live_check_model`, `live_check_ssh_options`,
 /// `live_check_context_file`, `live_check_window_seconds`,
-/// `live_check_card_seconds`, `live_check_deadline_seconds`.
+/// `live_check_card_seconds`, `live_check_deadline_seconds`,
+/// `live_check_prepare` and `live_check_background_transcription` (both on
+/// unless the string `"false"`: they only act with Check that itself on).
 public struct LiveCheckSettings: Sendable, Equatable {
     /// Off by default: the feature sends meeting speech to ElevenLabs and to
     /// the user's own machine, so turning it on is the opt-in.
@@ -25,12 +27,25 @@ public struct LiveCheckSettings: Sendable, Equatable {
     public var sshOptions: String
     /// A Markdown file whose text goes into the first message; empty = none.
     public var contextFile: String
-    /// How much of the call one press transcribes (seconds).
+    /// How far back a press transcribes, at most (seconds). Press-only: the
+    /// last this-many seconds (minus what an earlier press sent). With
+    /// background transcription, a press transcribes only what the
+    /// background has not reached yet, normally the minutes since the last
+    /// chunk; this is the fallback span when the background fell behind
+    /// (Scribe slow or failing), and older audio it lost is a gap.
     public var windowSeconds: Int
     /// Seconds an answer stays on screen; 0 = until closed.
     public var cardSeconds: Int
     /// Seconds a whole request may take before the card offers Retry.
     public var deadlineSeconds: Int
+    /// Start the meeting's T3 thread when the recording starts (design §11):
+    /// one thread per recorded meeting, so the first press is a quick send.
+    public var prepare: Bool
+    /// Transcribe the meeting in closed chunks while it records (design
+    /// §11): the thread gets the whole meeting, and a press waits only for
+    /// the minutes since the last chunk. Sends the audio to ElevenLabs all
+    /// along, not only on a press.
+    public var backgroundTranscription: Bool
 
     public static let defaultWindowSeconds = 300
     public static let windowRange = 30...900
@@ -50,7 +65,9 @@ public struct LiveCheckSettings: Sendable, Equatable {
         contextFile: String = "",
         windowSeconds: Int = LiveCheckSettings.defaultWindowSeconds,
         cardSeconds: Int = 0,
-        deadlineSeconds: Int = LiveCheckSettings.defaultDeadlineSeconds
+        deadlineSeconds: Int = LiveCheckSettings.defaultDeadlineSeconds,
+        prepare: Bool = true,
+        backgroundTranscription: Bool = true
     ) {
         self.enabled = enabled
         self.host = host
@@ -62,6 +79,8 @@ public struct LiveCheckSettings: Sendable, Equatable {
         self.windowSeconds = windowSeconds
         self.cardSeconds = cardSeconds
         self.deadlineSeconds = deadlineSeconds
+        self.prepare = prepare
+        self.backgroundTranscription = backgroundTranscription
     }
 
     /// The stored key names, in one place for the app's Keychain overlay.
@@ -76,9 +95,11 @@ public struct LiveCheckSettings: Sendable, Equatable {
         public static let windowSeconds = "live_check_window_seconds"
         public static let cardSeconds = "live_check_card_seconds"
         public static let deadlineSeconds = "live_check_deadline_seconds"
+        public static let prepare = "live_check_prepare"
+        public static let backgroundTranscription = "live_check_background_transcription"
         public static let all = [
             enabled, host, project, provider, model, sshOptions, contextFile,
-            windowSeconds, cardSeconds, deadlineSeconds,
+            windowSeconds, cardSeconds, deadlineSeconds, prepare, backgroundTranscription,
         ]
     }
 
@@ -104,7 +125,10 @@ public struct LiveCheckSettings: Sendable, Equatable {
             contextFile: text(Key.contextFile),
             windowSeconds: number(Key.windowSeconds, default: defaultWindowSeconds, range: windowRange),
             cardSeconds: card,
-            deadlineSeconds: number(Key.deadlineSeconds, default: defaultDeadlineSeconds, range: deadlineRange)
+            deadlineSeconds: number(Key.deadlineSeconds, default: defaultDeadlineSeconds, range: deadlineRange),
+            // On unless switched off: the string "false" only, as `dictation_context`.
+            prepare: text(Key.prepare) != "false",
+            backgroundTranscription: text(Key.backgroundTranscription) != "false"
         )
     }
 
@@ -116,6 +140,8 @@ public struct LiveCheckSettings: Sendable, Equatable {
             Key.sshOptions: sshOptions, Key.contextFile: contextFile,
             Key.windowSeconds: String(windowSeconds), Key.cardSeconds: String(cardSeconds),
             Key.deadlineSeconds: String(deadlineSeconds),
+            Key.prepare: prepare ? "true" : "false",
+            Key.backgroundTranscription: backgroundTranscription ? "true" : "false",
         ]
     }
 
@@ -145,10 +171,15 @@ public struct LiveCheckSettings: Sendable, Equatable {
         Connection(host: host, project: project, provider: provider, model: model, sshOptions: sshOptions)
     }
 
-    /// Seconds of each lane the capture keeps in memory for this window: the
-    /// window plus a margin for the overlap with the previous press and for
-    /// the time the transcription takes to start.
-    public var tailSeconds: Int { windowSeconds + 60 }
+    /// Seconds of each lane the capture keeps in memory: the window plus a
+    /// margin for the overlap with the previous press or chunk and for the
+    /// time the transcription takes to start. With background transcription
+    /// the ring also holds the longest span one chunk catches up after
+    /// Scribe failed (``LiveCheckChunking/maximumSpanSeconds``, 300 s), so at
+    /// the defaults it is 360 s either way (≈ 11.5 MB a lane as 16-bit PCM).
+    public var tailSeconds: Int {
+        (backgroundTranscription ? max(windowSeconds, Int(LiveCheckChunking.maximumSpanSeconds)) : windowSeconds) + 60
+    }
 
     /// What is missing before a press can reach T3, in the words the card and
     /// Settings show; nil when host and project are set and valid.

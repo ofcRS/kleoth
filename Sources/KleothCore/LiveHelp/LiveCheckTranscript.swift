@@ -1,5 +1,25 @@
 import Foundation
 
+/// One spoken word on the meeting clock, its side decided (design §11).
+/// The session keeps the meeting as words, so a boundary (a chunk's cut, the
+/// last press's moment) can fall between any two words of a line.
+public struct LiveCheckWord: Sendable, Equatable {
+    public var start: Double
+    public var end: Double
+    public var speaker: LiveCheckSpeaker
+    public var text: String
+    /// The spacing Scribe put before the word ("" = none given).
+    public var leading: String
+
+    public init(start: Double, end: Double, speaker: LiveCheckSpeaker, text: String, leading: String = " ") {
+        self.start = start
+        self.end = end
+        self.speaker = speaker
+        self.text = text
+        self.leading = leading
+    }
+}
+
 /// The tail's words as lines on the meeting clock (design §3.3).
 public enum LiveCheckTranscript {
     /// A pause this long inside one speaker's run starts a new line.
@@ -18,6 +38,37 @@ public enum LiveCheckTranscript {
         keepFrom: Double,
         speaker: (ScribeWord) -> LiveCheckSpeaker
     ) -> [LiveCheckLine] {
+        lines(self.words(words, offset: offset, speaker: speaker).filter { $0.start >= keepFrom })
+    }
+
+    /// Scribe tokens as words on the meeting clock, in their order: audio
+    /// events dropped, a spacing token kept as the next word's `leading`, a
+    /// token without a time joined to the word before it.
+    public static func words(_ tokens: [ScribeWord], offset: Double, speaker: (ScribeWord) -> LiveCheckSpeaker) -> [LiveCheckWord] {
+        var words: [LiveCheckWord] = []
+        var spacing = ""
+        for token in tokens {
+            let kind = token.type ?? "word"
+            if kind == "audio_event" { continue }
+            if kind == "spacing" {
+                spacing += token.text
+                continue
+            }
+            guard let start = token.start.map({ $0 + offset }) else {
+                if !words.isEmpty { words[words.count - 1].text += spacing + token.text }
+                spacing = ""
+                continue
+            }
+            let end = (token.end.map { $0 + offset }) ?? start
+            words.append(LiveCheckWord(start: start, end: end, speaker: speaker(token), text: token.text, leading: spacing))
+            spacing = ""
+        }
+        return words
+    }
+
+    /// Words in time order as lines: a new line at every change of speaker
+    /// and at every pause of ``pauseSeconds``.
+    public static func lines(_ words: [LiveCheckWord]) -> [LiveCheckLine] {
         var lines: [LiveCheckLine] = []
         var current: (start: Double, speaker: LiveCheckSpeaker, text: String, end: Double)?
 
@@ -30,27 +81,14 @@ public enum LiveCheckTranscript {
         }
 
         for word in words {
-            let kind = word.type ?? "word"
-            if kind == "audio_event" { continue }
-            if kind == "spacing" {
-                if current != nil { current!.text += word.text }
-                continue
-            }
-            guard let start = word.start.map({ $0 + offset }) else {
-                if current != nil { current!.text += word.text }
-                continue
-            }
-            if start < keepFrom { continue }
-            let end = (word.end.map { $0 + offset }) ?? start
-            let side = speaker(word)
-            if let line = current, line.speaker == side, start - line.end < pauseSeconds {
+            if let line = current, line.speaker == word.speaker, word.start - line.end < pauseSeconds {
                 // A spacing token may be missing between two words.
-                if !(line.text.last?.isWhitespace ?? true) { current!.text += " " }
+                current!.text += word.leading.isEmpty ? " " : word.leading
                 current!.text += word.text
-                current!.end = end
+                current!.end = word.end
             } else {
                 flush()
-                current = (start, side, word.text, end)
+                current = (word.start, word.speaker, word.text, word.end)
             }
         }
         flush()
@@ -74,8 +112,11 @@ public enum LiveCheckTranscript {
     }
 }
 
-/// Which part of the call a press sends (design §3.3, decision 3): the last
-/// `window` seconds, minus what an earlier press of the same meeting sent.
+/// Which part of the call a press sends (design §3.3, decision 3; §11).
+/// Press-only: the last `window` seconds, minus what an earlier press of the
+/// same meeting sent. With background transcription: everything the thread
+/// has not had yet, from the meeting's start, of which the press itself
+/// transcribes only what the background has not reached.
 public struct LiveCheckLedger: Sendable, Equatable {
     /// The meeting clock up to which the thread has the transcript.
     public private(set) var sentThrough: Double?
@@ -105,6 +146,14 @@ public struct LiveCheckLedger: Sendable, Equatable {
         public var continues: Int?
         /// Enough new audio to transcribe.
         public var hasNewAudio: Bool
+        /// Where the message's transcript starts, when that is not
+        /// `keepFrom`: with background transcription, the thread gets every
+        /// line since the last answered press (the whole meeting on the first),
+        /// most of it already transcribed.
+        public var sendFrom: Double? = nil
+
+        /// Where the message's transcript starts.
+        public var messageFrom: Double { sendFrom ?? keepFrom }
     }
 
     public func plan(now: Double, windowSeconds: Double) -> Plan {
@@ -124,6 +173,27 @@ public struct LiveCheckLedger: Sendable, Equatable {
             keepFrom: keepFrom,
             continues: continues,
             hasNewAudio: now - keepFrom >= Self.minimumNewSeconds
+        )
+    }
+
+    /// A press with background transcription on (design §11). The thread
+    /// gets every line from where it stopped (the meeting's start, for its
+    /// first press); the press transcribes from `heardThrough` (where the
+    /// background's text ends) to `now`, at most `spanSeconds` back, with the
+    /// usual overlap before it. What lies between `heardThrough` and that
+    /// limit was lost (a gap).
+    public func plan(now: Double, spanSeconds: Double, heardThrough: Double) -> Plan {
+        let spanStart = max(0, now - spanSeconds)
+        let keepFrom = min(now, max(heardThrough, spanStart))
+        let audioStart = max(spanStart, keepFrom - Self.overlapSeconds)
+        return Plan(
+            number: sentChecks + 1,
+            audioStart: min(audioStart, keepFrom),
+            audioEnd: now,
+            keepFrom: keepFrom,
+            continues: sentThrough == nil ? nil : sentChecks,
+            hasNewAudio: now - keepFrom >= Self.minimumNewSeconds,
+            sendFrom: min(sentThrough ?? 0, now)
         )
     }
 

@@ -295,7 +295,8 @@ public struct T3Agent: Sendable {
         start: (project: String, title: String, provider: String?, model: String?),
         timeout: TimeInterval
     ) async throws -> T3Answer {
-        if message.count > LiveCheckPrompt.t3MessageLimit {
+        // T3 counts a JavaScript string's length: UTF-16 units.
+        if message.utf16.count > LiveCheckPrompt.t3MessageLimit {
             throw Failure(reason: .refused(detail: "The message is longer than T3's limit of 120,000 characters."), threadId: thread, exitStatus: nil, seconds: 0)
         }
         let operation: T3Operation = thread.map { .send(thread: $0) }

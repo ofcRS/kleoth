@@ -15,6 +15,43 @@ import Foundation
         #expect(settings.tailSeconds == 360)
     }
 
+    /// Preparation and background transcription come on with the feature
+    /// (§11); each is off only as the string "false".
+    @Test func prepareAndBackgroundAreOnUnlessSwitchedOff() {
+        let defaults = LiveCheckSettings.load(config: [:])
+        #expect(defaults.prepare)
+        #expect(defaults.backgroundTranscription)
+        for value in ["true", "", "no", "0", "False "] {
+            let settings = LiveCheckSettings.load(config: ["live_check_prepare": value, "live_check_background_transcription": value])
+            #expect(settings.prepare, "\(value)")
+            #expect(settings.backgroundTranscription, "\(value)")
+        }
+        let off = LiveCheckSettings.load(config: ["live_check_prepare": "false", "live_check_background_transcription": "false"])
+        #expect(!off.prepare)
+        #expect(!off.backgroundTranscription)
+        #expect(LiveCheckSettings.load(config: off.config) == off)
+        #expect(LiveCheckSettings.Key.all.contains("live_check_prepare"))
+        #expect(LiveCheckSettings.Key.all.contains("live_check_background_transcription"))
+        let overlaid = off.overlaid(with: [LiveCheckSettings.Key.prepare: "true"])
+        #expect(overlaid.prepare)
+        #expect(!overlaid.backgroundTranscription)
+    }
+
+    /// The ring holds the press window, and with background transcription
+    /// also the longest chunk (300 s), plus 60 s of margin.
+    @Test func theRingFollowsTheWindowAndTheBackground() {
+        var settings = LiveCheckSettings()
+        #expect(settings.tailSeconds == 360)
+        settings.windowSeconds = 60
+        #expect(settings.tailSeconds == 360)
+        settings.windowSeconds = 900
+        #expect(settings.tailSeconds == 960)
+        settings.backgroundTranscription = false
+        #expect(settings.tailSeconds == 960)
+        settings.windowSeconds = 60
+        #expect(settings.tailSeconds == 120)
+    }
+
     @Test func onlyTheLiteralTrueTurnsItOn() {
         for value in ["1", "yes", "TRUE", " "] {
             #expect(LiveCheckSettings.load(config: ["live_check": value]).enabled == false)
