@@ -11,17 +11,27 @@ import KleothCore
 // but what `--record <dir>` names.
 //
 //   livecheck --mic m.wav --system s.wav --transcribe-only [--window 300] [--attribution mixed|lanes] [--at 150]
+//   livecheck --mic m.wav --system s.wav --chunks [--at 343] [--cut-at a,b,…] [--compare] [--record <dir>]
 //   livecheck (--mic … --system … | --text t.txt) --dry-run [--at 150,343] [--ask "…"]...
 //   livecheck --check --host h --project p [--ssh-options "…"]
 //   livecheck (--mic … --system … | --text t.txt) --host h --project p [--provider p --model m]
 //             [--ssh-options "…"] [--thread id] [--name n] [--context-file f] [--deadline s]
-//             [--at a,b,…] [--ask "…"]... [--print-message] [--record <dir>]
+//             [--at a,b,…] [--ask "…"]... [--print-message] [--record <dir>] [--background] [--prepare]
 //
 // Each `--at` moment (seconds into the files; default: their end) is one
 // press, in order; the i-th `--ask` is added as a "You:" line at the i-th
 // press, so a probe controls the marked question. `--text` lines read
 // "[mm:ss] You: …" or "Them: …" (no time: 5 s apart). The ElevenLabs key comes
 // from `Credentials.resolve()` (env, .env, ~/.config/kleoth/config.json).
+//
+// `--chunks` (design §11): the session's background transcription over the
+// files up to the (last) `--at` moment, on a simulated clock, then the press's
+// remainder, with Scribe's time for each and, for comparison, the old press's
+// window; `--cut-at` forces the cuts (no pause search) to try the word guard;
+// `--compare` also transcribes the whole span in one pass and lists the words
+// the chunks lost or repeated. Nothing goes to T3.
+// `--background` runs those chunks before each live press, so the press sends
+// the whole meeting; `--prepare` starts the thread with the preparation first.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("livecheck: \(message)\n".utf8))
@@ -56,6 +66,8 @@ if flag("--help") || flag("-h") {
                livecheck (--mic … --system … | --text <file>) --host <h> --project <p> [--provider p --model m]
                          [--ssh-options "…"] [--thread <id>] [--name <n>] [--context-file <f>] [--deadline s]
                          [--window s] [--at a,b,…] [--ask "…"]… [--print-message] [--record <dir>] [--no-dictionary]
+                         [--background] [--prepare]
+               livecheck --mic <audio> --system <audio> --chunks [--at s] [--cut-at a,b,…] [--compare] [--record <dir>]
         """)
     exit(0)
 }
@@ -68,6 +80,15 @@ let dryRun = flag("--dry-run")
 let checkOnly = flag("--check")
 let printMessage = flag("--print-message") || dryRun
 let noDictionary = flag("--no-dictionary")
+let chunksMode = flag("--chunks")
+let compare = flag("--compare")
+let backgroundPresses = flag("--background")
+let prepareFirst = flag("--prepare")
+var manualCuts: [Double]?
+if let given = value("--cut-at") {
+    manualCuts = given.split(separator: ",").map { Double($0) ?? -1 }
+    if manualCuts!.contains(where: { $0 <= 0 }) { fail("--cut-at takes seconds, comma-separated") }
+}
 var attribution = LiveTailAttribution.mixed
 if let given = value("--attribution") {
     guard let parsed = LiveTailAttribution(rawValue: given) else { fail("--attribution is mixed or lanes") }
@@ -97,6 +118,9 @@ let settings = LiveCheckSettings.load(config: config)
 if !argv.isEmpty { fail("unknown arguments: \(argv.joined(separator: " "))") }
 
 func format(_ seconds: Double) -> String { String(format: "%.2f", seconds) }
+func seconds(_ duration: Duration) -> Double {
+    Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+}
 
 // MARK: - Remote
 
@@ -167,12 +191,38 @@ if let textURL {
 }
 let presses = moments ?? [fileSeconds]
 
+/// With `--background` / `--chunks`: the whole files in one ring, read on a
+/// simulated clock (the app's ring holds `settings.tailSeconds`).
+var wholeTail: LiveTail?
+@MainActor func whole() throws -> LiveTail {
+    if let wholeTail { return wholeTail }
+    let tail = try LiveTail.replay(mic: micURL, system: systemURL, seconds: Int(fileSeconds.rounded(.up)) + 60)
+    wholeTail = tail
+    return tail
+}
+
 @MainActor func source(at moment: Double) throws -> LiveCheckSession.Source {
     if let transcriber {
+        if backgroundPresses { return .tail(try whole(), transcriber, now: moment) }
         let tail = try LiveTail.replay(mic: micURL, system: systemURL, seconds: settings.tailSeconds, through: moment)
         return .tail(tail, transcriber)
     }
     return .lines(textLines.filter { $0.start < moment }, now: moment)
+}
+
+/// The session's background chunks from where they stopped up to `moment`,
+/// on a simulated clock: Scribe's own time is the only wait.
+func runChunks(_ session: LiveCheckSession, tail: LiveTail, transcriber: any LiveCheckTranscribing, through moment: Double, from start: Double) async -> Double {
+    var from = start
+    while from <= moment {
+        let step = await session.backgroundStep(tail: tail, transcriber: transcriber, now: from)
+        if let chunk = step.chunk {
+            print("chunk \(chunk.number)   : \(format(chunk.newFrom))–\(format(chunk.windowEnd)) s (audio from \(format(chunk.windowStart))), "
+                + "scribe \(chunk.transcriptionSeconds.map { format($0) + " s" } ?? "—"), \(chunk.outcome), text through \(chunk.heardThrough.map(format) ?? "—") s")
+        }
+        if step.wait > 0 { from += min(step.wait, LiveCheckChunking.tickSeconds) }
+    }
+    return from
 }
 
 // MARK: - Transcribe only
@@ -198,6 +248,65 @@ if transcribeOnly {
             print("scribe    : FAILED — \(error)")
             exit(2)
         }
+    }
+    exit(0)
+}
+
+// MARK: - Chunks (design §11)
+
+if chunksMode {
+    guard let transcriber else { fail("--chunks needs audio") }
+    let tail = try whole()
+    let end = presses.last ?? fileSeconds
+    var boundaries: [Double] = []
+    var heard: LiveCheckHeard
+    if let manualCuts {
+        // Forced cuts: the session's chunk step without its pause search.
+        heard = LiveCheckHeard()
+        for cut in manualCuts.sorted() where cut < end {
+            let start = heard.through
+            let snapshot = tail.snapshot(from: max(0, start - LiveCheckLedger.overlapSeconds), to: cut)
+            do {
+                let result = try await transcriber.transcribe(snapshot, keepFrom: start)
+                let safe = result.committedEnd > start + 1
+                heard.append(result.words, from: start, through: safe ? result.committedEnd : cut)
+                print("chunk     : \(format(start))–\(format(cut)) s forced, scribe \(format(result.seconds)) s, text through \(format(heard.through)) s")
+            } catch {
+                fail("scribe failed: \(error)")
+            }
+            boundaries.append(heard.through)
+        }
+    } else {
+        let session = LiveCheckSession(threadName: name, startedAt: Date(), meetingDir: recordDir)
+        await session.enableBackgroundText()
+        _ = await runChunks(session, tail: tail, transcriber: transcriber, through: end, from: 0)
+        heard = await session.heard ?? LiveCheckHeard()
+        boundaries = heard.words.isEmpty ? [] : [heard.through]
+        if let record = recordDir {
+            let log = LiveCheckRecordStore(meetingDir: record).load()
+            boundaries = (log?.checks ?? []).compactMap(\.heardThrough)
+        }
+    }
+
+    // The press: the remainder since the last chunk (new), the window (before).
+    let plan = LiveCheckLedger().plan(now: end, spanSeconds: Double(settings.windowSeconds), heardThrough: heard.through)
+    let remainder = tail.snapshot(from: plan.audioStart, to: end)
+    let oldPlan = LiveCheckLedger().plan(now: end, windowSeconds: Double(settings.windowSeconds))
+    let window = tail.snapshot(from: oldPlan.audioStart, to: end)
+    do {
+        let new = try await transcriber.transcribe(remainder, keepFrom: plan.keepFrom)
+        print("press     : remainder \(format(plan.keepFrom))–\(format(end)) s (\(format(remainder.duration)) s of audio): scribe \(format(new.seconds)) s")
+        let old = try await transcriber.transcribe(window, keepFrom: oldPlan.keepFrom)
+        print("before    : window \(format(oldPlan.keepFrom))–\(format(end)) s (\(format(window.duration)) s of audio): scribe \(format(old.seconds)) s")
+        let chunked = heard.words + new.words.filter { $0.start >= plan.keepFrom }
+        print("text      : \(chunked.count) words from 00:00 in the chunks + the remainder")
+        if compare {
+            let single = try await transcriber.transcribe(tail.snapshot(from: 0, to: end), keepFrom: 0)
+            print("one pass  : \(single.words.count) words, scribe \(format(single.seconds)) s")
+            ChunkComparison.report(chunked: chunked, single: single.words, boundaries: boundaries + [plan.keepFrom])
+        }
+    } catch {
+        fail("scribe failed: \(error)")
     }
     exit(0)
 }
@@ -234,7 +343,25 @@ if let threadArgument {
 }
 let session = LiveCheckSession(threadName: name, startedAt: meeting.startedAt, meetingDir: recordDir, threadId: threadArgument)
 let press = LiveCheckSession.Press(settings: settings, meeting: meeting, agent: agent)
+if prepareFirst {
+    let started = ContinuousClock.now
+    if let entry = await session.prepare(press: press, now: min(presses.first ?? 0, LiveCheckPreparation.delaySeconds)) {
+        print("""
+            ----- preparation -----
+            thread    : \(entry.threadId ?? "—") (\(entry.outcome)\(entry.error.map { ": " + $0 } ?? ""))
+            t3        : \(format(entry.agentSeconds ?? 0)) s (exit \(entry.exitStatus.map(String.init) ?? "—")), \(entry.charactersSent) characters sent, total \(format(seconds(started.duration(to: .now)))) s
+            reply     : \(entry.answer ?? "—")
+            """)
+    } else {
+        print("----- preparation: skipped -----")
+    }
+}
+var chunkClock = 0.0
+if backgroundPresses, transcriber != nil { await session.enableBackgroundText() }
 for (index, moment) in presses.enumerated() {
+    if backgroundPresses, let transcriber {
+        chunkClock = await runChunks(session, tail: try whole(), transcriber: transcriber, through: moment, from: chunkClock)
+    }
     let started = ContinuousClock.now
     await session.setAppendedLine(index < asks.count ? LiveCheckLine(start: moment, speaker: .you, text: asks[index]) : nil)
     let asking = AskingClock()
@@ -273,5 +400,42 @@ final class AskingClock: @unchecked Sendable {
         guard let at = lock.withLock({ at }) else { return "—" }
         let elapsed = start.duration(to: at)
         return String(format: "%.2f s", Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
+    }
+}
+
+/// The chunked text against one pass over the same audio (design §11 C):
+/// the words each has that the other lacks, by a longest common subsequence
+/// on normalized words, with how far each lies from a chunk boundary.
+enum ChunkComparison {
+    static func normalized(_ word: String) -> String {
+        word.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    static func report(chunked: [LiveCheckWord], single: [LiveCheckWord], boundaries: [Double]) {
+        let a = chunked.filter { !normalized($0.text).isEmpty }
+        let b = single.filter { !normalized($0.text).isEmpty }
+        let x = a.map { normalized($0.text) }, y = b.map { normalized($0.text) }
+        var table = Array(repeating: Array(repeating: 0, count: y.count + 1), count: x.count + 1)
+        for i in stride(from: x.count - 1, through: 0, by: -1) {
+            for j in stride(from: y.count - 1, through: 0, by: -1) {
+                table[i][j] = x[i] == y[j] ? table[i + 1][j + 1] + 1 : max(table[i + 1][j], table[i][j + 1])
+            }
+        }
+        var i = 0, j = 0
+        var onlyChunked: [LiveCheckWord] = [], onlySingle: [LiveCheckWord] = []
+        while i < x.count, j < y.count {
+            if x[i] == y[j] { i += 1; j += 1 }
+            else if table[i + 1][j] >= table[i][j + 1] { onlyChunked.append(a[i]); i += 1 }
+            else { onlySingle.append(b[j]); j += 1 }
+        }
+        onlyChunked += a[i...]
+        onlySingle += b[j...]
+        func near(_ word: LiveCheckWord) -> String {
+            guard let nearest = boundaries.min(by: { abs($0 - word.start) < abs($1 - word.start) }) else { return "" }
+            return String(format: ", %.1f s from the cut at %.1f", word.start - nearest, nearest)
+        }
+        print("compare   : \(table[0][0]) words in common; \(onlyChunked.count) only in the chunks, \(onlySingle.count) only in the one pass; cuts at \(boundaries.map { String(format: "%.2f", $0) }.joined(separator: ", "))")
+        for word in onlyChunked { print(String(format: "  + chunks   %7.2f s %@%@", word.start, word.text, near(word))) }
+        for word in onlySingle { print(String(format: "  - one pass %7.2f s %@%@", word.start, word.text, near(word))) }
     }
 }
