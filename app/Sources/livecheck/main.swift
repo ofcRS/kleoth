@@ -12,6 +12,7 @@ import KleothCore
 //
 //   livecheck --mic m.wav --system s.wav --transcribe-only [--window 300] [--attribution mixed|lanes] [--at 150]
 //   livecheck --mic m.wav --system s.wav --chunks [--at 343] [--cut-at a,b,…] [--compare] [--record <dir>]
+//             [--ring s] [--fail-chunks n]
 //   livecheck (--mic … --system … | --text t.txt) --dry-run [--at 150,343] [--ask "…"]...
 //   livecheck --check --host h --project p [--ssh-options "…"]
 //   livecheck (--mic … --system … | --text t.txt) --host h --project p [--provider p --model m]
@@ -29,7 +30,12 @@ import KleothCore
 // remainder, with Scribe's time for each and, for comparison, the old press's
 // window; `--cut-at` forces the cuts (no pause search) to try the word guard;
 // `--compare` also transcribes the whole span in one pass and lists the words
-// the chunks lost or repeated. Nothing goes to T3.
+// the chunks lost or repeated. Nothing goes to T3. `--ring s` reads the files
+// through a ring of that many seconds fed as the simulated clock advances (the
+// app's: `LiveCheckSettings.tailSeconds`, 360 s at the defaults), so old audio
+// is let go of as in a meeting; without it the ring holds the whole files.
+// `--fail-chunks n` fails the first n chunks (a Scribe outage) to show the
+// back-off and the gap once the ring has let go of the audio.
 // `--background` runs those chunks before each live press, so the press sends
 // the whole meeting; `--prepare` starts the thread with the preparation first.
 
@@ -68,6 +74,7 @@ if flag("--help") || flag("-h") {
                          [--window s] [--at a,b,…] [--ask "…"]… [--print-message] [--record <dir>] [--no-dictionary]
                          [--background] [--prepare]
                livecheck --mic <audio> --system <audio> --chunks [--at s] [--cut-at a,b,…] [--compare] [--record <dir>]
+                         [--ring s] [--fail-chunks n]
         """)
     exit(0)
 }
@@ -84,6 +91,14 @@ let chunksMode = flag("--chunks")
 let compare = flag("--compare")
 let backgroundPresses = flag("--background")
 let prepareFirst = flag("--prepare")
+let ringSeconds = value("--ring").map { given -> Int in
+    guard let seconds = Int(given), seconds >= 30 else { fail("--ring takes whole seconds, at least 30") }
+    return seconds
+}
+let failChunks = value("--fail-chunks").map { given -> Int in
+    guard let count = Int(given), count >= 0 else { fail("--fail-chunks takes a count") }
+    return count
+}
 var manualCuts: [Double]?
 if let given = value("--cut-at") {
     manualCuts = given.split(separator: ",").map { Double($0) ?? -1 }
@@ -201,9 +216,45 @@ var wholeTail: LiveTail?
     return tail
 }
 
+/// With `--ring`: the files fed into a ring of that size up to the clock.
+var ringReplay: LiveTailReplay?
+/// The tail a chunk or a press at `moment` reads: the ring fed up to then
+/// (`--ring`), else the whole files.
+@MainActor func ringTail(at moment: Double) throws -> LiveTail {
+    guard let ringSeconds else { return try whole() }
+    if ringReplay == nil { ringReplay = try LiveTailReplay(mic: micURL, system: systemURL, seconds: ringSeconds) }
+    try ringReplay!.advance(to: moment)
+    return ringReplay!.tail
+}
+
+/// `--fail-chunks`: the first chunks fail as in a Scribe outage.
+final class FailingFirst: LiveCheckTranscribing, @unchecked Sendable {
+    private let inner: any LiveCheckTranscribing
+    private let lock = NSLock()
+    private var left: Int
+
+    init(_ inner: any LiveCheckTranscribing, count: Int) {
+        self.inner = inner
+        left = count
+    }
+
+    func transcribe(_ snapshot: LiveTailSnapshot, keepFrom: Double) async throws -> LiveTailTranscript {
+        let fail = lock.withLock { () -> Bool in
+            defer { left = max(0, left - 1) }
+            return left > 0
+        }
+        if fail { throw URLError(.timedOut) }
+        return try await inner.transcribe(snapshot, keepFrom: keepFrom)
+    }
+}
+let chunkTranscriber: (any LiveCheckTranscribing)? = transcriber.map { scribe -> any LiveCheckTranscribing in
+    if let failChunks { return FailingFirst(scribe, count: failChunks) }
+    return scribe
+}
+
 @MainActor func source(at moment: Double) throws -> LiveCheckSession.Source {
     if let transcriber {
-        if backgroundPresses { return .tail(try whole(), transcriber, now: moment) }
+        if backgroundPresses { return .tail(try ringTail(at: moment), transcriber, now: moment) }
         let tail = try LiveTail.replay(mic: micURL, system: systemURL, seconds: settings.tailSeconds, through: moment)
         return .tail(tail, transcriber)
     }
@@ -212,13 +263,14 @@ var wholeTail: LiveTail?
 
 /// The session's background chunks from where they stopped up to `moment`,
 /// on a simulated clock: Scribe's own time is the only wait.
-func runChunks(_ session: LiveCheckSession, tail: LiveTail, transcriber: any LiveCheckTranscribing, through moment: Double, from start: Double) async -> Double {
+@MainActor func runChunks(_ session: LiveCheckSession, transcriber: any LiveCheckTranscribing, through moment: Double, from start: Double) async throws -> Double {
     var from = start
     while from <= moment {
-        let step = await session.backgroundStep(tail: tail, transcriber: transcriber, now: from)
+        let step = await session.backgroundStep(tail: try ringTail(at: from), transcriber: transcriber, now: from)
         if let chunk = step.chunk {
             print("chunk \(chunk.number)   : \(format(chunk.newFrom))–\(format(chunk.windowEnd)) s (audio from \(format(chunk.windowStart))), "
-                + "scribe \(chunk.transcriptionSeconds.map { format($0) + " s" } ?? "—"), \(chunk.outcome), text through \(chunk.heardThrough.map(format) ?? "—") s")
+                + "scribe \(chunk.transcriptionSeconds.map { format($0) + " s" } ?? "—"), \(chunk.outcome), text through \(chunk.heardThrough.map(format) ?? "—") s"
+                + (chunk.gapSeconds.map { ", gap \(format($0)) s before it" } ?? ""))
         }
         if step.wait > 0 { from += min(step.wait, LiveCheckChunking.tickSeconds) }
     }
@@ -255,9 +307,9 @@ if transcribeOnly {
 // MARK: - Chunks (design §11)
 
 if chunksMode {
-    guard let transcriber else { fail("--chunks needs audio") }
-    let tail = try whole()
+    guard let transcriber, let chunkTranscriber else { fail("--chunks needs audio") }
     let end = presses.last ?? fileSeconds
+    var tail = try whole()
     var boundaries: [Double] = []
     var heard: LiveCheckHeard
     if let manualCuts {
@@ -279,8 +331,11 @@ if chunksMode {
     } else {
         let session = LiveCheckSession(threadName: name, startedAt: Date(), meetingDir: recordDir)
         await session.enableBackgroundText()
-        _ = await runChunks(session, tail: tail, transcriber: transcriber, through: end, from: 0)
+        _ = try await runChunks(session, transcriber: chunkTranscriber, through: end, from: 0)
+        tail = try ringTail(at: end)
+        if let ringSeconds { print("ring      : \(ringSeconds) s, holds \(format(LiveCheckChunking.oldestHeld(now: end, ringSeconds: Double(ringSeconds))))–\(format(end)) s at the press") }
         heard = await session.heard ?? LiveCheckHeard()
+        for gap in heard.gaps { print("gap       : \(format(gap.from))–\(format(gap.to)) s (\(gap.cause.rawValue))") }
         boundaries = heard.words.isEmpty ? [] : [heard.through]
         if let record = recordDir {
             let log = LiveCheckRecordStore(meetingDir: record).load()
@@ -289,7 +344,7 @@ if chunksMode {
     }
 
     // The press: the remainder since the last chunk (new), the window (before).
-    let plan = LiveCheckLedger().plan(now: end, spanSeconds: Double(settings.windowSeconds), heardThrough: heard.through)
+    let plan = LiveCheckLedger().plan(now: end, oldestHeld: LiveCheckChunking.oldestHeld(now: end, ringSeconds: Double(tail.seconds)), heardThrough: heard.through)
     let remainder = tail.snapshot(from: plan.audioStart, to: end)
     let oldPlan = LiveCheckLedger().plan(now: end, windowSeconds: Double(settings.windowSeconds))
     let window = tail.snapshot(from: oldPlan.audioStart, to: end)
@@ -301,7 +356,7 @@ if chunksMode {
         let chunked = heard.words + new.words.filter { $0.start >= plan.keepFrom }
         print("text      : \(chunked.count) words from 00:00 in the chunks + the remainder")
         if compare {
-            let single = try await transcriber.transcribe(tail.snapshot(from: 0, to: end), keepFrom: 0)
+            let single = try await transcriber.transcribe(try whole().snapshot(from: 0, to: end), keepFrom: 0)
             print("one pass  : \(single.words.count) words, scribe \(format(single.seconds)) s")
             ChunkComparison.report(chunked: chunked, single: single.words, boundaries: boundaries + [plan.keepFrom])
         }
@@ -360,7 +415,7 @@ var chunkClock = 0.0
 if backgroundPresses, transcriber != nil { await session.enableBackgroundText() }
 for (index, moment) in presses.enumerated() {
     if backgroundPresses, let transcriber {
-        chunkClock = await runChunks(session, tail: try whole(), transcriber: transcriber, through: moment, from: chunkClock)
+        chunkClock = try await runChunks(session, transcriber: chunkTranscriber ?? transcriber, through: moment, from: chunkClock)
     }
     let started = ContinuousClock.now
     await session.setAppendedLine(index < asks.count ? LiveCheckLine(start: moment, speaker: .you, text: asks[index]) : nil)
