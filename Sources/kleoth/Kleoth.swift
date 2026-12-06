@@ -22,6 +22,7 @@ struct Kleoth: AsyncParsableCommand {
             List.self,
             Show.self,
             Search.self,
+            MCP.self,
         ]
     )
 }
