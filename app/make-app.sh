@@ -109,7 +109,7 @@ codesign -dv "$APP" 2>&1 | sed -n '1,2p' || true
 
 # The bundled tool must answer an MCP client: one server/discover over a pipe, on an empty folder.
 EMPTY="$(mktemp -d)"
-DISCOVER='{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
+DISCOVER='{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 if ! echo "$DISCOVER" | "$APP/Contents/Helpers/kleoth" mcp --dir "$EMPTY" 2>/dev/null | grep -q '"supportedVersions"'; then
     rmdir "$EMPTY"
     echo "error: Contents/Helpers/kleoth mcp did not answer server/discover" >&2

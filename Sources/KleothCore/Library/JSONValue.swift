@@ -52,10 +52,12 @@ public enum JSONValue: Sendable, Equatable, Codable {
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 self = .bool(number.boolValue)
-            } else if CFNumberIsFloatType(number) {
-                self = .double(number.doubleValue)
+            } else if !CFNumberIsFloatType(number), let exact = Int(exactly: number.int64Value),
+                      number.compare(NSNumber(value: exact)) == .orderedSame {
+                self = .int(exact)
             } else {
-                self = .int(number.intValue)
+                // A float, or an integer past Int (UInt64, a decimal): never a wrapped Int.
+                self = .double(number.doubleValue)
             }
         case let string as String:
             self = .string(string)

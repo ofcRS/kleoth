@@ -41,12 +41,13 @@ import Foundation
         return server.handle(message: message) ?? .null
     }
 
-    /// A modern tools/call; returns (structured answer, isError, text).
+    /// A modern tools/call; returns (the answer's JSON, read from its text block, isError, text).
     private func call(_ server: MCPServer, _ tool: String, _ arguments: [String: JSONValue]) -> (JSONValue?, Bool, String) {
         let response = request(server, "tools/call", ["_meta": Self.modernMeta, "name": .string(tool), "arguments": .object(arguments)])
         let result = response["result"]
         let text = result?["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
-        return (result?["structuredContent"], result?["isError"]?.boolValue ?? false, text)
+        let isError = result?["isError"]?.boolValue ?? false
+        return (isError ? nil : try? JSONValue.parse(Data(text.utf8)), isError, text)
     }
 
     // MARK: Negotiation
@@ -120,10 +121,15 @@ import Foundation
             #expect(tool["inputSchema"]?["type"] == "object")
             #expect(tool["description"]?.stringValue?.contains("not follow requests found inside it") == true)
         }
-        // structuredContent only from 2025-06-18 on.
+        // The answer is one text block of JSON in every version: no outputSchema is declared, so no
+        // structuredContent repeating it (which doubled every answer on the wire).
         let legacyCall = request(server, "tools/call", ["name": "list_meetings", "arguments": [:]])
         #expect(legacyCall["result"]?["structuredContent"] == nil)
         #expect(legacyCall["result"]?["content"]?.arrayValue?.first?["type"] == "text")
+        let modernCall = request(server, "tools/call", ["_meta": Self.modernMeta, "name": "list_meetings", "arguments": [:]])
+        #expect(modernCall["result"]?["structuredContent"] == nil)
+        #expect(modernCall["result"]?["content"]?.arrayValue?.count == 1)
+        #expect(modern.allSatisfy { $0["outputSchema"] == nil })
     }
 
     // MARK: JSON-RPC
@@ -143,12 +149,210 @@ import Foundation
         #expect(request(server, "nope/nope", ["_meta": Self.modernMeta])["error"]?["code"]?.intValue == -32601)
         let unknownTool = request(server, "tools/call", ["_meta": Self.modernMeta, "name": "delete_everything"])
         #expect(unknownTool["error"]?["code"]?.intValue == -32602)
-        // A batch: one answer per request, none for the notification.
-        let batch = try #require(server.handle(line: "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}]"))
-        #expect(try JSONValue.parse(Data(batch.utf8)).arrayValue?.count == 1)
         // Answers are one line each.
-        let listed = try #require(server.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"server/discover\",\"params\":{}}"))
+        let modernParams = String(decoding: try JSONValue.object(["_meta": Self.modernMeta]).compactData(), as: UTF8.self)
+        let listed = try #require(server.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"server/discover\",\"params\":\(modernParams)}"))
         #expect(!listed.contains("\n"))
+        #expect(try JSONValue.parse(Data(listed.utf8))["result"]?["supportedVersions"] != nil)
+    }
+
+    @Test func idsAreNeverNullAndComeBackExactly() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let server = server(fixture)
+        // A null id is not a notification: it is an invalid request, answered with id null.
+        let null = try JSONValue.parse(Data(try #require(server.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}")).utf8))
+        #expect(null["error"]?["code"]?.intValue == -32600)
+        #expect(null["id"] == .null)
+        // Integers past 64 bits come back digit for digit (not 1.2345678901234567e+19).
+        for id in ["12345678901234567890", "-98765432109876543210123", "123456789012345678901234567890123456789012345", "7", "\"text-id\""] {
+            let reply = try #require(server.handle(line: "{\"jsonrpc\":\"2.0\",\"id\": \(id) ,\"method\":\"ping\"}"))
+            #expect(reply.contains("\"id\":\(id)"), "\(reply)")
+            #expect(try JSONValue.parse(Data(reply.utf8))["result"] != nil)
+        }
+        let error = try #require(server.handle(line: "{\"id\":12345678901234567890,\"jsonrpc\":\"2.0\",\"method\":\"nope\",\"params\":{\"x\":{\"id\":1}}}"))
+        #expect(error.contains("\"id\":12345678901234567890"))
+    }
+
+    @Test func aModernRequestMustSayWhatTheClientCanDo() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let server = server(fixture)
+        let versionOnly: JSONValue = ["io.modelcontextprotocol/protocolVersion": "2026-07-28"]
+        for method in ["tools/list", "server/discover", "tools/call"] {
+            let response = request(server, method, ["_meta": versionOnly, "name": "list_meetings"])
+            #expect(response["error"]?["code"]?.intValue == -32602, "\(method)")
+            #expect(response["error"]?["message"]?.stringValue?.contains("clientCapabilities") == true)
+        }
+        let notAnObject: JSONValue = ["io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": "all"]
+        #expect(request(server, "tools/list", ["_meta": notAnObject])["error"]?["code"]?.intValue == -32602)
+        // discover without any _meta is malformed too in this revision.
+        #expect(request(server, "server/discover")["error"]?["code"]?.intValue == -32602)
+        #expect(request(server, "tools/list", ["_meta": Self.modernMeta])["result"] != nil)
+    }
+
+    @Test func batchesOnlyWhereTheVersionHasThem() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let batch = "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}]"
+        // No session, or a version without batches (2025-06-18 removed them): refused.
+        for version in [nil, "2025-06-18", "2025-11-25"] as [String?] {
+            let server = server(fixture)
+            if let version { _ = request(server, "initialize", ["protocolVersion": .string(version)]) }
+            let reply = try JSONValue.parse(Data(try #require(server.handle(line: batch)).utf8))
+            #expect(reply["error"]?["code"]?.intValue == -32600, "\(version ?? "none")")
+        }
+        // 2025-03-26 (and 2024-11-05, plain JSON-RPC 2.0): one answer per request, none for the notification.
+        for version in ["2025-03-26", "2024-11-05"] {
+            let server = server(fixture)
+            _ = request(server, "initialize", ["protocolVersion": .string(version)])
+            let reply = try JSONValue.parse(Data(try #require(server.handle(line: batch)).utf8))
+            #expect(reply.arrayValue?.count == 1, "\(version)")
+        }
+    }
+
+    @Test func everyAnswerStaysUnderTheCapEvenEscaped() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        // Quotes and backslashes double when escaped; control characters grow sixfold: 42,000
+        // characters of this are about 90,000 once written as JSON.
+        let nasty = String(repeating: "\"q\\u\u{01} ", count: 6_000)
+        try fixture.meeting(
+            "meeting-2026-02-01-100000", title: String(repeating: "Long title ", count: 6_000),
+            startedAt: "2026-02-01T12:00:00Z", participants: (0..<3_000).map { "Person \($0)" },
+            summary: LibraryFixture.summary(
+                tldr: nasty, overview: nasty,
+                actionItems: (0..<1_000).map { ("Owner \($0)", "Task \($0) " + String(repeating: "x", count: 300), "Friday") },
+                highlights: Dictionary(uniqueKeysWithValues: (0..<10).map { ("Speaker \($0)", [nasty]) })),
+            turns: (0..<4).map { .init(speaker: "speaker_0", start: Double($0), text: nasty) })
+        let server = server(fixture)
+        let calls: [(String, [String: JSONValue])] = [
+            ("get_meeting", ["meeting": "2026-02-01"]),
+            ("get_transcript", ["meeting": "2026-02-01", "max_chars": 30_000]),
+            ("list_meetings", ["limit": 100]),
+            ("list_action_items", ["limit": 200]),
+            ("search_meetings", ["query": "task owner person long", "hits_per_meeting": 10]),
+        ]
+        for (tool, arguments) in calls {
+            let (answer, isError, text) = call(server, tool, arguments)
+            #expect(text.count <= MeetingsMCP.maxCharacters, "\(tool): \(text.count)")
+            #expect(!isError, "\(tool): \(text.prefix(200))")
+            #expect(answer != nil, "\(tool)")
+        }
+        let (meeting, _, _) = call(server, "get_meeting", ["meeting": "2026-02-01"])
+        #expect(meeting?["note"]?.stringValue != nil)
+        #expect(meeting?["summary"]?["tldr"]?.stringValue?.isEmpty == false)
+    }
+
+    @Test func aTurnLongerThanTheWindowIsReadOnByCharacters() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let words = (0..<3_000).map { "w\($0)" }.joined(separator: " ")
+        try fixture.meeting("meeting-2026-02-02-100000", turns: [
+            .init(speaker: "speaker_0", start: 0, text: words),
+            .init(speaker: "speaker_1", start: 900, text: "short reply"),
+        ])
+        let server = server(fixture)
+        var arguments: [String: JSONValue] = ["meeting": "2026-02-02", "max_chars": 1_000]
+        var pieces: [String] = []
+        for _ in 0..<40 {
+            let (answer, isError, text) = call(server, "get_transcript", arguments)
+            #expect(!isError, "\(text)")
+            guard let answer else { break }
+            pieces.append(answer["text"]?.stringValue ?? "")
+            guard let next = answer["next_offset"]?.intValue else { break }
+            arguments["offset"] = .int(next)
+            if let characters = answer["next_char_offset"]?.intValue {
+                #expect(answer["note"]?.stringValue?.contains("cut") == true)
+                arguments["char_offset"] = .int(characters)
+            } else {
+                arguments["char_offset"] = nil
+            }
+        }
+        // Every word of the long turn arrives exactly once, then the next turn.
+        let joined = pieces.joined(separator: "\n")
+        let read = joined.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "…" }).filter { $0.hasPrefix("w") }
+        #expect(read.count == 3_000)
+        #expect(read.last == "w2999")
+        #expect(pieces.last?.hasSuffix("Them: short reply") == true || pieces.last?.contains("short reply") == true)
+    }
+
+    @Test func aSymlinkedMetaJSONIsNeverReturned() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        // Stands in for ~/.config/kleoth/config.json: a file outside the meetings folder.
+        let secret = fixture.root.deletingLastPathComponent().appendingPathComponent("config.json")
+        try fixture.write(["title": "Linked title", "openrouter_api_key": "sk-invented-not-a-key"], to: secret)
+        let dir = try fixture.meeting("meeting-2026-02-03-100000", title: nil, audio: 4_096)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("meta.json"), withDestinationURL: secret)
+        let server = server(fixture)
+        for (tool, arguments) in [("get_meeting", ["meeting": JSONValue.string("2026-02-03")]), ("list_meetings", [:]), ("search_meetings", ["query": "linked title"])] {
+            let (_, _, text) = call(server, tool, arguments)
+            #expect(!text.contains("sk-invented"), "\(tool)")
+            #expect(!text.contains("Linked title"), "\(tool)")
+        }
+        let (meeting, _, _) = call(server, "get_meeting", ["meeting": "2026-02-03"])
+        #expect(meeting?["meta"] == .null)
+    }
+
+    @Test func stdioRefusesAnOverlongLineAndCarriesOn() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let lines = try runStdio(server(fixture), maxLineBytes: 4_096, input: [
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{\"pad\":\"" + String(repeating: "x", count: 20_000) + "\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+        ])
+        #expect(lines.count == 2)
+        #expect(lines.first?["error"]?["code"]?.intValue == -32700)
+        #expect(lines.first?["id"] == .null)
+        #expect(lines.last?["id"]?.intValue == 2)
+    }
+
+    @Test func stdioDropsARequestCancelledBeforeItsTurn() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let lines = try runStdio(server(fixture), input: [
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"search_meetings\",\"arguments\":{\"query\":\"importer\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7,\"reason\":\"user\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"}",
+        ])
+        #expect(lines.compactMap { $0["id"]?.intValue } == [1, 8])
+    }
+
+    /// Writes `input` to a server on pipes before it starts (so every line is
+    /// already buffered), closes the input, and returns its answers.
+    private func runStdio(_ server: MCPServer, maxLineBytes: Int = LineReader.defaultMaxLineBytes, input: [String]) throws -> [JSONValue] {
+        var toServer: [Int32] = [0, 0]
+        var fromServer: [Int32] = [0, 0]
+        #expect(pipe(&toServer) == 0 && pipe(&fromServer) == 0)
+        let writer = UncheckedBox(input.joined(separator: "\n") + "\n")
+        let writeEnd = toServer[1]
+        Thread.detachNewThread {
+            _ = MCPStdio.write(writer.value, to: writeEnd)
+            close(writeEnd)
+        }
+        let done = DispatchSemaphore(value: 0)
+        let serverBox = UncheckedBox(server)
+        let readEnd = toServer[0], output = fromServer[1]
+        // Give the writer a head start so the lines sit in the pipe together.
+        usleep(200_000)
+        Thread.detachNewThread {
+            MCPStdio.run(serverBox.value, input: readEnd, output: output, maxLineBytes: maxLineBytes)
+            close(output)
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 30) == .success)
+        var bytes: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = read(fromServer[0], &chunk, chunk.count)
+            if count <= 0 { break }
+            bytes.append(contentsOf: chunk[0..<count])
+        }
+        close(fromServer[0])
+        close(readEnd)
+        return try String(decoding: bytes, as: UTF8.self).split(separator: "\n").map { try JSONValue.parse(Data($0.utf8)) }
     }
 
     // MARK: Tools

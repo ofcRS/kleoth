@@ -11,7 +11,7 @@ struct MCP: ParsableCommand {
         discussion: """
         Speaks the Model Context Protocol on stdin/stdout; an MCP client starts it, nobody types into it. \
         Tools: list_meetings, search_meetings, get_meeting, get_transcript, list_action_items. \
-        Claude Code: claude mcp add kleoth -- <path to kleoth> mcp
+        Claude Code: claude mcp add --scope user kleoth -- <path to kleoth> mcp
         """
     )
 

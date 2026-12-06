@@ -10,6 +10,12 @@ import Foundation
 /// - **legacy** (2025-11-25 and earlier): one `initialize` handshake picks the
 ///   version for the rest of the connection.
 ///
+/// JSON-RPC details (design §10): an id is a string or a number, never null
+/// (a null id is an Invalid Request, answered with id null); a numeric id
+/// goes back exactly as it was written, digit for digit, however long; a
+/// batch (a JSON array of messages) is taken only in a session that settled
+/// on 2025-03-26 or 2024-11-05 (2025-06-18 removed batches).
+///
 /// Not thread-safe: a transport feeds it one message at a time.
 public final class MCPServer {
     /// Every version this server speaks, newest first.
@@ -18,9 +24,12 @@ public final class MCPServer {
     public static let statelessVersions: Set<String> = ["2026-07-28"]
     /// What `initialize` answers when the client asks for a version this server lacks.
     public static let latestHandshakeVersion = "2025-11-25"
+    /// The versions whose sessions may send a JSON-RPC batch.
+    public static let batchVersions: Set<String> = ["2025-03-26", "2024-11-05"]
 
     enum MetaKey {
         static let protocolVersion = "io.modelcontextprotocol/protocolVersion"
+        static let clientCapabilities = "io.modelcontextprotocol/clientCapabilities"
         static let serverInfo = "io.modelcontextprotocol/serverInfo"
     }
 
@@ -50,23 +59,53 @@ public final class MCPServer {
 
     // MARK: Messages
 
-    /// Handles one line (one JSON-RPC message or, before 2025-06-18, a batch);
-    /// returns the line to send back, or nil when nothing is owed (a
-    /// notification, a response).
+    /// Handles one line (one JSON-RPC message or, in a 2025-03-26 or
+    /// 2024-11-05 session, a batch); returns the line to send back, or nil
+    /// when nothing is owed (a notification, a response).
     public func handle(line: String) -> String? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard let message = try? JSONValue.parse(Data(trimmed.utf8)) else {
+        let bytes = Array(trimmed.utf8)
+        guard let message = try? JSONValue.parse(Data(bytes)) else {
             return Self.error(id: .null, code: ErrorCode.parse, message: "Parse error: not JSON.").compactString()
         }
+        let rawIDs = RawJSONIDs.scan(bytes)
         if case .array(let batch) = message {
+            guard let sessionVersion, Self.batchVersions.contains(sessionVersion) else {
+                return Self.error(
+                    id: .null, code: ErrorCode.invalidRequest,
+                    message: "Batches are not part of this protocol version: send one message per line."
+                ).compactString()
+            }
             guard !batch.isEmpty else {
                 return Self.error(id: .null, code: ErrorCode.invalidRequest, message: "Empty batch.").compactString()
             }
-            let replies = batch.compactMap(handle(message:))
-            return replies.isEmpty ? nil : JSONValue.array(replies).compactString()
+            let replies = batch.enumerated().compactMap { index, element -> String? in
+                handle(message: element).map { Self.encode($0, rawID: index < rawIDs.count ? rawIDs[index] : nil) }
+            }
+            return replies.isEmpty ? nil : "[" + replies.joined(separator: ",") + "]"
         }
-        return handle(message: message)?.compactString()
+        return handle(message: message).map { Self.encode($0, rawID: rawIDs.first ?? nil) }
+    }
+
+    /// The id of the request on `line` (nil for a notification, a response,
+    /// a batch or anything unreadable), read without parsing the whole line.
+    public static func requestID(inLine line: String) -> JSONValue? {
+        let bytes = Array(line.utf8)
+        guard let first = bytes.first(where: { !RawJSONIDs.isSpace($0) }), first == UInt8(ascii: "{"),
+              let token = RawJSONIDs.scan(bytes).first ?? nil,
+              let id = try? JSONValue.parse(Data(token.utf8)), id != .null else { return nil }
+        return id
+    }
+
+    /// `reply` as one line, its id written exactly as the request wrote it.
+    static func encode(_ reply: JSONValue, rawID: String?) -> String {
+        guard let rawID, case .object(var object) = reply, let id = object["id"], RawJSONIDs.token(rawID, writes: id) else {
+            return reply.compactString()
+        }
+        object["id"] = nil
+        let rest = JSONValue.object(object).compactString() // `{"jsonrpc":…}`: never empty
+        return "{\"id\":\(rawID)," + rest.dropFirst()
     }
 
     /// One message: a request gets a response, anything else gets nothing
@@ -79,12 +118,11 @@ public final class MCPServer {
         guard let method = object["method"]?.stringValue else {
             // A response to us (we never ask), or garbage.
             if object["result"] != nil || object["error"] != nil { return nil }
-            return Self.error(id: id ?? .null, code: ErrorCode.invalidRequest, message: "No method.")
+            return Self.error(id: id.flatMap(Self.validID) ?? .null, code: ErrorCode.invalidRequest, message: "No method.")
         }
-        guard let id, id != .null else { return nil } // a notification: initialized, cancelled, …
-        switch id {
-        case .string, .int, .double: break
-        default: return Self.error(id: .null, code: ErrorCode.invalidRequest, message: "The id must be a string or a number.")
+        guard let id else { return nil } // a notification: initialized, cancelled, …
+        guard Self.validID(id) != nil else {
+            return Self.error(id: .null, code: ErrorCode.invalidRequest, message: "The id must be a string or a number (never null).")
         }
         let params = object["params"]?.objectValue ?? [:]
         do {
@@ -97,6 +135,14 @@ public final class MCPServer {
         }
     }
 
+    /// A string or a number; nil for anything else (null included).
+    static func validID(_ id: JSONValue) -> JSONValue? {
+        switch id {
+        case .string, .int, .double: return id
+        default: return nil
+        }
+    }
+
     struct Failure: Error {
         var code: Int
         var message: String
@@ -104,12 +150,19 @@ public final class MCPServer {
     }
 
     private func respond(method: String, params: [String: JSONValue]) throws -> [String: JSONValue] {
-        let requested = params["_meta"]?.objectValue?[MetaKey.protocolVersion]?.stringValue
+        let meta = params["_meta"]?.objectValue
+        let requested = meta?[MetaKey.protocolVersion]?.stringValue
         if let requested, !Self.supportedVersions.contains(requested) {
             throw Failure(
                 code: ErrorCode.unsupportedProtocolVersion,
                 message: "Unsupported protocol version",
                 data: ["supported": .array(Self.supportedVersions.map(JSONValue.string)), "requested": .string(requested)])
+        }
+        // A request in a stateless version says what the client can do, every time.
+        if let requested, Self.statelessVersions.contains(requested), meta?[MetaKey.clientCapabilities]?.objectValue == nil {
+            throw Failure(
+                code: ErrorCode.invalidParams,
+                message: "params._meta[\"\(MetaKey.clientCapabilities)\"] must be an object (empty if the client offers nothing).")
         }
 
         switch method {
@@ -118,7 +171,13 @@ public final class MCPServer {
         case "ping":
             return finish([:], version: requested ?? sessionVersion)
         case "server/discover":
-            return finish(discover(), version: requested ?? Self.supportedVersions[0], cacheable: true)
+            guard let requested else {
+                throw Failure(
+                    code: ErrorCode.invalidParams,
+                    message: "server/discover takes params._meta with \"\(MetaKey.protocolVersion)\" and \"\(MetaKey.clientCapabilities)\".",
+                    data: ["supported": .array(Self.supportedVersions.map(JSONValue.string))])
+            }
+            return finish(discover(), version: requested, cacheable: true)
         default:
             break
         }
@@ -221,17 +280,16 @@ public final class MCPServer {
         return Self.toolResult(outcome, version: version)
     }
 
-    /// A tool's answer: its JSON as text (every client reads that) and, from
-    /// 2025-06-18 on, as `structuredContent` too.
+    /// A tool's answer: its JSON as one text block, in every version. No
+    /// `outputSchema` is declared, so `structuredContent` is optional, and
+    /// sending it too would carry every answer twice (design §10).
     static func toolResult(_ outcome: MCPToolOutcome, version: String) -> [String: JSONValue] {
         switch outcome {
         case .success(let value):
-            var result: [String: JSONValue] = [
+            return [
                 "content": [["type": "text", "text": .string(value.compactString())]],
                 "isError": false,
             ]
-            if version >= "2025-06-18", case .object = value { result["structuredContent"] = value }
-            return result
         case .failure(let message):
             return ["content": [["type": "text", "text": .string(message)]], "isError": true]
         }
