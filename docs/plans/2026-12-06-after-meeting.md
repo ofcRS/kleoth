@@ -1,7 +1,7 @@
 # After a meeting: run a command, Reminders, a notes folder, a webhook — design
 
-Status: built on `feature/after-meeting` (2026-12-06, cut from `feature/meetings-mcp`), unreleased. Not yet used
-by eye or in a real meeting (§12).
+Status: built on `feature/after-meeting` (2026-12-06, cut from `feature/meetings-mcp`), unreleased; the review
+round's fixes are in (§14). Not yet used by eye or in a real meeting (§12).
 
 ## 1 The ask
 
@@ -16,9 +16,10 @@ Binding decisions (2026-12-06):
    when to retry (`AfterMeetingRetry`), what each action does with a meeting (`AfterMeetingCommand`,
    `AfterMeetingReminders`, `AfterMeetingNote`, `AfterMeetingWebhook`). `AfterMeetingEngine` runs one action
    once and records the outcome; the app (`AfterMeetingController`) queues and schedules; the CLI runs it headless.
-2. **The trigger is a written summary**, from every path: the pipeline after a recording or an import, "Fully
+2. **The trigger is a summary the app writes**: the pipeline after a recording or an import, "Fully
    transcribe", "Transcribe on device" (a rerun), and Summarize (`RecordingController.summarize`). These are the
-   four `CoverController.summaryWritten` call sites; the new hook sits beside each.
+   four `CoverController.summaryWritten` call sites; the new hook sits beside each. `kleoth summarize` and the
+   summarize-meeting skill trigger nothing (`kleoth actions run` does, by hand; §14 item 14).
 3. **Once per meeting per action.** An action runs automatically only for a meeting that has no record of it
    yet. A re-summarize runs nothing again; "Run again" on the meeting page (or `kleoth actions run`) does,
    by hand. Turning an action on does not run it on older meetings (the page offers "Run" for those).
@@ -60,8 +61,9 @@ Binding decisions (2026-12-06):
 ## 3 `actions.json`
 
 In the meeting folder, written atomically, one key per action that ever ran there. Snake_case keys, no
-acronyms, ISO 8601 dates. Never transcript or summary text; the action's own result line (a command's last
-output line, an HTTP status) and the note's file name are the only free text.
+acronyms, ISO 8601 dates. Never transcript or summary text; the action's own result line (a failed command's
+last output line or a failed webhook's reply line, scrubbed and bounded: §14 item 6; an HTTP status) and the
+note's file name are the only free text.
 
 ```json
 {
@@ -88,7 +90,8 @@ output line, an HTTP status) and the note's file name are the only free text.
       "note_file": "2026-12-06 Weekly sync.md",
       "note_hash": "sha256 hex of the bytes Kleoth wrote"
     },
-    "webhook": { "state": "pending", "attempts": 2, "next_attempt_at": "…", "last_error": "HTTP 503" }
+    "webhook": { "state": "pending", "attempts": 2, "next_attempt_at": "…", "last_error": "HTTP 503",
+                 "delivery_id": "a UUID per round" }
   }
 }
 ```
@@ -97,8 +100,10 @@ output line, an HTTP status) and the note's file name are the only free text.
 memory only. `item_key` = the first 16 hex of SHA-256 over the task text lower-cased with whitespace collapsed:
 a hash, not the text. A write replaces only its own action's entry: other actions' entries, unknown action ids
 and unknown top-level keys are kept (a newer Kleoth's actions survive an older one's write; unknown fields
-INSIDE an entry are not). An entry that does not decode is treated as absent and left on disk until that action
-is written again; a file that does not parse is treated as empty.
+INSIDE an entry are not). An entry that does not decode counts as RUN (no automatic start), is kept verbatim on
+every other write, and shows as failed; a Run Again replaces it, carrying its reminders and note fields (§14
+item 13). A file that does not parse is treated as empty. `dismissed_at` marks a failure the user dismissed.
+Every read-modify-write runs under `flock` on `.actions.lock`; an attempt holds `.actions-run.lock` (§14 item 12).
 
 ## 4 Retry table
 
@@ -143,11 +148,12 @@ Keys: `after_meeting_command` (`"true"` opt-in), `after_meeting_command_path`, `
   | `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `SSH_AUTH_SOCK` | passed through when set |
 
   Values are cleaned of control characters (an environment value cannot hold a NUL, and a title is one line).
-- **Exit status**: `0` = done (detail: the last non-empty output line, ≤ 200 chars); `75` (`EX_TEMPFAIL`) =
+- **Exit status**: `0` = done (detail `Exit 0`: nothing it printed is kept, §14 item 6); `75` (`EX_TEMPFAIL`) =
   transient, retried per §4; anything else (including death by a signal, which `Process` reports as the
-  signal's number) = failed. A timeout terminates it (SIGTERM, SIGKILL 2 s later; only the program itself, not
-  children it detached) and counts as transient. A missing or non-executable program fails at once. The error
-  line = the last non-empty line of stderr, else stdout, prefixed `Exit N: `, ≤ 300 characters.
+  signal's number) = failed. A timeout terminates its process group (SIGTERM, SIGKILL 2 s later: its children
+  too, §14 item 3) and counts as transient. A missing or non-executable program, or a relative path, fails at
+  once. The error line = the last non-empty line of stderr, else stdout, scrubbed, prefixed `Exit N: `, ≤ 160
+  characters. Output is kept to its last 64 KB per pipe.
 - **Test**: writes an invented sample meeting (`AfterMeetingSample`: "Sample meeting (Kleoth test)", two
   invented people, two action items, six transcript lines) into a fresh temporary folder, runs the command on
   it with `KLEOTH_TEST=1` and the configured timeout, shows the outcome line, and deletes the folder. It runs
@@ -243,12 +249,13 @@ Small enough to fit: one POST, the same retry rules. Keys: `after_meeting_webhoo
   `{"event":"summary.ready","version":1,"delivery":"<id>","meeting":{"id","title","date","started_at","duration_seconds","participants","language","transcript":"on-device|cloud","link"},"summary":{"title","tldr","overview","action_items":[{"owner","task","due"}],"per_speaker_highlights":[{"speaker","highlights"}]},"summary_markdown":"…","transcript_markdown":"…"}`
   — `transcript_markdown` only with the option; `summary_markdown` is the summary without the transcript; the
   duration comes from the audio file. No audio, no cost, no calendar ids, notes or addresses.
-- **Headers**: `X-Kleoth-Event: summary.ready`, `X-Kleoth-Delivery: <meeting id>.<round start, Unix s>` (the same
-  for every attempt of a round: receivers can drop a repeat), `X-Kleoth-Timestamp: <Unix s>`, and with a
+- **Headers**: `X-Kleoth-Event: summary.ready`, `X-Kleoth-Delivery: <UUID>` (made with the round, `delivery_id`
+  in `actions.json`: the same for every attempt of a round, so receivers can drop a repeat; new for Run Again), `X-Kleoth-Timestamp: <Unix s>`, and with a
   secret `X-Kleoth-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>`. Settings can generate a
   random 32-byte secret.
 - **Outcome**: 2xx = done ("HTTP 204"); 408, 425, 429, 5xx, a timeout (30 s) or a network error = transient;
-  any other status = failed ("HTTP 404"). Its own ephemeral session that never waits for connectivity (the
+  any other status = failed ("HTTP 404"). `Retry-After` can lengthen a retry's wait up to the table's last step;
+  the reply is read to 4 KB at most and a failure keeps one scrubbed line of it (≤ 80 characters). Its own ephemeral session that never waits for connectivity (the
   default transport would hang with no server: CLAUDE.md gotcha).
 
 ## 9 Surfaces
@@ -326,6 +333,16 @@ Small enough to fit: one POST, the same retry rules. Keys: `after_meeting_webhoo
    session); `KLEOTH_TEST` guard added to it for the Test button.
 7. A Sparkle update offered while a command runs installs only after it finishes.
 8. `kleoth actions status` / `run` / `test` on an invented folder.
+9. Protected folders (§14): pick a notes folder in `~/Documents` (or iCloud Drive) on a Mac where Kleoth has no
+   Files and Folders grant: either macOS asks, or the note fails at once naming the folder (never "isn't there",
+   never retried for 8 hours); allow it in System Settings, Run again → written. The example script with `DEST`
+   moved into Documents fails the same way ("Operation not permitted", exit 1); its default (`~/Kleoth Summaries`)
+   works without any grant.
+10. Quit Kleoth while a command (`sleep 600` in a script, with a child of its own) runs: both processes are gone
+    after the quit, `actions.json` shows the round pending, the next launch runs it again; quit during Test → no
+    `kleoth-after-meeting-test-*` folder left in `$TMPDIR`.
+11. Reminders with an Exchange (or another account that refuses new lists) as the default: the Kleoth list is
+    made in iCloud, else On My Mac.
 
 ## 13 Decisions
 
@@ -340,3 +357,77 @@ Small enough to fit: one POST, the same retry rules. Keys: `after_meeting_webhoo
 - **Webhook kept**: about 150 lines in Core with tests; the same engine and retry table.
 - **Settings page of its own**: Meetings is already eight sections long.
 - **No JSON on stdin** for the command: the files are there and the variables name them; stdin stays empty.
+
+## 14 Review round (2026-12-06)
+
+An independent review found the branch not mergeable. Each finding, what changed, and its pin (tests in
+`AfterMeetingReviewTests`, `ActionsCLITests`, `AfterMeetingSettingsTests`; red first for 1, 2, 4, 5, 7, 8, 10, 13,
+checked again by undoing each fix at once: every pinned test failed, then passed with the fixes back).
+
+1. **A timeout read as `Exit 15`** (MAJOR). When the child's exit won the race against the timeout task's throw,
+   the run returned status 15 → permanent. `ProcessBox` now sets `timedOut` before `terminate()` and the runner
+   throws `ProviderError.timedOut` whenever it is set, whoever wins. Pinned on real processes: 48 concurrent
+   `sleep 30` runs, and a test-only race window that lets the exit land first (red before).
+2. **No cap before running** (MAJOR). A round whose attempts never finished (a quit, a crash mid-run) ran forever.
+   A pending round already at 6 attempts is now failed without running: "Stopped after N attempts that did not
+   finish (did Kleoth quit or crash while it ran?)".
+3. **A timeout or a quit left the command running.** The child is its own process-group leader (Foundation does
+   it; probed on 26: pgid == pid); TERM and the 2 s KILL go to the group (`killpg`), so its children die too.
+   `applicationWillTerminate` calls `AfterMeetingController.shutdown()` synchronously: `ProcessGroupRegistry.stopAll`
+   (TERM, 0.5 s, KILL; no new run starts), the round stays pending (counted before it ran) for the next launch;
+   a Test's sample folder is deleted then, and any left over at launch.
+4. **Unbounded output.** `PipeCollector(limit:)` keeps draining and holds the last 64 KB per pipe
+   (`AfterMeetingCommand.outputLimit`; every after-meeting run goes through `AfterMeetingCommand.runner`).
+5. **`kleoth actions run` left a pending retry** the app would then run with ITS settings. The CLI runs with
+   `retries: false`: a transient is recorded failed "(… run it again by hand)" and still exits 75. (Simpler than
+   marking CLI rounds.)
+6. **Program and receiver text in `actions.json` and Settings.** A success keeps only `Exit 0` / `HTTP 2xx`. A
+   failure keeps one line: the last of stderr (else stdout) or of the first 4 KB of the reply, credentials
+   (`token=…`, `Bearer …`), 32+ character runs and addresses removed (`PersonalContextPrompt.scrubbed`), ≤ 160
+   characters for a command, ≤ 80 for a reply. Docs and both captions say so.
+7. **Webhook.** `Retry-After` (seconds or an HTTP date) lengthens the table's wait, never past its last step
+   (6 h). The reply is read through `CappedTransport` (`bytes(for:)`, stops at 4 KB and cancels). The delivery id
+   is a UUID made with the round (`delivery_id` in `actions.json`): constant across its retries, new for Run Again
+   (it was `<id>.<queued second>`: a Run Again in the same second reused it).
+8. **"Must be a full path" never fired**: `URL(fileURLWithPath:)` resolved a relative path against the cwd. Both the
+   command and the notes folder now validate the string after `~` expansion; a relative one is refused (Settings
+   shows the problem too).
+9. **Config layering.** `config.json` still shows through for a key the app never set (documented plainly in
+   `docs/after-meeting.md`). A key the app set wins, `"false"` and a cleared field included: the Keychain item drops
+   an empty string, so a cleared field is stored as `AfterMeetingSettings.clearedValue` (one space, read back empty).
+10. **Bare e-mail addresses.** Everything that leaves the Mac or lands in a note goes through
+    `AfterMeetingMeeting.shareable`: every address anywhere (participants, owners, speakers, summary and transcript
+    text) → its local part, as summaries do (`Summarizer.participantName`), and metadata limited to title, date,
+    start, participants, language and tier (no calendar notes, ids, attendees, cost or personal context). The
+    webhook's `transcript_markdown` is rendered from that, not read from `transcript.md`. Reminders' title and
+    notes too. Pinned by `personalContextStaysOnThisMac` (webhook body, note, reminder).
+11. **A mark that couldn't be cleared.** History marks only failures of actions that are on
+    (`failedActions(among:)`) and not dismissed; the meeting page has Dismiss (`dismissed_at`; the entry stays and
+    nothing restarts; a new round clears it).
+12. **Two processes on one meeting.** `.actions-run.lock` (`flock`, non-blocking) is held across an attempt: the
+    other process gets `runningElsewhere` (the app looks again in 60 s, the CLI says so and exits 75, before
+    making a round). Every read-modify-write of `actions.json` runs under `.actions.lock` (`flock`, blocking;
+    separate files because the atomic write replaces the inode). The final write merges: a round started
+    meanwhile is kept, with what this attempt made (reminders, note).
+13. **An undecodable entry counted as absent** (a newer Kleoth's state): the automatic start would repeat it.
+    "Has run" = the key is present; the entry is kept verbatim on every other write, shown as failed, and its
+    reminders, note file and hash are carried into a Run Again (no duplicate reminders).
+14. **"On every path"** was wrong: `kleoth summarize` and the summarize-meeting skill trigger nothing. The doc,
+    CHANGELOG and the controller's comment say the app's paths and point at `kleoth actions run`.
+15. **Protected folders.** `stat`/`access` EACCES/EPERM on the notes folder, and a write failing with them, is a
+    permanent failure naming the folder and System Settings → Files and Folders (was "isn't there", retried for 8 h).
+    The example script defaults to `~/Kleoth Summaries` and says why. §12 item 9.
+16. **Reminders.** The Kleoth list goes to the default list's account, else iCloud, else On My Mac, else a clear
+    failure. Before creating, `RemindersBackend.remindersMade(inList:link:)` finds reminders already carrying the
+    meeting's link (completed ones too): one made whose record write failed is adopted, not made again; a failed
+    record write now stops the round as transient instead of being ignored.
+17. **Hangs.** The note write runs on a GCD thread under `withDeadline` (60 s); the Reminders round under
+    `withDeadline` (120 s). Both give a transient.
+18. **Old meetings.** Documented: re-summarizing or fully transcribing an old meeting in the app runs, for the first
+    time, the actions turned on since.
+19. **An unreadable previous note** (iCloud-evicted, locked) was treated as gone and a `(2)` written. Now transient:
+    "Couldn't read …", and an evicted one (`.<name>.icloud` present) is asked to download first.
+
+Not verified here (no real Reminders on the build Mac, no UI scripting of the running app): the source fallback
+and the link search in `ReminderStore` against EventKit, the quit path in the real app, and every new surface by
+eye (Dismiss, the problem lines, the captions). §12 items 9–11.

@@ -10,10 +10,16 @@
 # Set the destination by editing DEST below. If it is on a disk that is not
 # mounted (an external drive, a network share), the script exits 75 and Kleoth
 # tries again later, for about 8 hours.
+#
+# The default is a folder in your home folder, not in Documents, Desktop or
+# iCloud Drive: macOS guards those, and a program Kleoth runs gets only the
+# access Kleoth has. There, `cp` fails with "Operation not permitted" (exit 1)
+# until Kleoth is allowed in System Settings → Privacy & Security → Files and
+# Folders.
 
 set -eu
 
-DEST="${HOME}/Documents/Kleoth Summaries"
+DEST="${HOME}/Kleoth Summaries"
 
 meeting_dir="${1:?Kleoth passes the meeting folder as the first argument}"
 

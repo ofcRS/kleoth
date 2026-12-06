@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1180 + 19 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1204 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -171,11 +171,16 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - After a meeting: `actions.json` in the meeting folder (`version` 1, `actions.<notes|reminders|webhook|command>` =
   `state` pending/done/failed, `trigger` automatic/by_hand, `attempts`, `queued_at`, `last_attempt_at`,
   `next_attempt_at`, `finished_at`, `last_error`, `detail`, `reminders` [`item_key` = 16 hex of SHA-256 of the task,
-  `reminder_id`], `note_file`, `note_hash`; never content; a write replaces only its own action's entry). Keys
+  `reminder_id`], `note_file`, `note_hash`, `delivery_id` (a UUID per webhook round), `dismissed_at`; never content —
+  `last_error` is a failure's last output/reply line, scrubbed (`AfterMeetingText.scrubbedLastLine`), success keeps
+  only the status; a write replaces only its own action's entry under `.actions.lock`, an entry it can't decode is kept
+  verbatim and counts as run; `.actions-run.lock` = the meeting's run lock, held across an attempt). Keys
   `after_meeting_{command,reminders,notes,webhook}` (`"true"` opt-in), `…_command_path`, `…_command_timeout_seconds`,
   `…_reminders_list` (an EKCalendar id), `…_reminders_everyone`, `…_notes_folder`, `…_notes_file_name`,
   `…_notes_transcript`, `…_webhook_url`, `…_webhook_transcript`, `…_webhook_secret` (a credential: Keychain item /
-  config.json, never printed or logged).
+  config.json, never printed or logged). The app's Keychain value wins for every key it ever set (`"false"` and a
+  cleared field = `AfterMeetingSettings.clearedValue`, a single space, included); config.json shows only for a key
+  never set in the app.
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
   account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
@@ -421,22 +426,38 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `summary.json`, no model-written memory); built off the main actor for all four app summary paths + the CLI;
   `localtranscribe` (the demo data) never builds one.
 - **After a meeting (2026-12-06, `feature/after-meeting`, design `docs/plans/2026-12-06-after-meeting.md`):** four
-  actions, each OPT-IN (`"true"`): notes folder, Reminders, webhook, command. Trigger = a summary written, on all four
-  app summary paths (beside `CoverController.summaryWritten`); automatic ONLY when the action has no entry in
-  `actions.json` yet (once per meeting; re-summarizing never resends; turning one on never back-fills); Run / Run Again
-  on the meeting page is the only rerun. `AfterMeetingController` = ONE serial worker (one meeting, one action at a
+  actions, each OPT-IN (`"true"`): notes folder, Reminders, webhook, command. Trigger = a summary written by the APP, on
+  its four summary paths (beside `CoverController.summaryWritten`; `kleoth summarize` and the skill trigger nothing:
+  `kleoth actions run`); automatic ONLY when the action has no entry in `actions.json` yet, readable or not (once per
+  meeting; re-summarizing never resends; turning one on never back-fills, but re-summarizing an OLD meeting runs the
+  actions turned on since); Run / Run Again on the meeting page (or `kleoth actions run`) is the only rerun. `AfterMeetingController` = ONE serial worker (one meeting, one action at a
   time; order notes → reminders → webhook → command), engine calls nonisolated off the main actor, never
   `enqueuePipelineJob`, never marks a meeting processing; Sparkle's relaunch waits (`UpdatePolicy.afterMeetingActions`).
   Retry: transient (exit 75, timeout, network, 408/425/429/5xx, folder missing) after 60 s, 5 min, 30 min, 2 h, 6 h;
-  attempt 6 or a permanent error = `failed` (History mark, meeting page, Settings' last result; no notifications).
-  Attempts counted on disk BEFORE the run; `next_attempt_at` wall-clock, rescanned at launch, on wake and every 30 s.
+  attempt 6 or a permanent error = `failed` (History mark only while the action is on and not dismissed, meeting page
+  with Dismiss, Settings' last result; no notifications). A webhook's `Retry-After` can lengthen a wait up to 6 h.
+  Attempts counted on disk BEFORE the run; a pending round already at 6 is failed WITHOUT running (attempts that never
+  finished); `next_attempt_at` wall-clock, rescanned at launch, on wake and every 30 s. The run lock makes a second
+  process skip the meeting (`runningElsewhere`: the app looks again in 60 s, the CLI exits 75). `kleoth actions run`
+  = `retries: false`: a transient is recorded `failed` ("run it again by hand"), exit 75, nothing left pending.
   Command: `Process` direct (no shell), `$1` = folder, cwd = folder, env = documented `KLEOTH_*` + a fixed PATH + a few
-  passthroughs (never Kleoth's settings or keys), default 120 s, Test = an invented sample in a temp folder with
-  `KLEOTH_TEST=1`. Notes: rewritten only if the file's SHA-256 is still Kleoth's `note_hash`, else `… (2).md`; names
-  sanitized, never a path outside the folder. Reminders: EventKit full access (no write-only level for reminders),
-  asked only by the Settings switch, never in demo mode or the CLI; items keyed by task hash, never updated or deleted.
+  passthroughs (never Kleoth's settings or keys), default 120 s, its own process group (Foundation makes the child a
+  group leader): a timeout and the app's quit (`applicationWillTerminate` → `AfterMeetingController.shutdown()`,
+  synchronous) `killpg` TERM then KILL; output capped to its last 64 KB per pipe; a timed-out run is ALWAYS
+  `.timedOut` (flag set before `terminate()`), never the exit status 15. Path must be absolute after `~` (never
+  resolved against the cwd). Test = an invented sample in a temp folder with `KLEOTH_TEST=1`, deleted on quit and
+  launch. Notes: rewritten only if the file's SHA-256 is still Kleoth's `note_hash`, else `… (2).md`; names
+  sanitized, never a path outside the folder; EACCES/EPERM on the folder = permanent, naming it (TCC on Documents,
+  Desktop, iCloud Drive); an unreadable or iCloud-evicted previous note = transient, never a `(2)`; the write runs on
+  a GCD thread under a 60 s `withDeadline`. Reminders: EventKit full access (no write-only level for reminders),
+  asked only by the Settings switch, never in demo mode or the CLI; items keyed by task hash, never updated or deleted;
+  the Kleoth list goes to the default list's account, else iCloud, else local; before creating, the list is searched
+  for reminders carrying the meeting's link (a lost record write adopts them); the round runs under a 120 s deadline.
   Webhook: https or loopback http, no redirects, HMAC-SHA256 over `"<ts>.<body>"`, secret in the Keychain item,
-  delivery id stable across retries, transcript only with its switch. `actions.json` never holds content.
+  delivery id = a UUID per round (stable across its retries, new for Run Again), reply read ≤ 4 KB, transcript only
+  with its switch. Everything that leaves or lands in a note goes through `AfterMeetingMeeting.shareable`: every
+  address → its local part (`Summarizer.participantName`), metadata = title/date/start/participants/language/tier
+  only (no calendar notes/ids/attendees, cost or personal context). `actions.json` never holds content.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -567,6 +588,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   rpath to it (`-rpath @executable_path` in Package.swift); the app uses `@executable_path/../Frameworks`.
 - The release hook (`.claude/settings.json`) reads the WHOLE Bash command text: a `gh release create` or
   `git tag v…` inside a quoted test string or `bun -e` gets the command blocked. Write such text with Edit.
+- `FoundationProcessRunner` (every caller: providers, covers, ssh, after-meeting) sends a timeout's TERM/KILL to the
+  child's whole process group (`killpg`; Foundation makes each child a group leader, probed on 26), so a CLI's own
+  children die with it; ssh's ControlPersist master daemonizes into its own session and survives. A timed-out run
+  is always `ProviderError.timedOut`, never the signal's exit status.
 
 ## Security (hard rules)
 - API keys are never printed or committed. `.env` and `config.json` are gitignored; inspect `.env`
@@ -677,6 +702,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   build's smoke test, the CLI headless on invented folders (exit 75 then done, env exact, note, a local webhook
   receiver checking the signature, the docs example). Not yet: anything by eye (Settings page, meeting page, History
   mark), EventKit and a real reminder (none made on the build Mac), the owner's send script, a real meeting, the
-  Sparkle hold and the link in a running app (design §12).
+  Sparkle hold and the link in a running app (design §12). Review round (design §14, 19 findings) fixed: timeout race,
+  cap before running, process-group kill + quit, output tail, CLI leaves no retry, scrubbed lines, Retry-After/UUID
+  delivery/4 KB reply, full paths, cleared-in-app sticks, no addresses or calendar text out, Dismiss, run/write locks,
+  undecodable = run, protected folders, Reminders fallback + adoption, deadlines, evicted notes. Verified by tests
+  (red first, then every fix undone at once → red) and both builds; not yet: ReminderStore against EventKit, the quit
+  path in the running app, the new surfaces by eye (design §12 items 9–11).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

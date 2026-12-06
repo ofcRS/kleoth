@@ -12,30 +12,41 @@ When a meeting's summary is ready, Kleoth can do four things with it, each with 
 
 ## When they run
 
-- Right after a summary is written, on every path: after a recording, after **Fully transcribe**,
-  after **Transcribe on device**, and after **Summarize**.
+- Right after the Kleoth app writes a summary: after a recording, after **Fully transcribe**, after
+  **Transcribe on device**, and after **Summarize**. A summary written outside the app (`kleoth
+  summarize`, the summarize-meeting skill in Claude Code) runs nothing: use `kleoth actions run`, or
+  **Run** on the meeting page, for that meeting.
 - **Once per meeting.** An action runs by itself only for a meeting it has never run for. Summarizing
   a meeting again does not send it again. **Run Again** on the meeting page does.
-- Turning an action on does not run it for older meetings. Open one and click **Run** to do that.
+- Turning an action on does not run it for older meetings. Open one and click **Run** to do that. But
+  summarizing or fully transcribing an older meeting in the app runs, for the first time, every action
+  you have turned on since.
 - In the background, one meeting and one action at a time. They never hold up a transcription, and an
-  update waits until a running action has finished.
+  update waits until a running action has finished. While `kleoth actions run` works on a meeting, the
+  app leaves it alone and looks again a minute later (and the other way round).
 
 ## When something fails
 
 A failure that may pass (no network, a server busy, a folder on a disk that is not mounted, a
-command that exits 75) is tried again: after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours.
-Waiting retries survive a quit and resume at the next launch. After the sixth attempt, or at once
-for a failure that waiting will not fix (a wrong path, no access, HTTP 404), the action is marked
-**failed**:
+command that exits 75) is tried again: after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours (a
+webhook's `Retry-After` can make one wait longer, up to 6 hours). Waiting retries survive a quit and
+resume at the next launch. Quitting Kleoth stops a running command (and whatever it started); that
+attempt is tried again at the next launch. After the sixth attempt (an attempt that never finished,
+because Kleoth quit or crashed, counts), or at once for a failure that waiting will not fix (a wrong
+path, no access, HTTP 404), the action is marked **failed**:
 
-- History shows a small mark on the meeting; its tooltip names the action.
-- The meeting page's **After this meeting** lists each action with what happened, the error line, and
-  **Run Again**.
+- History shows a small mark on the meeting while that action is on; its tooltip names the action.
+- The meeting page's **After this meeting** lists each action with what happened, the error line,
+  **Run Again**, and **Dismiss** for a failure you have dealt with (it stays listed, the mark goes).
 - Settings shows each action's last result.
 
 There are no notifications. Each meeting folder records its actions in `actions.json`: the state,
-attempts, times, the last error line, and the ids of what was made (reminders, the note's file name).
-Never summary or transcript text.
+attempts, times, the last error line, and the ids of what was made (reminders, the note's file name,
+a webhook's delivery id). Never summary or transcript text. The error line of a failed command is the
+last line it printed, and of a failed webhook one line of the reply: shortened, with e-mail addresses,
+long tokens and `key=value` secrets taken out. A command or webhook that succeeds keeps only that it
+did. Two empty files next to it, `.actions.lock` and `.actions-run.lock`, keep the app and `kleoth
+actions run` from working on one meeting at once.
 
 ## Notes folder
 
@@ -75,6 +86,13 @@ kleoth_meeting: "meeting-2026-01-15-100000"
   wrote. If you edited it, yours stays and the new note goes next to it as `… (2).md`. A file with the
   same name that Kleoth did not write is never touched either.
 - The `kleoth://meeting/…` link opens the meeting in Kleoth's History.
+- A participant known only by an e-mail address is named by the part before the `@`, here as in the
+  summary. The note never holds the calendar event's notes or ids, the cost, or your personal context.
+- **Pick a folder Kleoth may write in.** macOS guards Documents, Desktop, Downloads and iCloud Drive;
+  if it refuses Kleoth, the note fails at once and the error names the folder (allow Kleoth in System
+  Settings → Privacy & Security → Files and Folders, or pick another folder). A path in Settings or
+  `config.json` must be a full path (`~/…` is fine).
+- A note iCloud has moved off this Mac is downloaded and tried again later, never written next to.
 
 ## Reminders
 
@@ -83,9 +101,15 @@ kleoth_meeting: "meeting-2026-01-15-100000"
   in the meeting, "You" or "Me".
 - Each reminder: the task as its title; the meeting's title and date, the owner (when not you), the
   due text and a `kleoth://` link in its notes. A due date is set when the summary has a plain date.
-- **The list**: a list you pick, or a list called "Kleoth", made the first time it is needed.
+- **The list**: a list you pick, or a list called "Kleoth", made the first time it is needed: in the
+  account of your default list, else in iCloud, else On My Mac. If no account takes a new list, the
+  action fails and says so: make a list yourself and pick it.
 - **Each item once.** Kleoth remembers which items it added. Run Again adds only new or reworded items.
-  Kleoth never changes, completes or deletes a reminder: one you deleted stays deleted.
+  Kleoth never changes, completes or deletes a reminder: one you deleted stays deleted. If Kleoth could
+  not record a reminder it made, the next try finds it in the list (by its link) instead of adding it
+  again.
+- No e-mail address goes into a reminder: an owner known only by an address is named by the part
+  before the `@`.
 - Kleoth asks for access to Reminders when you turn this on. macOS has no "add only" access for
   reminders, so it is full access; Kleoth uses it to find its list and add reminders.
 - `kleoth actions run` (the command line) cannot add reminders: the access belongs to the app.
@@ -99,7 +123,7 @@ this Mac (`localhost`, `127.0.0.1`, `[::1]`). Redirects are not followed.
 {
   "event": "summary.ready",
   "version": 1,
-  "delivery": "meeting-2026-01-15-100000.1768471200",
+  "delivery": "5f0c8e1a-3b7d-4c2e-9a61-0d4e8b2f7c35",
   "meeting": {
     "id": "meeting-2026-01-15-100000",
     "title": "Weekly sync",
@@ -128,12 +152,18 @@ Headers:
 | Header | Value |
 |---|---|
 | `X-Kleoth-Event` | `summary.ready` |
-| `X-Kleoth-Delivery` | the same for every retry of one send: drop a repeat |
+| `X-Kleoth-Delivery` | a UUID, the same for every retry of one send (drop a repeat); Run Again is a new send with a new one |
 | `X-Kleoth-Timestamp` | Unix seconds when this attempt was sent |
 | `X-Kleoth-Signature` | `sha256=` + hex HMAC-SHA256 of `<timestamp>.<body>` with your signing secret (only when one is set) |
 
-Answer 2xx when you have it. 408, 425, 429 and 5xx (and no answer within 30 s) are tried again; any
-other status fails. Settings can generate a signing secret; it is kept in Kleoth's Keychain item.
+Answer 2xx when you have it. 408, 425, 429 and 5xx (and no answer within 30 s) are tried again, after
+your `Retry-After` when it asks for longer than Kleoth would wait (up to 6 hours); any other status
+fails. Kleoth reads at most 4 KB of your reply. Settings can generate a signing secret; it is kept in
+Kleoth's Keychain item.
+
+The body holds no e-mail address (a participant, owner or speaker known only by an address is named by
+the part before the `@`, in the transcript too), and never the calendar event's notes, ids or
+attendees, the cost, or your personal context.
 
 Checking the signature (Node or Bun):
 
@@ -179,13 +209,16 @@ Exit status:
 
 | Exit | Meaning |
 |---|---|
-| `0` | done; the last line it printed shows as the result |
+| `0` | done; nothing it printed is kept |
 | `75` | try again later (`EX_TEMPFAIL`): a host asleep, a disk not mounted |
-| anything else | failed; the last line of its error output (else its output) shows as the error |
+| anything else | failed; the last line of its error output (else its output) is kept as the error, shortened and scrubbed (see [When something fails](#when-something-fails)) |
 
-A command that runs past its timeout is stopped and tried again later. **Test** runs your program for
+A command that runs past its timeout is stopped, with everything it started (its process group), and
+tried again later. Kleoth keeps only the last 64 KB of what it prints. **Test** runs your program for
 real on an invented sample meeting in a temporary folder, with `KLEOTH_TEST=1`: a script that sends
 meetings somewhere should check that variable.
+
+The path must be a full path (`~/…` is fine); a relative one is refused, never looked up.
 
 A command can do anything you can, with any meeting. Only point it at a program you trust.
 
@@ -195,8 +228,10 @@ works as it is; add a `KLEOTH_TEST` check so **Test** doesn't send the sample.
 
 ## From the command line
 
-`kleoth` reads the same settings from `~/.config/kleoth/config.json` (`after_meeting_*` keys; the app
-keeps its own in its Keychain item).
+`kleoth` reads its settings from `~/.config/kleoth/config.json` (`after_meeting_*` keys). The app
+reads the same file, and its own Keychain item on top: a setting you have changed in the app wins
+there (turned off and cleared included), and one you never touched in the app shows `config.json`'s
+value. The command line never sees the app's settings.
 
 ```bash
 kleoth actions status                       # every meeting with actions; --failed, --json
@@ -206,8 +241,11 @@ kleoth actions run 2026-01-15 --action notes --notes-folder ~/Notes/Meetings
 kleoth actions test --command ~/bin/send-meeting   # the invented sample meeting, KLEOTH_TEST=1
 ```
 
-`run` exits 0 when done, 75 when an attempt is to be retried, 1 when one failed. It runs once and
-does not wait to retry; the app retries a waiting action when that action is on there.
+`run` runs each action once and leaves no retry behind (the app would retry it with the app's
+settings, not the ones you gave here): a failure worth retrying is recorded as failed, "run it again
+by hand", and exits 75. Exit status: 0 done, 75 worth running again later (or the app is working on
+that meeting right now), 1 failed. `kleoth summarize` does not run actions: follow it with `kleoth
+actions run`.
 
 `config.json` keys: `after_meeting_command` (`"true"`), `after_meeting_command_path`,
 `after_meeting_command_timeout_seconds`, `after_meeting_notes` (`"true"`), `after_meeting_notes_folder`,
