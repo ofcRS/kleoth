@@ -59,7 +59,6 @@ public final class MeetingSearchIndex: @unchecked Sendable {
         defer { refreshLock.unlock() }
         let began = Date()
         let fm = FileManager.default
-        try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         let os = ProcessInfo.processInfo.operatingSystemVersionString
 
         let folders = (try? fm.contentsOfDirectory(
@@ -96,6 +95,8 @@ public final class MeetingSearchIndex: @unchecked Sendable {
         // Rebuild what changed, on every core.
         let work = BuildWork(items: stale)
         if !stale.isEmpty {
+            // Made only when there is something to write: a folder with no meetings leaves no trace.
+            try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
             let total = stale.count
             let workers = max(1, min(total, ProcessInfo.processInfo.activeProcessorCount))
             DispatchQueue.concurrentPerform(iterations: workers) { _ in
