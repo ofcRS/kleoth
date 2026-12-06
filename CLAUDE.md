@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1031 + 11 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1050 + 11 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -75,9 +75,10 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   messages with fenced quoted data, `LiveCheckLedger`/`LiveCheckAnswer`, `LiveCheckMachine`, `LiveCheckRecordStore`,
   `PCMTailRing`, `LiveCheckChunking` + `LiveCheckHeard` = background chunks and the meeting's words,
   `LiveCheckPreparation` = when and how much to prepare), `Library/` (`MeetingLibrary` = list/resolve meeting folders,
-  tolerant; `MeetingReading`, `LibraryJSON` = the shapes `--json` and MCP share, `JSONValue`; `Search/` = `SearchText`
-  + `Lemmatizer`, `SearchQuery`, `SearchEntry` cache files, `MeetingSearchIndex` + `MeetingSearch`), `MCP/`
-  (`MCPServer` = JSON-RPC, both eras; `MeetingsMCP` = the five tools; `MCPStdio`).
+  tolerant; `MeetingFiles` = no-link reads + audio lengths; `MeetingReading`, `LibraryJSON` = the shapes `--json` and MCP
+  share, `JSONValue`; `Search/` = `SearchText` + `Lemmatizer`, `SearchQuery`, `SearchEntry` cache files,
+  `MeetingSearchIndex` + `MeetingSearch`), `MCP/` (`MCPServer` = JSON-RPC, both eras; `RawJSONIDs`; `MeetingsMCP` = the
+  five tools; `MCPStdio`).
 - `kleoth` CLI: `transcribe`, `summarize`, `rename`, `render`, `illustrate`, `list`, `show`, `search`, `mcp`. `KleothCoreTests`; `KleothCLITests`
   (`@testable import kleoth`: what a command sends and records).
 
@@ -99,7 +100,7 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   in front of the pill: dictation, screen recording, meetings), `Meetings/` (`MeetingCaptureTypes`,
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
-  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch` + `SettingsMeetingsMCPSection`, `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`, `Updates/UpdaterController`
+  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch` + `SettingsMeetingsMCPSection`, `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`, `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
   Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar over
   `SettingsPage`, `SettingsCoversSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
@@ -135,9 +136,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `replaced_text` (merges only) and `context_seconds`; the text around the caret is never stored.
 - Screen recordings: `~/Kleoth/screen-recordings/screen-<stamp>.mp4` + `<stem>.json` sidecar (words).
 - Search cache: `~/Library/Caches/dev.kleoth.app/search-v1/<sha256(folder path) 8 bytes>/<meeting folder>.idx`, one per
-  meeting, derived (fingerprint = size+mtime of meta/summary/transcript/speakers json + macOS version), pruned at the
-  next refresh, never the source of truth; a demo launch's goes in the temp folder. config.json `output_dir` = the
-  CLI's folder (the app's Keychain pick overlays it).
+  meeting, derived (fingerprint = size+mtime of meta/summary/transcript/speakers json + macOS version), folders 0700 +
+  `library.json` (root; other folders' caches pruned when the root is gone or 14 days unused), a meeting's file removed
+  on History's delete or at the next refresh, never the source of truth; a demo launch's goes in the temp folder.
+  config.json `output_dir` = the CLI's folder, read AND written (relative = from home; the app's Keychain pick overlays it).
 - Check that: `live-help.json` in the meeting folder (`threads` = every thread reached, never overwritten, + one entry
   per press, preparation and background chunk — `kind` `press`/`preparation`/`chunk`, absent = press: its `thread_id`,
   window, chars sent, Scribe and t3 seconds, cost, exit status, outcome, the answer, `adopted_thread`,
@@ -366,6 +368,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   The tool ships at `Kleoth.app/Contents/Helpers/kleoth` (not MacOS/: case clash), signed `dev.kleoth.cli`;
   make-app refuses a bundle whose tool doesn't answer `server/discover`. History keeps `loadRecentMeetings` (not
   swapped to `MeetingLibrary`: app state); its search adds full text (every word, any form) 250 ms after typing.
+  Review round (design §10): never through a link (`MeetingFiles`: `lstat`, `O_NOFOLLOW`); a 2026-07-28 request needs
+  `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
+  2025-03-26/2024-11-05 sessions; one text block, no `structuredContent`; the cap counts escapes; lines ≤ 8 MB;
+  duration from the audio file; cache format 2 (second base forms, `ё` tries); the app unquarantines its own helper
+  at launch (`BundledTool`); Settings copies `claude mcp add --scope user …`.
   Design: `docs/plans/2026-12-06-meetings-mcp.md`.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
@@ -590,6 +597,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - Unreleased (`feature/meetings-mcp`, 2026-12-06): `kleoth list/show/search/mcp`, History full-text search, the tool in
   the bundle + Settings → Meetings → Use in AI apps. Verified: tests, a scripted stdio client (both eras, every tool and
   error), counts/timings on the real library (190 meetings: cold 2.2 s, warm ≤ 0.12 s), `make-app.sh release` + smoke.
+  Review round fixed the same day (design §10; cold build at 1,000: 1.38 → 0.29 GB resident).
   Not yet: a real AI app (Claude Code/Desktop, Cursor), a quarantined DMG install, History search by eye (design §9).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

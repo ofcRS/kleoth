@@ -9,13 +9,12 @@ All notable changes to Kleoth are documented here. The format is based on
 ### Added
 
 - **Use your meetings in AI apps.** Claude Code, Claude Desktop, Cursor and other apps that speak MCP can now search and read your meetings through `kleoth mcp`: find meetings by any words, list them by date or person, read a summary with its action items, read the transcript around a moment, and list action items across meetings. It only reads and runs on your Mac; the AI app sends what it reads to its own model. The tool now ships inside Kleoth (`Kleoth.app/Contents/Helpers/kleoth`), and Settings → Meetings → Use in AI apps copies the command for Claude Code or the JSON for other apps.
-- **History searches inside meetings.** The search field in History now finds meetings by what was said and summarized, not only by title: words match in any form, in Russian and English, and each match shows the words around it, who said them and when. The search runs on your Mac and keeps a cache in `~/Library/Caches` that you can delete at any time.
+- **History searches inside meetings.** The search field in History now finds meetings by what was said and summarized, not only by title: words match in any form, in Russian and English, and each match shows the words around it, who said them and when. The search runs on your Mac and keeps a cache of your meetings' words in `~/Library/Caches/dev.kleoth.app/search-v1/`, readable by you only, that you can delete at any time: a meeting deleted in History leaves it at once, and a meetings folder's cache goes when the folder is gone or after 14 days unused.
 - **`kleoth list`, `kleoth show` and `kleoth search`** list your meetings, print one meeting's summary, transcript or metadata, and search them all from the terminal (`--json` for scripts).
 
 ### Changed
 
-- **`output_dir` in `~/.config/kleoth/config.json` now counts.** The `kleoth` tool reads your meetings from it (`--dir` overrides it), and so does the app until you pick a folder in Settings; the folder you pick in Settings still wins.
-
+- **`output_dir` in `~/.config/kleoth/config.json` now counts, for reading and for writing.** The `kleoth` tool reads your meetings from it (`--dir` overrides it), and the app both reads meetings from it and records new ones into it until you pick a folder in Settings; the folder you pick in Settings still wins. A relative `output_dir` is taken from your home folder (`Meetings` = `~/Meetings`), never from the folder a command runs in.
 ## [0.5.14] — 2026-12-04
 
 ### Changed
