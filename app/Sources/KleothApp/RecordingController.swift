@@ -173,7 +173,17 @@ public final class RecordingController: ObservableObject {
 
     /// Whether Kleoth has full calendar access, enabling meetings to be named
     /// from the overlapping calendar event. Opt-in (see `requestCalendarAccess`).
+    /// Always false on a demo launch.
     @Published public var calendarAuthorized: Bool = false
+
+    /// Calendar access never asked for (`.notDetermined`): the popover's
+    /// one-time suggestion and onboarding's row may ask. False on a demo launch.
+    @Published public private(set) var calendarAccessUndetermined: Bool = false
+
+    /// Today's next events for the popover's Up next (personal-context design
+    /// §1): in progress or later today, at most 3, meetings first. Empty
+    /// without access. Refreshed off the main actor by `refreshUpcomingEvents()`.
+    @Published private(set) var upcomingEvents: [CalendarLookup.Upcoming] = []
 
     /// Fractional progress (0…1) while the on-device transcription model is
     /// downloading at launch; `nil` when idle or already available.
@@ -223,6 +233,18 @@ public final class RecordingController: ObservableObject {
     /// The origin the "Before you record" window's start passes: that of the
     /// start it stands in for, `.menu` when there is none.
     var consentWindowOrigin: MeetingStartOrigin { consentRefusedOrigin ?? .menu }
+
+    /// The calendar event the in-progress recording was started for (an Up
+    /// next row's Record): `stop()` pins it in the calendar lookup, so the
+    /// meeting gets that event even when it was started early.
+    private var activeRecordingEvent: CalendarEventKey?
+
+    /// The event of the start `start()` last refused for consent, with
+    /// `consentRefusedOrigin`: the "Before you record" window's start carries it.
+    private var consentRefusedEvent: CalendarEventKey?
+
+    /// The event the "Before you record" window's start passes.
+    var consentWindowEvent: CalendarEventKey? { consentRefusedEvent }
 
     /// The meeting's app / service / window title / mic seconds for a
     /// (startedAt, stoppedAt) span — set by `MeetingDetectionController`;
@@ -355,7 +377,7 @@ public final class RecordingController: ObservableObject {
         loadRecentMeetings()
         startWatchingOutputDir()
         Task { await refreshProviderStatus() }
-        self.calendarAuthorized = (EKEventStore.authorizationStatus(for: .event) == .fullAccess)
+        refreshCalendarStatus()
         Self.shared = self
         // Fetch the on-device transcription model in the background so a meeting
         // never waits on (or times out during) a ~600 MB first-run download.
@@ -388,23 +410,69 @@ public final class RecordingController: ObservableObject {
     // MARK: - Calendar auto-naming (opt-in)
 
     /// Requests full calendar access so meetings can be named from the calendar
-    /// event you're in. Triggered explicitly from Settings — never automatically.
+    /// event you're in. Only ever on the user's click — Settings, the
+    /// popover's suggestion, onboarding's Calendar row — never automatically,
+    /// and never on a demo launch (its copy has no calendar usage string).
     public func requestCalendarAccess() async {
+        guard !DemoMode.isOn else { return }
         let granted = (try? await EKEventStore().requestFullAccessToEvents()) ?? false
+        refreshCalendarStatus()
         calendarAuthorized = granted
         statusMessage = granted
             ? "Calendar access granted — meetings will be named from your events."
             : "Calendar access was not granted."
+        if granted { await refreshUpcomingEvents() }
+    }
+
+    /// Re-reads the calendar authorization (a class-level status read: no
+    /// store, no prompt) — at launch, when the popover opens and after a
+    /// request. Access can change in System Settings while Kleoth runs.
+    public func refreshCalendarStatus() {
+        guard !DemoMode.isOn else {
+            calendarAuthorized = false
+            calendarAccessUndetermined = false
+            return
+        }
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if calendarAuthorized != (status == .fullAccess) { calendarAuthorized = (status == .fullAccess) }
+        if calendarAccessUndetermined != (status == .notDetermined) { calendarAccessUndetermined = (status == .notDetermined) }
+        if !calendarAuthorized, !upcomingEvents.isEmpty { upcomingEvents = [] }
+    }
+
+    /// Calendar access was asked for and refused (or is restricted): Settings
+    /// offers System Settings instead of a request that can no longer prompt.
+    public var calendarAccessRefused: Bool { !DemoMode.isOn && !calendarAuthorized && !calendarAccessUndetermined }
+
+    /// Reloads `upcomingEvents` off the main actor (EventKit builds a store
+    /// and queries the rest of today). Empty without access.
+    public func refreshUpcomingEvents() async {
+        refreshCalendarStatus()
+        guard calendarAuthorized else { return }
+        let now = Date()
+        let events = await Task.detached(priority: .userInitiated) {
+            CalendarLookup.upcoming(from: now)
+        }.value
+        if events != upcomingEvents { upcomingEvents = events }
+    }
+
+    /// The personal-context block a pipeline run's summary carries: none
+    /// without a summary or a folder, else `AppConfig.personalContextBlock`
+    /// (nil with the switch off or nothing to send).
+    private func personalContextBlock(summarizing: Bool, meetingDir: URL?, metadata: MeetingMetadata) async -> PersonalContextBlock? {
+        guard summarizing, let meetingDir else { return nil }
+        return await AppConfig.personalContextBlock(meetingDir: meetingDir, metadata: metadata)
     }
 
     /// The calendar event a recording that started at `date` belongs to
     /// (`CalendarEventMatcher` through `CalendarLookup`; `serviceHint` = the
-    /// detected service, whose link in an event wins) — only with calendar
-    /// access already granted: no EventKit call at all otherwise, and never a
-    /// request.
-    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil) -> CalendarLookup.Info? {
+    /// detected service, whose link in an event wins; `pinned` = the event an
+    /// Up next row started it for, which wins while it still exists) — only
+    /// with calendar access already granted: no EventKit call at all
+    /// otherwise, and never a request.
+    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil,
+                                     pinned: CalendarEventKey? = nil) -> CalendarLookup.Info? {
         guard calendarAuthorized else { return nil }
-        return CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint)
+        return CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned)
     }
 
     // MARK: - Check that (live-check design §3.2–§3.3)
@@ -430,7 +498,8 @@ public final class RecordingController: ObservableObject {
         let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
         return LiveMeetingFacts(
             directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
-            calendar: calendar ? calendarMeetingInfo(at: startedAt, serviceHint: context.service) : nil
+            calendar: calendar
+                ? calendarMeetingInfo(at: startedAt, serviceHint: context.service, pinned: activeRecordingEvent) : nil
         )
     }
 
@@ -440,9 +509,9 @@ public final class RecordingController: ObservableObject {
     func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
         guard var facts = liveMeetingFacts(calendar: false) else { return nil }
         guard calendarAuthorized else { return facts }
-        let start = facts.startedAt, hint = facts.context.service
+        let start = facts.startedAt, hint = facts.context.service, pinned = activeRecordingEvent
         facts.calendar = await Task.detached(priority: .userInitiated) {
-            CalendarLookup.meetingInfo(at: start, serviceHint: hint)
+            CalendarLookup.meetingInfo(at: start, serviceHint: hint, pinned: pinned)
         }.value
         return facts
     }
@@ -587,6 +656,10 @@ public final class RecordingController: ObservableObject {
             meta.model = selection.model
             meta.summaryProvider = selection.provider.rawValue
 
+            // Personal context (design 2026-12-06): nil with the switch off.
+            let background = await AppConfig.personalContextBlock(meetingDir: dir, metadata: meta)
+            var summarizer = summarizer
+            summarizer.background = background?.text
             let (summary, summaryUSD) = try await summarizer.summarize(transcript: transcript, metadata: meta)
 
             // Adopt the model-generated title for auto-named meetings only (keep
@@ -617,6 +690,7 @@ public final class RecordingController: ObservableObject {
                 speakerMap: nil,
                 metadata: meta
             )
+            PersonalContext.recordSummary(background, metadata: meta, in: dir)
             contentRevision &+= 1
             CoverController.shared?.summaryWritten(in: dir)
             statusMessage = "Summarized \"\(meta.title)\"."
@@ -792,6 +866,17 @@ public final class RecordingController: ObservableObject {
         settings.autoTranscribe = enabled
     }
 
+    /// Persists the personal-context switch (design 2026-12-06; strict "true"
+    /// opt-in, "false" stored when turned off so config.json can't turn it
+    /// back on). Turning it on creates `context/me.md` from its template once
+    /// (never overwritten, never on a demo launch).
+    public func updatePersonalContext(_ enabled: Bool) {
+        guard !DemoMode.isOn else { return }
+        Keychain.set(enabled ? "true" : "false", Keychain.Account.personalContext)
+        settings.personalContext = enabled
+        if enabled { _ = try? PersonalContextFiles(outputDir: settings.outputDir).createProfileIfMissing() }
+    }
+
     // Meeting covers. None of these calls `providerSettingsChanged()`: the
     // scene step rides on the summary provider, and no cover setting changes
     // how that resolves. Each ends with `CoverController.settingsChanged()`,
@@ -876,9 +961,11 @@ public final class RecordingController: ObservableObject {
     /// `.menu` (the default), the hotkey / `kleoth://` / the intent
     /// `.shortcut`, the bridge `.pill` / `.offer`, the "Before you record"
     /// window the refused start's (`consentWindowOrigin`) — and `stop()`
-    /// writes it into the meeting's context.
+    /// writes it into the meeting's context. `event`: the calendar event an
+    /// Up next row's Record started it for (`.calendar`), pinned in `stop()`'s
+    /// lookup; nil for every other start.
     @discardableResult
-    public func start(origin: MeetingStartOrigin = .menu) async -> MeetingStartOutcome {
+    public func start(origin: MeetingStartOrigin = .menu, event: CalendarEventKey? = nil) async -> MeetingStartOutcome {
         // No `await` until `isRecording = true`: the consent window's double-click safety needs it.
         guard !isRecording else { return .alreadyRecording }
 
@@ -886,6 +973,7 @@ public final class RecordingController: ObservableObject {
             statusMessage = "Acknowledge the recording consent notice first."
             // The window this brings up starts on the asker's behalf.
             consentRefusedOrigin = origin
+            consentRefusedEvent = event
             consentRequest &+= 1
             return .needsConsent
         }
@@ -909,7 +997,9 @@ public final class RecordingController: ObservableObject {
             activeRecordingDir = dir
             activeRecordingStartedAt = since
             activeRecordingOrigin = origin
+            activeRecordingEvent = event
             consentRefusedOrigin = nil
+            consentRefusedEvent = nil
             recordingSince = since
             isRecording = true
             statusMessage = "Recording…"
@@ -953,6 +1043,8 @@ public final class RecordingController: ObservableObject {
         // (pre-flight I-10). The origin is this controller's own.
         var context = meetingContextProvider?(startedAt, stoppedAt) ?? MeetingContext()
         context.startedFrom = activeRecordingOrigin.rawValue
+        let pinnedEvent = activeRecordingEvent
+        activeRecordingEvent = nil
 
         guard let recorder = recorderBox as? Recorder, let dir = activeRecordingDir else {
             statusMessage = "No active recording to stop."
@@ -1030,13 +1122,21 @@ public final class RecordingController: ObservableObject {
         // mid-recording would cache a partial duration (`durationCache`). The
         // list keys "processed" on `transcript.json`, so this row stays
         // Untranscribed. One calendar lookup names the meeting and fills the
-        // context's calendar fields.
-        let calendar = calendarMeetingInfo(at: startedAt, serviceHint: context.service)
+        // context's calendar fields (an Up next start pins its event).
+        let calendar = calendarMeetingInfo(at: startedAt, serviceHint: context.service, pinned: pinnedEvent)
         if let calendar {
             context.calendarTitle = calendar.title
             context.calendarStart = Self.isoDateTime(calendar.start)
             context.calendarEnd = Self.isoDateTime(calendar.end)
             context.calendarOtherAttendees = calendar.otherAttendees
+            // The event's facts (personal-context design §2.1): local keys and
+            // what a summary with personal context may quote.
+            context.calendarEventId = calendar.eventId
+            context.calendarSeriesKey = calendar.seriesKey
+            context.calendarName = calendar.calendarName
+            context.calendarAttendees = calendar.attendees.isEmpty ? nil : calendar.attendees
+            context.calendarOrganizer = calendar.organizer
+            context.calendarNotes = MeetingContext.storedNotes(calendar.notes)
         }
         let title = calendar?.title ?? MeetingNaming.placeholderTitle(service: context.service, startedAt: startedAt)
         let participants = calendar?.participants ?? []
@@ -1502,13 +1602,17 @@ public final class RecordingController: ObservableObject {
             statusMessage = canSummarize ? "Transcribing and summarizing…" : "Transcribing…"
         }
 
+        // Personal context (design 2026-12-06): only for a summary; nil with the switch off.
+        let background = await personalContextBlock(summarizing: canSummarize, meetingDir: meetingDir, metadata: metadata)
+
         do {
             let result = try await pipeline.run(
                 audioFile: audioFile,
                 metadata: metadata,
                 options: options,
                 summarize: canSummarize,
-                meetingDir: meetingDir
+                meetingDir: meetingDir,
+                personalContext: background
             )
 
             // Re-scan from disk so the saved meeting (with its real startedAt)
@@ -1696,13 +1800,17 @@ public final class RecordingController: ObservableObject {
             }
         }
 
+        // Personal context (design 2026-12-06): only for a summary; nil with the switch off.
+        let background = await personalContextBlock(summarizing: canSummarize, meetingDir: dir, metadata: metadata)
+
         do {
             let result = try await pipeline.run(
                 audioFile: audio,
                 metadata: metadata,
                 options: options,
                 summarize: canSummarize,
-                meetingDir: dir
+                meetingDir: dir,
+                personalContext: background
             )
             // Only now that the rerun succeeded is a stale cloud archive truly
             // superseded (deleting it up front would destroy the sole copy of a
@@ -1872,6 +1980,8 @@ public final class RecordingController: ObservableObject {
         }
 
         let pipeline = MeetingPipeline(transcriber: transcriber, summarizer: summarizer, store: store)
+        // Personal context (design 2026-12-06): only for a summary; nil with the switch off.
+        let background = await personalContextBlock(summarizing: canSummarize, meetingDir: dir, metadata: metadata)
 
         do {
             let result = try await pipeline.run(
@@ -1879,7 +1989,8 @@ public final class RecordingController: ObservableObject {
                 metadata: metadata,
                 options: ScribeOptions(),
                 summarize: canSummarize,
-                meetingDir: dir
+                meetingDir: dir,
+                personalContext: background
             )
             // Only now that the rerun succeeded is a stale local archive truly
             // superseded (deleting it up front would destroy the only other

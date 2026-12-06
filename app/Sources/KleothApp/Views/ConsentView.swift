@@ -143,7 +143,7 @@ struct ConsentView: View {
         startFailure = nil
         controller.acknowledgeConsent()
         Task {
-            await controller.start(origin: controller.consentWindowOrigin)
+            await controller.start(origin: controller.consentWindowOrigin, event: controller.consentWindowEvent)
             if !controller.isRecording {
                 startFailure = controller.statusMessage
             }

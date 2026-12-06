@@ -38,9 +38,9 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Kleoth records system audio (the other participants) to transcribe your meetings locally.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Kleoth reads your calendar to name meetings from the event you're in. This is optional.</string>
+	<string>Kleoth reads your calendar to name each meeting from the event you're in and to show today's next calls in the menu. The event's people and notes are saved with the meeting on this Mac. This is optional.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Kleoth reads your calendar to name meetings from the event you're in. This is optional.</string>
+	<string>Kleoth reads your calendar to name each meeting from the event you're in and to show today's next calls in the menu. The event's people and notes are saved with the meeting on this Mac. This is optional.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

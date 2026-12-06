@@ -30,6 +30,11 @@ struct MenuView: View {
     @State private var copiedLastPath = false
     @State private var copiedResetTask: Task<Void, Never>?
 
+    /// The calendar suggestion was answered (Enable or Not now): it never
+    /// shows again (personal-context design §1).
+    @AppStorage(Self.calendarSuggestionKey) private var calendarSuggestionDismissed = false
+    static let calendarSuggestionKey = "dev.kleoth.calendar.suggestionDismissed"
+
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
             header
@@ -57,6 +62,14 @@ struct MenuView: View {
                 pillHiddenNotice(until: until)
             }
 
+            if showsCalendarSuggestion {
+                calendarSuggestion
+            }
+
+            if !controller.isRecording && !controller.upcomingEvents.isEmpty {
+                upNextSection
+            }
+
             recentSection
 
             versionRow
@@ -68,7 +81,80 @@ struct MenuView: View {
         // the footer needs more room below than the sides to read as balanced.
         .padding(.bottom, KleothMetrics.spacingXL)
         .frame(width: 340)
-        .onAppear { controller.loadRecentMeetings() }
+        .onAppear {
+            controller.loadRecentMeetings()
+            // Access can change in System Settings while Kleoth runs; the list
+            // loads off the main actor and is empty without access.
+            Task { await controller.refreshUpcomingEvents() }
+        }
+    }
+
+    // MARK: - Calendar
+
+    /// One card while calendar access was never asked for, the consent notice
+    /// is answered and the card was never dismissed. Never on a demo launch.
+    private var showsCalendarSuggestion: Bool {
+        !DemoMode.isOn && controller.consentAcknowledged && controller.calendarAccessUndetermined
+            && !calendarSuggestionDismissed
+    }
+
+    private var calendarSuggestion: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            Label("Name meetings from your calendar", systemImage: "calendar")
+                .font(.callout.weight(.medium))
+            Text("A meeting takes its event's title and people, and today's next calls show here, ready to record. macOS asks once.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: KleothMetrics.spacingS) {
+                Spacer(minLength: 0)
+                Button("Not now") { calendarSuggestionDismissed = true }
+                Button("Enable") {
+                    calendarSuggestionDismissed = true
+                    Task { await controller.requestCalendarAccess() }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kleothCard(padding: KleothMetrics.spacingM)
+    }
+
+    /// Today's next events (`RecordingController.upcomingEvents`): time, title
+    /// and Record, which starts a meeting for that event. Nothing starts on
+    /// its own; a fresh consent still goes through "Before you record".
+    private var upNextSection: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            KleothSectionHeader("Up next", systemImage: "calendar")
+            VStack(spacing: 0) {
+                let events = controller.upcomingEvents
+                ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        Text(event.isRunning(at: Date()) ? "Now" : event.start.formatted(date: .omitted, time: .shortened))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(event.isRunning(at: Date()) ? KleothPalette.recordingTint : .secondary)
+                            .frame(width: 58, alignment: .leading)
+                        Text(event.title)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: KleothMetrics.spacingS)
+                        Button("Record") {
+                            Task { await controller.start(origin: .calendar, event: event.key) }
+                        }
+                        .controlSize(.small)
+                        .help("Start recording now; the meeting takes this event's title and people")
+                    }
+                    .padding(.horizontal, KleothMetrics.spacingS)
+                    .padding(.vertical, KleothMetrics.spacingXS + 2)
+                    if index < events.count - 1 {
+                        Divider().padding(.leading, KleothMetrics.spacingM)
+                    }
+                }
+            }
+            .kleothCard(padding: KleothMetrics.spacingXS)
+        }
     }
 
     // MARK: - Header

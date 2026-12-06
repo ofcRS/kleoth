@@ -99,6 +99,9 @@ public enum Keychain {
         public static let meetingDetection = "meeting_detection"
         /// JSON object string, source key → name (`MeetingDetectionIgnored`). New key: NOT in `legacyAccounts`.
         public static let meetingDetectionIgnored = "meeting_detection_ignored"
+        /// "true" (strict) sends personal context with each summary
+        /// (`Settings.personalContextKey`). New key: NOT in `legacyAccounts`.
+        public static let personalContext = "personal_context"
     }
 
     /// Every legacy per-value account, for the one-time migration.
