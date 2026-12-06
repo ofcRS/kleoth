@@ -788,7 +788,7 @@ struct SettingsView: View {
         } header: {
             Text("Calendar")
         } footer: {
-            captionFooter("A recording started during a calendar event — or from Up next in the menu — takes the event's title, and its meta.json keeps the event's people (names, e-mail addresses, replies), organizer, calendar and notes, on this Mac. Up next lists today's next calls. The calendar is read only on this Mac; with personal context on, the people's names and the event's notes also go with the summary.")
+            captionFooter("A recording started during a calendar event — or from Up next in the menu — takes the event's title, and its meta.json keeps the event's people (names, e-mail addresses, replies), organizer, calendar and notes, on this Mac. Up next lists today's next calls. The calendar is read only on this Mac. Every summary request names the meeting and its people (the Participants line, as names); with personal context on, the event's notes and what Kleoth knows about those people go too. An event only on a calendar shared with you keeps its title, never its people or notes.")
         }
         .onAppear { controller.refreshCalendarStatus() }
     }

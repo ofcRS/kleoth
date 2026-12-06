@@ -124,7 +124,11 @@ struct ConsentView: View {
         // A titled window like History and Settings: a regular, ⌘-Tab-able app
         // while it is open, back to a pure menu-bar agent once it closes.
         .onAppear { AppActivation.shared.windowOpened() }
-        .onDisappear { AppActivation.shared.windowClosed() }
+        .onDisappear {
+            AppActivation.shared.windowClosed()
+            // The refused start's Up next event does not outlive its window.
+            controller.consentWindowClosed()
+        }
         // Close on the recording actually running, never on the click, so a
         // failed start stays visible here. A start from anywhere counts (the
         // popover's too): once a meeting records, there is nothing left to ask.

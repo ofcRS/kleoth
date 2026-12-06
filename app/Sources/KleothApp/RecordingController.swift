@@ -246,6 +246,14 @@ public final class RecordingController: ObservableObject {
     /// The event the "Before you record" window's start passes.
     var consentWindowEvent: CalendarEventKey? { consentRefusedEvent }
 
+    /// The "Before you record" window closed (review round item 4): the
+    /// refused start's event goes with it, so a later start from that window
+    /// (or anywhere) pins nothing it didn't ask for. The origin stays: it only
+    /// says who asked.
+    func consentWindowClosed() {
+        consentRefusedEvent = nil
+    }
+
     /// The meeting's app / service / window title / mic seconds for a
     /// (startedAt, stoppedAt) span — set by `MeetingDetectionController`;
     /// `stop()` reads it synchronously, before the detector hears the meeting
@@ -443,15 +451,12 @@ public final class RecordingController: ObservableObject {
     /// offers System Settings instead of a request that can no longer prompt.
     public var calendarAccessRefused: Bool { !DemoMode.isOn && !calendarAuthorized && !calendarAccessUndetermined }
 
-    /// Reloads `upcomingEvents` off the main actor (EventKit builds a store
-    /// and queries the rest of today). Empty without access.
+    /// Reloads `upcomingEvents` off the main actor (the rest of today, read
+    /// from the app's one store on its queue). Empty without access.
     public func refreshUpcomingEvents() async {
         refreshCalendarStatus()
         guard calendarAuthorized else { return }
-        let now = Date()
-        let events = await Task.detached(priority: .userInitiated) {
-            CalendarLookup.upcoming(from: now)
-        }.value
+        let events = await CalendarLookup.upcoming(from: Date())
         if events != upcomingEvents { upcomingEvents = events }
     }
 
@@ -463,16 +468,17 @@ public final class RecordingController: ObservableObject {
         return await AppConfig.personalContextBlock(meetingDir: meetingDir, metadata: metadata)
     }
 
-    /// The calendar event a recording that started at `date` belongs to
-    /// (`CalendarEventMatcher` through `CalendarLookup`; `serviceHint` = the
-    /// detected service, whose link in an event wins; `pinned` = the event an
-    /// Up next row started it for, which wins while it still exists) — only
-    /// with calendar access already granted: no EventKit call at all
-    /// otherwise, and never a request.
-    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil,
-                                     pinned: CalendarEventKey? = nil) -> CalendarLookup.Info? {
+    /// The calendar event a recording that ran from `date` to `recordingEnd`
+    /// belongs to (`CalendarEventMatcher` through `CalendarLookup`;
+    /// `serviceHint` = the detected service, whose link in an event wins;
+    /// `pinned` = the event an Up next row started it for, which wins while
+    /// it is near the recording) — only with calendar access already granted:
+    /// no EventKit call at all otherwise, and never a request. Read off the
+    /// main actor, from the app's one store (review round item 12).
+    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil, pinned: CalendarEventKey? = nil,
+                                     recordingEnd: Date? = nil) async -> CalendarLookup.Info? {
         guard calendarAuthorized else { return nil }
-        return CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned)
+        return await CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
     }
 
     // MARK: - Check that (live-check design §3.2–§3.3)
@@ -488,31 +494,38 @@ public final class RecordingController: ObservableObject {
         var calendar: CalendarLookup.Info?
     }
 
+    /// The recording meeting's calendar event as last looked up
+    /// (`liveMeetingFactsLookingUpCalendar`), for that folder only.
+    private var activeRecordingCalendar: (directory: URL, info: CalendarLookup.Info?)?
+
     /// nil when no meeting records. `tail` is nil when the meeting started
-    /// with the feature off. `calendar` false: no EventKit query (`calendar` nil).
-    func liveMeetingFacts(calendar: Bool = true) -> LiveMeetingFacts? {
+    /// with the feature off. `calendar` is the event as last looked up for
+    /// this meeting (`liveMeetingFactsLookingUpCalendar`, at Check that's
+    /// setup and preparation); this call reads no calendar itself, so a press
+    /// never waits on EventKit on the main thread (review round item 12).
+    func liveMeetingFacts() -> LiveMeetingFacts? {
         guard isRecording, #available(macOS 14.4, *),
               let recorder = recorderBox as? Recorder,
               let directory = activeRecordingDir, let startedAt = activeRecordingStartedAt
         else { return nil }
         let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
-        return LiveMeetingFacts(
-            directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
-            calendar: calendar
-                ? calendarMeetingInfo(at: startedAt, serviceHint: context.service, pinned: activeRecordingEvent) : nil
-        )
+        let calendar = activeRecordingCalendar.flatMap { $0.directory == directory ? $0.info : nil }
+        return LiveMeetingFacts(directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
+                                calendar: calendar)
     }
 
-    /// ``liveMeetingFacts(calendar:)`` with the calendar event looked up off
-    /// the main actor (EventKit builds a store and queries it): Check that's
-    /// setup at a meeting's start.
+    /// ``liveMeetingFacts()`` with the calendar event looked up now, off the
+    /// main actor, and kept for the presses that follow: Check that's setup
+    /// at a meeting's start and its preparation.
     func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
-        guard var facts = liveMeetingFacts(calendar: false) else { return nil }
+        guard var facts = liveMeetingFacts() else { return nil }
         guard calendarAuthorized else { return facts }
-        let start = facts.startedAt, hint = facts.context.service, pinned = activeRecordingEvent
-        facts.calendar = await Task.detached(priority: .userInitiated) {
-            CalendarLookup.meetingInfo(at: start, serviceHint: hint, pinned: pinned)
-        }.value
+        facts.calendar = await calendarMeetingInfo(at: facts.startedAt, serviceHint: facts.context.service,
+                                                   pinned: activeRecordingEvent, recordingEnd: Date())
+        // Kept only while the same meeting still records.
+        if isRecording, activeRecordingDir == facts.directory {
+            activeRecordingCalendar = (facts.directory, facts.calendar)
+        }
         return facts
     }
 
@@ -523,15 +536,17 @@ public final class RecordingController: ObservableObject {
     /// A deleted event simply keeps the placeholder title; a real
     /// (non-placeholder) title is never overwritten. `otherAttendees` goes
     /// with `participants` (the one-to-one rule), nil without an event.
+    /// `facts`: the whole lookup, which fills a stored context that has no
+    /// calendar fields (`MeetingContext.recovered`, review round item 6).
     private func recoveredCalendarNaming(
         title: String,
         startedAt: Date
-    ) -> (title: String, participants: [String], otherAttendees: Int?) {
+    ) async -> (title: String, participants: [String], otherAttendees: Int?, facts: CalendarLookup.Info?) {
         guard MeetingMetadata.isPlaceholderTitle(title),
-              let calendar = calendarMeetingInfo(at: startedAt) else {
-            return (title, [], nil)
+              let calendar = await calendarMeetingInfo(at: startedAt) else {
+            return (title, [], nil, nil)
         }
-        return (calendar.title, calendar.participants, calendar.otherAttendees)
+        return (calendar.title, calendar.participants, calendar.otherAttendees, calendar)
     }
 
     // MARK: - External commands (App Intents / URL scheme / global hotkey)
@@ -659,7 +674,9 @@ public final class RecordingController: ObservableObject {
             // Personal context (design 2026-12-06): nil with the switch off.
             let background = await AppConfig.personalContextBlock(meetingDir: dir, metadata: meta)
             var summarizer = summarizer
-            summarizer.background = background?.text
+            // Near the token guard the block gives way (and `context.json` says so).
+            let contextLeftOut = summarizer.carry(background: background?.text, transcript: transcript, metadata: meta)
+                ? PersonalContextRecord.transcriptTooLong : nil
             let (summary, summaryUSD) = try await summarizer.summarize(transcript: transcript, metadata: meta)
 
             // Adopt the model-generated title for auto-named meetings only (keep
@@ -690,7 +707,7 @@ public final class RecordingController: ObservableObject {
                 speakerMap: nil,
                 metadata: meta
             )
-            PersonalContext.recordSummary(background, metadata: meta, in: dir)
+            PersonalContext.recordSummary(background, leftOut: contextLeftOut, metadata: meta, in: dir)
             contentRevision &+= 1
             CoverController.shared?.summaryWritten(in: dir)
             statusMessage = "Summarized \"\(meta.title)\"."
@@ -998,6 +1015,7 @@ public final class RecordingController: ObservableObject {
             activeRecordingStartedAt = since
             activeRecordingOrigin = origin
             activeRecordingEvent = event
+            activeRecordingCalendar = nil
             consentRefusedOrigin = nil
             consentRefusedEvent = nil
             recordingSince = since
@@ -1045,6 +1063,7 @@ public final class RecordingController: ObservableObject {
         context.startedFrom = activeRecordingOrigin.rawValue
         let pinnedEvent = activeRecordingEvent
         activeRecordingEvent = nil
+        activeRecordingCalendar = nil
 
         guard let recorder = recorderBox as? Recorder, let dir = activeRecordingDir else {
             statusMessage = "No active recording to stop."
@@ -1121,23 +1140,14 @@ public final class RecordingController: ObservableObject {
         // survives until then (§3.2.6, §4.5). Never earlier: a folder listed
         // mid-recording would cache a partial duration (`durationCache`). The
         // list keys "processed" on `transcript.json`, so this row stays
-        // Untranscribed. One calendar lookup names the meeting and fills the
-        // context's calendar fields (an Up next start pins its event).
-        let calendar = calendarMeetingInfo(at: startedAt, serviceHint: context.service, pinned: pinnedEvent)
-        if let calendar {
-            context.calendarTitle = calendar.title
-            context.calendarStart = Self.isoDateTime(calendar.start)
-            context.calendarEnd = Self.isoDateTime(calendar.end)
-            context.calendarOtherAttendees = calendar.otherAttendees
-            // The event's facts (personal-context design §2.1): local keys and
-            // what a summary with personal context may quote.
-            context.calendarEventId = calendar.eventId
-            context.calendarSeriesKey = calendar.seriesKey
-            context.calendarName = calendar.calendarName
-            context.calendarAttendees = calendar.attendees.isEmpty ? nil : calendar.attendees
-            context.calendarOrganizer = calendar.organizer
-            context.calendarNotes = MeetingContext.storedNotes(calendar.notes)
-        }
+        // Untranscribed. One calendar lookup, off the main actor, names the
+        // meeting and fills the context's calendar fields — the event's facts
+        // (personal-context design §2.1): local keys and what a summary with
+        // personal context may quote. An Up next start pins its event while it
+        // is near the recording.
+        let calendar = await calendarMeetingInfo(
+            at: startedAt, serviceHint: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt)
+        if let calendar { context.fill(from: calendar) }
         let title = calendar?.title ?? MeetingNaming.placeholderTitle(service: context.service, startedAt: startedAt)
         let participants = calendar?.participants ?? []
         writeMetadata(
@@ -1512,7 +1522,8 @@ public final class RecordingController: ObservableObject {
         meetingDir: URL?,
         startedAt: Date,
         participants: [String] = [],
-        otherAttendees: Int? = nil
+        otherAttendees: Int? = nil,
+        recoveredCalendar: CalendarLookup.Info? = nil
     ) async {
         if let meetingDir { markProcessing(meetingDir) }  // idempotent re-mark
 
@@ -1589,8 +1600,9 @@ public final class RecordingController: ObservableObject {
             model: summarySelection?.model,
             transcriptTier: tier,
             summaryProvider: summarySelection?.provider.rawValue,
-            // Written once, at stop; every rewrite carries it (§4.5).
-            context: existing?.context
+            // Written once, at stop; every rewrite carries it (§4.5). An old
+            // meeting's context without calendar fields takes a recovered event's.
+            context: MeetingContext.recovered(existing?.context, facts: recoveredCalendar)
         )
 
         // Folder-backed runs surface progress on their in-list spinner row, so
@@ -1704,14 +1716,16 @@ public final class RecordingController: ObservableObject {
             otherAttendees = metadata.context?.calendarOtherAttendees
         } else {
             let started = meeting.startedAt ?? Self.folderDate(dir) ?? Date()
-            let naming = recoveredCalendarNaming(title: meeting.title, startedAt: started)
+            let naming = await recoveredCalendarNaming(title: meeting.title, startedAt: started)
             otherAttendees = naming.otherAttendees
             metadata = MeetingMetadata(
                 title: naming.title,
                 date: Self.dayString(started),
                 startedAt: Self.isoDateTime(started),
                 participants: naming.participants,
-                consentAcknowledged: consentAcknowledged
+                consentAcknowledged: consentAcknowledged,
+                // The whole recovered event, as stop() would have stored it.
+                context: MeetingContext.recovered(nil, facts: naming.facts)
             )
         }
 
@@ -1907,14 +1921,16 @@ public final class RecordingController: ObservableObject {
             otherAttendees = metadata.context?.calendarOtherAttendees
         } else {
             let started = meeting.startedAt ?? Self.folderDate(dir) ?? Date()
-            let naming = recoveredCalendarNaming(title: meeting.title, startedAt: started)
+            let naming = await recoveredCalendarNaming(title: meeting.title, startedAt: started)
             otherAttendees = naming.otherAttendees
             metadata = MeetingMetadata(
                 title: naming.title,
                 date: Self.dayString(started),
                 startedAt: Self.isoDateTime(started),
                 participants: naming.participants,
-                consentAcknowledged: consentAcknowledged
+                consentAcknowledged: consentAcknowledged,
+                // The whole recovered event, as stop() would have stored it.
+                context: MeetingContext.recovered(nil, facts: naming.facts)
             )
         }
 
@@ -2070,20 +2086,23 @@ public final class RecordingController: ObservableObject {
         // A folder with meta.json (every meeting since `stop()` writes it)
         // keeps its own naming: `runPipeline` reads it back — its context, its
         // participants, and its title unless that is a placeholder and this
-        // re-query finds an event now. The recovery matters for older
-        // meta-less folders, which never had a stop-time lookup.
-        let naming = recoveredCalendarNaming(title: meeting.title, startedAt: started)
-
+        // re-query finds an event now — and that event's facts fill a stored
+        // context without calendar fields. The recovery matters for older
+        // meta-less folders, which never had a stop-time lookup. The lookup
+        // runs in the job (off the main actor), after the folder is marked.
         markProcessing(dir)
         enqueuePipelineJob { [weak self] in
+            guard let self else { return }
+            let naming = await self.recoveredCalendarNaming(title: meeting.title, startedAt: started)
             await Self.rebuildCombinedAudioIfMissing(in: dir)
-            await self?.runPipeline(
+            await self.runPipeline(
                 audioFile: Self.meetingAudioURL(in: dir) ?? audio,
                 title: naming.title,
                 meetingDir: dir,
                 startedAt: started,
                 participants: naming.participants,
-                otherAttendees: naming.otherAttendees
+                otherAttendees: naming.otherAttendees,
+                recoveredCalendar: naming.facts
             )
         }
     }

@@ -83,7 +83,7 @@ struct SettingsPersonalContextSection: View {
         case let provider?: destination = "\(provider.displayName), a cloud service"
         case nil: destination = "your summary provider"
         }
-        return "Off by default. On: each summary request also carries your profile (me.md), what Kleoth knows about the meeting's people and your notes in their files, the calendar event's notes, and the TL;DR and action items of up to three earlier meetings of the same series or people — at most 6,000 characters, quoted as data. It goes only to the summary provider, now \(destination). E-mail addresses never go. Everything is a plain file in \(contextFolderLabel), and each meeting's context.json shows what its summary was sent."
+        return "Off by default. On: each summary request also carries your profile (me.md), what Kleoth knows about the meeting's people and your notes in their files, the calendar event's notes, and the TL;DR and action items of up to three earlier meetings with exactly the same people — at most 6,000 characters, quoted as data. It goes only to the summary provider, now \(destination). Before it goes, Kleoth removes e-mail addresses, link passwords and passcode or PIN lines from it; anything else you or an invite wrote goes as written. Everything is a plain file in \(contextFolderLabel), and each meeting's context.json shows what its summary was sent."
     }
 
     private var contextFolderLabel: String {

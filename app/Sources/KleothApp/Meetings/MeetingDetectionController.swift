@@ -540,7 +540,7 @@ final class MeetingDetectionController: ObservableObject {
     private func currentCalendarTitle(for source: MeetingSource) -> String? {
         guard RecordingController.shared?.calendarAuthorized == true else { return nil }
         let now = Date()
-        return CalendarLookup.candidates(around: now).flatMap {
+        return CalendarLookup.candidatesNow(around: now).flatMap {
             MeetingOfferText.calendarTitle(
                 for: source, event: CalendarEventMatcher.best($0, at: now, serviceId: Self.service(of: source)))
         }
