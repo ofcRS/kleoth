@@ -23,12 +23,18 @@ public struct MeetingPipeline {
     ///    `MeetingSummary`.
     /// 5. Render Markdown and persist all artifacts. The saved metadata keeps
     ///    `model` and `summaryProvider` only when this run wrote a summary.
+    ///
+    /// `personalContext`: the block the summary request carries
+    /// (`PersonalContext.prepare`; nil = none, the request unchanged). A
+    /// written summary records it in `context.json` — or, with none, removes
+    /// a stale one (`PersonalContext.recordSummary`).
     public func run(
         audioFile: URL,
         metadata: MeetingMetadata,
         options: ScribeOptions,
         summarize: Bool,
-        meetingDir: URL? = nil
+        meetingDir: URL? = nil,
+        personalContext: PersonalContextBlock? = nil
     ) async throws -> (transcript: Transcript, summary: MeetingSummary?, meetingDir: URL, cost: CostBreakdown, summaryError: String?) {
         // Resolve the destination folder up front. For a live recording the
         // caller passes the folder the audio was captured into, so transcript and
@@ -52,7 +58,8 @@ public struct MeetingPipeline {
         var summary: MeetingSummary?
         var summaryUSD = 0.0
         var summaryError: String?
-        if summarize, let summarizer {
+        if summarize, var summarizer {
+            summarizer.background = personalContext?.text
             do {
                 let result = try await summarizer.summarize(transcript: transcript, metadata: metadata)
                 summary = result.summary
@@ -118,6 +125,9 @@ public struct MeetingPipeline {
             speakerMap: speakerMap,
             metadata: finalMetadata
         )
+        if summary != nil {
+            PersonalContext.recordSummary(personalContext, metadata: finalMetadata, in: savedDir)
+        }
 
         return (transcript, summary, savedDir, cost, summaryError)
     }

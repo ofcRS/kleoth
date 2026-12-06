@@ -74,6 +74,12 @@ public struct Summarizer: Sendable {
     /// request is byte-identical to one without it.
     public var preferredSpellings: [String] = []
 
+    /// The personal-context block (`PersonalContextPrompt.block`, design
+    /// 2026-12-06), placed in the user message between the header lines and
+    /// the transcript. Nil or blank (the default) adds nothing: the request is
+    /// byte-identical to one without it. The system prompt never changes.
+    public var background: String?
+
     public init(client: any ChatCompleting, model: String = ModelCatalog.defaultModel,
                 maxOutputTokens: Int = Summarizer.defaultMaxOutputTokens) {
         self.client = client
@@ -96,7 +102,9 @@ public struct Summarizer: Sendable {
         min(max(tokens, 1), 1_000_000)
     }
 
-    private static let systemPrompt = """
+    /// SHA-256-pinned (`SummaryBackgroundTests`): providers cache it as the
+    /// prefix, and personal context never touches it. Re-pin only on purpose.
+    static let systemPrompt = """
     You are a meeting summarizer. You receive a diarized transcript with real speaker names and timestamps. Be precise and factual. Do not invent information. If something is ambiguous, say so.
 
     Write every natural-language value you produce — title, tldr, overview, every action item task, and per_speaker_highlights — in the SAME language as the transcript below. Do NOT translate it into English or any other language; mirror the transcript's language exactly. Keep speaker and owner names exactly as given.
@@ -202,7 +210,7 @@ public struct Summarizer: Sendable {
         metadata: MeetingMetadata
     ) async throws -> (summary: MeetingSummary, costUSD: Double) {
         let userContent = Self.buildUserContent(
-            transcript: transcript, metadata: metadata, preferredSpellings: preferredSpellings)
+            transcript: transcript, metadata: metadata, preferredSpellings: preferredSpellings, background: background)
 
         // Token guard: rough heuristic of ~4 characters per token.
         let approxTokens = userContent.count / 4
@@ -506,8 +514,8 @@ public struct Summarizer: Sendable {
         return nil
     }
 
-    private static func buildUserContent(
-        transcript: Transcript, metadata: MeetingMetadata, preferredSpellings: [String]
+    static func buildUserContent(
+        transcript: Transcript, metadata: MeetingMetadata, preferredSpellings: [String], background: String? = nil
     ) -> String {
         let participants = metadata.participants.joined(separator: ", ")
         let lines = transcript.utterances.map { utterance -> String in
@@ -535,6 +543,12 @@ public struct Summarizer: Sendable {
         // never renames a speaker.
         if !preferredSpellings.isEmpty {
             header += "\nPreferred spellings: \(spellingList(preferredSpellings)). Speech recognition may have misheard these names and terms. Where the transcript means one of them, write it with exactly this spelling; never add a listed term the transcript does not mention, and keep speaker names exactly as given."
+        }
+
+        // The personal context, between the header and the transcript: only
+        // when there is one, so the feature off changes no byte.
+        if let background = background?.trimmingCharacters(in: .whitespacesAndNewlines), !background.isEmpty {
+            header += "\n\n" + background
         }
 
         return """
