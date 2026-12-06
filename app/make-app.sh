@@ -24,15 +24,19 @@ fi
 
 echo "==> swift build ($CONFIG)"
 swift build --package-path "$DIR" -c "$CONFIG"
+# The `kleoth` command-line tool rides along for `kleoth mcp` (meetings-MCP design §8): built from
+# the root package through this one, so KleothCore compiles once.
+swift build --package-path "$DIR" -c "$CONFIG" --product kleoth
 
 BIN="$DIR/.build/$CONFIG/KleothApp"
+CLI="$DIR/.build/$CONFIG/kleoth"
 APP="$DIR/dist/Kleoth.app"
 
 # The same trap in any DEPENDENCY: a live `Bundle.module` leaves this Mac's build path in the binary
 # (a release build strips the unused ones). Allowed: swift-transformers' Hub, reached only for a
 # tokenizer config without `tokenizer_class`, which WhisperKit's Whisper configs always have.
 if [ "$CONFIG" = release ]; then
-    LIVE="$(strings "$BIN" | grep -E '/\.build/.*\.bundle$' | grep -v '/swift-transformers_Hub\.bundle$' || true)"
+    LIVE="$(strings "$BIN" "$CLI" | grep -E '/\.build/.*\.bundle$' | grep -v '/swift-transformers_Hub\.bundle$' || true)"
     if [ -n "$LIVE" ]; then
         echo "error: Bundle.module is live for (a crash on every other Mac):" >&2
         echo "$LIVE" | sed 's/^/    /' >&2
@@ -45,6 +49,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$DIR/bundle/Info.plist" "$APP/Contents/Info.plist"
 cp "$BIN" "$APP/Contents/MacOS/Kleoth"
+# Helpers, not MacOS: `kleoth` and `Kleoth` are one name on a case-insensitive disk.
+mkdir -p "$APP/Contents/Helpers"
+cp "$CLI" "$APP/Contents/Helpers/kleoth"
 
 # App icon (classic .icns; CFBundleIconFile = "Kleoth" in Info.plist).
 if [ -f "$DIR/bundle/Kleoth.icns" ]; then
@@ -99,6 +106,17 @@ fi
 codesign --verify --deep --strict "$APP"
 echo "    signature verifies (--deep --strict)"
 codesign -dv "$APP" 2>&1 | sed -n '1,2p' || true
+
+# The bundled tool must answer an MCP client: one server/discover over a pipe, on an empty folder.
+EMPTY="$(mktemp -d)"
+DISCOVER='{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+if ! echo "$DISCOVER" | "$APP/Contents/Helpers/kleoth" mcp --dir "$EMPTY" 2>/dev/null | grep -q '"supportedVersions"'; then
+    rmdir "$EMPTY"
+    echo "error: Contents/Helpers/kleoth mcp did not answer server/discover" >&2
+    exit 1
+fi
+rmdir "$EMPTY"
+echo "    Contents/Helpers/kleoth answers MCP (server/discover)"
 
 # A release build must open its screens with this Mac's build folders out of reach before it
 # replaces /Applications/Kleoth.app or goes into a DMG: a crash there is a crash on every Mac

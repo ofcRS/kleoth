@@ -99,6 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "Check that" (live-check design): its hotkey, only while the feature is on,
         // and the meeting follower. After the recording controller exists.
         MainActor.assumeIsolated { LiveCheckController.sharedInstance().start() }
+        // The kleoth tool AI apps start (Settings → Meetings): out of quarantine, which the user
+        // lifted for the app by opening it (meetings-MCP design §10).
+        BundledTool.releaseQuarantine()
 
         // Neither Accessibility trust nor Screen Recording has a change
         // notification: re-check whenever the user comes back from System

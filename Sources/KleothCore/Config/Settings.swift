@@ -113,7 +113,10 @@ public struct Settings: Sendable {
     }
 
     /// Loads settings, applying defaults:
-    /// - `outputDir`: `~/Kleoth` (callers create it lazily).
+    /// - `outputDir`: `output_dir` (a `~` path is expanded; a relative one is
+    ///   the home folder's, never the working directory's, since meetings are
+    ///   read AND written there), else `~/Kleoth` (callers create it lazily).
+    ///   The app's own pick (Keychain) wins over it.
     /// - `defaultModel`: `ModelCatalog.defaultModel`.
     public static func load() -> Settings {
         load(config: loadConfigJSON())
@@ -122,8 +125,13 @@ public struct Settings: Sendable {
     /// `load()` with the config dictionary injected, so parsing is testable
     /// without touching the real `~/.config/kleoth/config.json`.
     static func load(config: [String: String]) -> Settings {
-        let outputDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Kleoth", isDirectory: true)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var outputDir = home.appendingPathComponent("Kleoth", isDirectory: true)
+        if let configured = config["output_dir"]?.trimmingCharacters(in: .whitespacesAndNewlines), !configured.isEmpty {
+            let expanded = (configured as NSString).expandingTildeInPath
+            outputDir = URL(fileURLWithPath: expanded, isDirectory: true, relativeTo: expanded.hasPrefix("/") ? nil : home)
+                .standardizedFileURL
+        }
 
         let defaultModel = ModelCatalog.defaultModel
 

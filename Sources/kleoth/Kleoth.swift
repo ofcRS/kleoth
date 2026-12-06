@@ -12,13 +12,17 @@ import FoundationNetworking
 struct Kleoth: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "kleoth",
-        abstract: "Transcribe, summarize, and share meeting recordings.",
+        abstract: "Transcribe, summarize, search and share meeting recordings.",
         subcommands: [
             Transcribe.self,
             Summarize.self,
             Rename.self,
             Render.self,
             Illustrate.self,
+            List.self,
+            Show.self,
+            Search.self,
+            MCP.self,
             ContextCommand.self,
         ]
     )
