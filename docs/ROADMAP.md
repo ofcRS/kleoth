@@ -5,14 +5,20 @@ in `CHANGELOG.md`; the state of work in flight is in `CLAUDE.md` → State.
 
 ## Next
 
+- **After a meeting** (2026-12-06, built on `feature/after-meeting`, `docs/plans/2026-12-06-after-meeting.md`):
+  the delivery part of the item below, generic and opt-in — a note in a notes folder, action items to
+  Reminders, a signed webhook, and a command run with the meeting folder (`$1`), each once per meeting,
+  retried with backoff (also across launches), failures marked in History; `kleoth actions`. Waiting on:
+  the Settings page and the meeting page by eye, the Reminders prompt and a real reminder, a real
+  meeting through each action (design §12).
 - **A meeting goes to the agent thread when it is finished.** After the summary is written, Kleoth
   hands the transcript and the summary to a receiver, so the task tracker updates itself instead of
   by hand. The receivers are the development virtual machines (one per Mac), each running T3 Code
-  with a "meeting" thread; `t3 thread send <thread> -` takes a message on stdin. Open: the thread on
-  each machine, which Mac sends to which machine, and the delivery (a command Kleoth runs after a
-  meeting, or an HTTP webhook with a small receiver). Settings → Integrations, a test button, retry,
-  "Send again" on a meeting. "Check that" (2026-12-03, `docs/plans/2026-12-03-live-check.md`) already
-  talks to T3 over ssh (`LiveCheckRemote`, `T3Agent`, the private shared connection): reuse them.
+  with a "meeting" thread; `t3 thread send <thread> -` takes a message on stdin. The delivery is now
+  After a meeting's command (the owner's existing send script, `$1` = the folder, a `KLEOTH_TEST`
+  guard for Test), which replaces the launchd poll and adds retries and a visible failure. Still open:
+  an in-app T3 push (thread per machine, which Mac sends where) reusing "Check that"'s
+  `LiveCheckRemote`, `T3Agent` and shared ssh connection, if the command is not enough.
 - **`kleoth mcp`.** A stdio MCP server over the meetings on disk (list, read a transcript, read a
   summary). Built on `feature/meetings-mcp` (2026-12-06, `docs/plans/2026-12-06-meetings-mcp.md`), with
   on-device full-text search; waiting on a run from a real AI app.

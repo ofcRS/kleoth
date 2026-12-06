@@ -1,7 +1,7 @@
 # After a meeting: run a command, Reminders, a notes folder, a webhook — design
 
 Status: built on `feature/after-meeting` (2026-12-06, cut from `feature/meetings-mcp`), unreleased. Not yet used
-by eye or in a real meeting (§11).
+by eye or in a real meeting (§12).
 
 ## 1 The ask
 
@@ -253,8 +253,8 @@ Small enough to fit: one POST, the same retry rules. Keys: `after_meeting_webhoo
 
 ## 9 Surfaces
 
-- **History**: a small orange mark (`exclamationmark.arrow.circlepath`) on a meeting row whose actions include a
-  `failed` one; its tooltip names which.
+- **History**: a small caption-size mark (`exclamationmark.arrow.circlepath`, the failure tint, no pill) on a
+  meeting row whose actions include a `failed` one; its tooltip names which.
 - **Meeting page**: "After this meeting" under the player when the meeting has a summary and any action is on or
   ever ran: one row per action — name, state ("Done · 14:02 — 2 reminders added", "Failed — <line>", "Trying
   again at 14:35 (attempt 2 of 6)", "Running…", "Not run", "Off in Settings") and Run / Run again. Collapsed

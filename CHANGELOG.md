@@ -6,6 +6,12 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **After a meeting (each one off until you turn it on).** A new Settings page, After a Meeting, does up to four things once a meeting's summary is ready: writes a Markdown note into a folder you pick (front matter, the summary, action items as checkboxes, a link back to the meeting — for Obsidian or any folder of notes), adds your own and unassigned action items to a Reminders list, posts the summary as signed JSON to a webhook (https, or this Mac), and runs a program of yours with the meeting's folder. Each runs once per meeting, by itself, in the background; summarizing a meeting again does not repeat it, and **Run Again** on the meeting page does. A failure that may pass (offline, a server busy, a command that exits 75) is tried again over about 8 hours, also after a relaunch; one that doesn't is shown as failed with its reason: a small mark on the meeting in History, the meeting page's "After this meeting", and the last result in Settings. No notifications. A note you edited is never written over, a reminder is never added twice or changed, and each caption says what leaves your Mac. Reminders asks for access only when you turn it on. Settings' Test runs your command on an invented sample meeting. How it works, every variable and an example script: [docs/after-meeting.md](docs/after-meeting.md).
+- **`kleoth://meeting/<folder>`** opens a meeting in History (the link in those notes, reminders and webhooks).
+- **CLI:** `kleoth actions status`, `kleoth actions run <meeting> [--action …]` and `kleoth actions test` show, run and test the after-meeting actions from the terminal, with the settings in `~/.config/kleoth/config.json` (Reminders only in the app).
+
 ## [0.6.0] — 2026-12-06
 
 ### Added

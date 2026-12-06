@@ -128,6 +128,9 @@ folders, and so do the Raycast extension and the `kleoth://` URL scheme.
 - **Call detection** sends nothing anywhere: which app holds the microphone, the matched window
   title and the calendar event are read on your Mac and kept in the meeting's `meta.json` (its title
   and participants also go with the transcript for the summary, above).
+- **After a meeting**, if you turn any of it on: a note in a folder you pick, reminders through your
+  iCloud account, the summary to a webhook URL of yours, or whatever your own command does
+  ([after-meeting.md](after-meeting.md)).
 
 ## Consent
 
@@ -137,6 +140,8 @@ consent notice and records your acknowledgement in each meeting's `meta.json`.
 
 ## Related
 
+- [After a meeting](after-meeting.md): a note in your notes folder, action items in Reminders, a
+  webhook, or your own command, once the summary is ready.
 - [Dictation](dictation.md): Wispr Flow-style voice typing, from the same app.
 - [Screen recording](screen-recording.md): Loom-style, local (beta).
 - [AI providers](ai-providers.md): which models write your summaries and what each needs.
