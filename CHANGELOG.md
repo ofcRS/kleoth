@@ -6,6 +6,8 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-06
+
 ### Added
 
 - **Up next in the menu.** With calendar access, the menu lists today's next calls (up to three, meetings with other people first), each with a Record button. A recording started there gets that event even when you start up to 15 minutes early (a Record pressed for an event further off pins nothing). Only events of your own calendars are listed, one row per invite. Nothing ever starts on its own, and the recording notice still comes first if you haven't confirmed it.
