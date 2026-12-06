@@ -4,8 +4,9 @@ import Foundation
 public enum AfterMeetingOutcome: Sendable, Equatable {
     /// Finished; `detail` is the one line the page shows ("HTTP 204").
     case done(String?)
-    /// Worth trying again later (a timeout, exit 75, HTTP 503, a missing folder).
-    case transient(String)
+    /// Worth trying again later (a timeout, exit 75, HTTP 503, a missing
+    /// folder); `retryAfter` is the receiver's own `Retry-After`, in seconds.
+    case transient(String, retryAfter: TimeInterval? = nil)
     /// Will not get better by waiting (a bad path, no access, HTTP 404, exit 1).
     case permanent(String)
 }
@@ -19,9 +20,17 @@ public enum AfterMeetingRetry {
     /// Attempts in one round: the first, plus one per delay.
     public static var maximumAttempts: Int { delays.count + 1 }
 
+    /// The note a "later" gets when nothing will retry it (`kleoth actions run`).
+    public static let byHandNote = "not retried from the command line: run it again by hand"
+
     /// `entry` (whose `attempts` already counts the attempt that produced
-    /// `outcome`) after that outcome, at `now`.
-    public static func apply(_ outcome: AfterMeetingOutcome, to entry: AfterMeetingEntry, now: Date) -> AfterMeetingEntry {
+    /// `outcome`) after that outcome, at `now`. Without `retries` (a run
+    /// from the command line, which waits for nothing) a "later" is recorded
+    /// as failed, so no retry is left for the app to run with its own
+    /// settings (review item 5). A receiver's `Retry-After` is honoured, at
+    /// least the table's wait and at most its longest (review item 7).
+    public static func apply(_ outcome: AfterMeetingOutcome, to entry: AfterMeetingEntry, now: Date,
+                             retries: Bool = true) -> AfterMeetingEntry {
         var entry = entry
         entry.nextAttemptAt = nil
         switch outcome {
@@ -34,20 +43,39 @@ public enum AfterMeetingRetry {
             entry.state = .failed
             entry.finishedAt = now
             entry.lastError = AfterMeetingText.line(line)
-        case .transient(let line):
+        case .transient(let line, let retryAfter):
             let attempts = max(entry.attempts, 1)
-            if attempts >= maximumAttempts {
+            let short = AfterMeetingText.line(line, limit: AfterMeetingText.lineLimit - 60)
+            if !retries {
                 entry.state = .failed
                 entry.finishedAt = now
-                entry.lastError = AfterMeetingText.line("\(AfterMeetingText.line(line, limit: AfterMeetingText.lineLimit - 40)) (gave up after \(attempts) attempts)")
+                entry.lastError = AfterMeetingText.line("\(short) (\(byHandNote))")
+            } else if attempts >= maximumAttempts {
+                entry.state = .failed
+                entry.finishedAt = now
+                entry.lastError = AfterMeetingText.line("\(short) (gave up after \(attempts) attempts)")
             } else {
                 entry.state = .pending
                 entry.finishedAt = nil
                 entry.lastError = AfterMeetingText.line(line)
-                entry.nextAttemptAt = now.addingTimeInterval(delays[attempts - 1])
+                entry.nextAttemptAt = now.addingTimeInterval(wait(afterAttempt: attempts, retryAfter: retryAfter))
             }
         }
         return entry
+    }
+
+    /// The wait after attempt `attempts` failed: the table's, or the
+    /// receiver's `Retry-After` when longer, never past the table's longest.
+    public static func wait(afterAttempt attempts: Int, retryAfter: TimeInterval?) -> TimeInterval {
+        let table = delays[min(max(attempts, 1), delays.count) - 1]
+        guard let retryAfter, retryAfter.isFinite, retryAfter > table else { return table }
+        return min(retryAfter, delays.last ?? table)
+    }
+
+    /// A pending round with this many attempts already counted is not run
+    /// again: each of them started and never finished (a quit, a crash).
+    public static func isExhausted(_ entry: AfterMeetingEntry) -> Bool {
+        entry.attempts >= maximumAttempts
     }
 }
 
@@ -57,7 +85,7 @@ public enum AfterMeetingPlan {
     /// and has never run in this meeting (any entry, whatever its state,
     /// means it ran or is waiting — a re-summarize starts nothing again).
     public static func automatic(enabled: [AfterMeetingAction], record: AfterMeetingRecord) -> [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { enabled.contains($0) && record[$0] == nil }
+        AfterMeetingAction.runOrder.filter { enabled.contains($0) && !record.hasRun($0) }
     }
 
     /// The pending entries of actions that are on, each with when it is due
@@ -77,10 +105,11 @@ public enum AfterMeetingPlan {
     /// no attempts, no error — keeping the action's idempotency data, so a
     /// Run again never makes a reminder twice or forgets the note it wrote.
     public static func newRound(of action: AfterMeetingAction, in record: AfterMeetingRecord, trigger: AfterMeetingEntry.Trigger, now: Date) -> AfterMeetingEntry {
-        let previous = record[action]
+        let previous = record[action] ?? record.unreadable[action]
         return AfterMeetingEntry(
             state: .pending, trigger: trigger, attempts: 0, queuedAt: now,
-            reminders: previous?.reminders, noteFile: previous?.noteFile, noteHash: previous?.noteHash
+            reminders: previous?.reminders, noteFile: previous?.noteFile, noteHash: previous?.noteHash,
+            deliveryId: action == .webhook ? UUID().uuidString.lowercased() : nil
         )
     }
 }

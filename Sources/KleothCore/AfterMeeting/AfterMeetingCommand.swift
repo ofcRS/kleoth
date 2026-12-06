@@ -45,6 +45,36 @@ public enum AfterMeetingCommand {
         return env
     }
 
+    /// The most output kept per stream while a command runs: its tail
+    /// (review item 4; only the last line is ever kept after it).
+    public static let outputLimit = 64 * 1024
+
+    /// The commands running now, for the app to stop when it quits.
+    public static let running = ProcessGroupRegistry()
+
+    /// The runner commands go through: bounded output, listed in ``running``.
+    public static var runner: FoundationProcessRunner {
+        FoundationProcessRunner(outputLimit: outputLimit, registry: running)
+    }
+
+    /// The program `path` names: `~` expanded, then it must be absolute
+    /// (review item 8: a relative path is never resolved against whatever
+    /// folder the app or the CLI happens to run in). Nil when it is not.
+    public static func executableURL(path: String) -> URL? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: expanded)
+    }
+
+    /// Why the command at `path` (as typed) cannot be run; nil when it can.
+    public static func problem(path: String) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "No command is set: choose one in Settings → After a Meeting." }
+        guard let url = executableURL(path: trimmed) else { return "The command must be a full path (\(trimmed))." }
+        return problem(with: url)
+    }
+
     /// Why `url` cannot be run, in the words the page shows; nil when it is an
     /// absolute path to an executable regular file (a link to one is fine).
     public static func problem(with url: URL?) -> String? {
@@ -63,10 +93,12 @@ public enum AfterMeetingCommand {
     }
 
     /// What a finished run means (design §5): 0 done, 75 later, else failed.
+    /// A success keeps only its status; a failure keeps its last output line,
+    /// scrubbed and short (review item 6): never what the program printed.
     public static func outcome(status: Int32, stdout: String, stderr: String) -> AfterMeetingOutcome {
         switch status {
         case 0:
-            return .done(AfterMeetingText.lastLine(of: stdout, limit: 200).map { $0 } ?? "Exit 0")
+            return .done("Exit 0")
         case retryExitCode:
             return .transient(errorLine(status: status, stdout: stdout, stderr: stderr))
         default:
@@ -74,20 +106,22 @@ public enum AfterMeetingCommand {
         }
     }
 
-    /// `Exit N: <last line of stderr, else stdout>`.
+    /// `Exit N: <last line of stderr, else stdout>`, scrubbed and bounded.
     static func errorLine(status: Int32, stdout: String, stderr: String) -> String {
-        let tail = AfterMeetingText.lastLine(of: stderr) ?? AfterMeetingText.lastLine(of: stdout)
+        let tail = AfterMeetingText.scrubbedLastLine(of: stderr) ?? AfterMeetingText.scrubbedLastLine(of: stdout)
         return AfterMeetingText.line(tail.map { "Exit \(status): \($0)" } ?? "Exit \(status)")
     }
 
-    /// Runs the command once on `meeting` and says what came of it. Never
-    /// throws: a launch failure is permanent, a timeout transient.
+    /// Runs the command at `path` (as typed in Settings) once on `meeting`
+    /// and says what came of it. Never throws: a launch failure is
+    /// permanent, a timeout transient, a run stopped by the app's quit
+    /// transient (the round waits for the next launch).
     public static func run(
-        _ url: URL?, on meeting: AfterMeetingMeeting, timeoutSeconds: Int, attempt: Int, isTest: Bool,
+        _ path: String, on meeting: AfterMeetingMeeting, timeoutSeconds: Int, attempt: Int, isTest: Bool,
         runner: any ProcessRunner, inherited: [String: String] = ProcessInfo.processInfo.environment
     ) async -> AfterMeetingOutcome {
-        if let problem = problem(with: url) { return .permanent(problem) }
-        guard let url else { return .permanent("No command is set.") }
+        if let problem = problem(path: path) { return .permanent(problem) }
+        guard let url = executableURL(path: path) else { return .permanent("No command is set.") }
         let env = environment(for: meeting, attempt: attempt, isTest: isTest, inherited: inherited)
         do {
             let result = try await runner.run(
@@ -97,7 +131,7 @@ public enum AfterMeetingCommand {
         } catch ProviderError.timedOut {
             return .transient("Timed out after \(timeoutSeconds) s and was stopped.")
         } catch is CancellationError {
-            return .transient("Stopped before it finished.")
+            return .transient("Stopped before it finished (Kleoth quit or the run was cancelled).")
         } catch {
             return .permanent("Couldn't start \(url.lastPathComponent): \(error.localizedDescription)")
         }

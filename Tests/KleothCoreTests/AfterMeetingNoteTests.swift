@@ -127,7 +127,7 @@ import Testing
         let gone = N.write(AfterMeetingFixture.meeting(),
                            settings: settings(folder: URL(fileURLWithPath: "/Volumes/Invented Vault \(UUID().uuidString)")),
                            previousFile: nil, previousHash: nil)
-        guard case .transient(let line) = gone.outcome else { Issue.record("\(gone.outcome)"); return }
+        guard case .transient(let line, _) = gone.outcome else { Issue.record("\(gone.outcome)"); return }
         #expect(line.hasPrefix("The notes folder isn't there"))
     }
 

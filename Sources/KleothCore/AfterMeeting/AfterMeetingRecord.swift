@@ -40,6 +40,12 @@ public struct AfterMeetingEntry: Codable, Sendable, Equatable {
     /// the bytes Kleoth wrote. Kept across rounds.
     public var noteFile: String?
     public var noteHash: String?
+    /// Webhook only: this round's delivery id (a UUID), the same for every
+    /// retry of the round, new with every round (review item 7).
+    public var deliveryId: String?
+    /// When the user dismissed this round's failure on the meeting page: no
+    /// mark in History any more. A new round starts without it.
+    public var dismissedAt: Date?
 
     public init(
         state: State = .pending,
@@ -53,8 +59,12 @@ public struct AfterMeetingEntry: Codable, Sendable, Equatable {
         detail: String? = nil,
         reminders: [ReminderLink]? = nil,
         noteFile: String? = nil,
-        noteHash: String? = nil
+        noteHash: String? = nil,
+        deliveryId: String? = nil,
+        dismissedAt: Date? = nil
     ) {
+        self.deliveryId = deliveryId
+        self.dismissedAt = dismissedAt
         self.state = state
         self.trigger = trigger
         self.attempts = attempts
@@ -88,13 +98,21 @@ public struct ReminderLink: Codable, Sendable, Equatable {
 }
 
 /// A meeting's `actions.json`, decoded: one entry per action that ever ran
-/// there. An entry that does not decode is left out (and left on disk until
-/// that action is written again).
+/// there. An entry that does not decode (a newer Kleoth's state, a hand
+/// edit) is not in `entries` but in `unreadable`: it still counts as run
+/// (never started again by itself), its reminder ids and note fields are
+/// salvaged for a Run again, and it stays on disk verbatim until that action
+/// is written again (review item 13).
 public struct AfterMeetingRecord: Sendable, Equatable {
     public var entries: [AfterMeetingAction: AfterMeetingEntry]
+    /// Actions whose entry is there but does not decode → what could be
+    /// salvaged from it (reminders, note file and hash; the rest default).
+    public var unreadable: [AfterMeetingAction: AfterMeetingEntry]
 
-    public init(entries: [AfterMeetingAction: AfterMeetingEntry] = [:]) {
+    public init(entries: [AfterMeetingAction: AfterMeetingEntry] = [:],
+                unreadable: [AfterMeetingAction: AfterMeetingEntry] = [:]) {
         self.entries = entries
+        self.unreadable = unreadable
     }
 
     public subscript(action: AfterMeetingAction) -> AfterMeetingEntry? {
@@ -102,20 +120,38 @@ public struct AfterMeetingRecord: Sendable, Equatable {
         set { entries[action] = newValue }
     }
 
-    public var isEmpty: Bool { entries.isEmpty }
+    public var isEmpty: Bool { entries.isEmpty && unreadable.isEmpty }
 
-    /// The actions whose round ended in failure, in run order.
+    /// Whether `action` has an entry at all, readable or not: it ran (or waits).
+    public func hasRun(_ action: AfterMeetingAction) -> Bool {
+        entries[action] != nil || unreadable[action] != nil
+    }
+
+    /// The actions whose round ended in failure and was not dismissed, in run order.
     public var failedActions: [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { entries[$0]?.state == .failed }
+        AfterMeetingAction.runOrder.filter { entries[$0]?.state == .failed && entries[$0]?.dismissedAt == nil }
+    }
+
+    /// ``failedActions`` among `enabled`: History marks only a failure the
+    /// user can still act on (review item 11).
+    public func failedActions(among enabled: [AfterMeetingAction]) -> [AfterMeetingAction] {
+        failedActions.filter(enabled.contains)
     }
 }
 
 /// Reads and writes `actions.json` (design §3). Writes are atomic and merge:
 /// only the given action's entry is replaced, so other actions' entries,
 /// unknown action ids and unknown top-level keys (a newer Kleoth's) survive.
+/// Every read-modify-write holds `.actions.lock` (`flock`, milliseconds), so
+/// two processes on one meeting (the app and `kleoth actions run`, two app
+/// copies) never lose each other's entries (review item 12).
 public struct AfterMeetingStore: Sendable {
     public static let fileName = "actions.json"
     public static let formatVersion = 1
+    /// Held for each read-modify-write of `actions.json`.
+    public static let writeLockName = ".actions.lock"
+    /// Held across an attempt: a second process skips the meeting.
+    public static let runLockName = ".actions-run.lock"
 
     public init() {}
 
@@ -131,16 +167,39 @@ public struct AfterMeetingStore: Sendable {
         var record = AfterMeetingRecord()
         let decoder = Self.decoder
         for (key, value) in actions {
-            guard let action = AfterMeetingAction(rawValue: key),
-                  let data = try? JSONSerialization.data(withJSONObject: value),
-                  let entry = try? decoder.decode(AfterMeetingEntry.self, from: data) else { continue }
-            record[action] = entry
+            guard let action = AfterMeetingAction(rawValue: key) else { continue }
+            if let data = try? JSONSerialization.data(withJSONObject: value),
+               let entry = try? decoder.decode(AfterMeetingEntry.self, from: data) {
+                record[action] = entry
+            } else {
+                record.unreadable[action] = Self.salvaged(value)
+            }
         }
         return record
     }
 
-    /// Writes `entry` as `action`'s, re-reading the file first.
+    /// Writes `entry` as `action`'s, re-reading the file first, under the lock.
     public func save(_ entry: AfterMeetingEntry, for action: AfterMeetingAction, in dir: URL) throws {
+        let lock = AfterMeetingLock(dir.appendingPathComponent(Self.writeLockName), wait: true)
+        defer { lock?.release() }
+        try saveUnlocked(entry, for: action, in: dir)
+    }
+
+    /// Read-modify-write of `action`'s entry under the lock: `body` sees the
+    /// record as it is on disk now and returns the entry to write (nil
+    /// writes nothing). Returns what was written.
+    @discardableResult
+    public func update(
+        _ action: AfterMeetingAction, in dir: URL, _ body: (AfterMeetingRecord) throws -> AfterMeetingEntry?
+    ) throws -> AfterMeetingEntry? {
+        let lock = AfterMeetingLock(dir.appendingPathComponent(Self.writeLockName), wait: true)
+        defer { lock?.release() }
+        guard let entry = try body(load(in: dir)) else { return nil }
+        try saveUnlocked(entry, for: action, in: dir)
+        return entry
+    }
+
+    private func saveUnlocked(_ entry: AfterMeetingEntry, for action: AfterMeetingAction, in dir: URL) throws {
         var object = rawObject(in: dir) ?? [:]
         var actions = object["actions"] as? [String: Any] ?? [:]
         let data = try Self.encoder.encode(entry)
@@ -149,6 +208,22 @@ public struct AfterMeetingStore: Sendable {
         object["version"] = Self.formatVersion
         let out = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try out.write(to: url(in: dir), options: .atomic)
+    }
+
+    /// What an entry that does not decode still tells: the reminders it made
+    /// and the note it wrote, so a Run again neither duplicates nor forgets
+    /// them. Shown as failed with a reason; never written back by itself.
+    static func salvaged(_ value: Any) -> AfterMeetingEntry {
+        let object = value as? [String: Any] ?? [:]
+        let links = (object["reminders"] as? [[String: Any]] ?? []).compactMap { link -> ReminderLink? in
+            guard let key = link["item_key"] as? String, let id = link["reminder_id"] as? String else { return nil }
+            return ReminderLink(itemKey: key, reminderId: id)
+        }
+        return AfterMeetingEntry(
+            state: .failed, trigger: .automatic, queuedAt: Date(timeIntervalSince1970: 0),
+            lastError: "Its record in actions.json couldn't be read (a newer Kleoth's?).",
+            reminders: links.isEmpty ? nil : links,
+            noteFile: object["note_file"] as? String, noteHash: object["note_hash"] as? String)
     }
 
     // MARK: - Private
@@ -174,6 +249,66 @@ public struct AfterMeetingStore: Sendable {
         decoder.dateDecodingStrategy = .iso8601
         return decoder
     }
+}
+
+/// An advisory `flock` on a file next to `actions.json` (0600, made when
+/// missing). `wait: false` gives up at once when another process holds it.
+/// Per open file: two holders in one process exclude each other too.
+public final class AfterMeetingLock: @unchecked Sendable {
+    private var fd: Int32
+
+    /// Nil when the lock is held elsewhere (`wait: false`) or the file
+    /// cannot be opened (a folder Kleoth cannot write: the write fails anyway).
+    public convenience init?(_ url: URL, wait: Bool) {
+        guard case .acquired(let fd) = Self.lock(url, wait: wait) else { return nil }
+        self.init(fd: fd)
+    }
+
+    private init(fd: Int32) {
+        self.fd = fd
+    }
+
+    /// What a non-blocking try came to.
+    public enum TryResult {
+        case acquired(AfterMeetingLock)
+        /// Another process holds it.
+        case busy
+        /// The lock file cannot be opened (a folder Kleoth cannot write).
+        case unavailable
+    }
+
+    /// The lock at `url` without waiting, telling "held elsewhere" from
+    /// "cannot be had" (which must not read as busy forever).
+    public static func tryLock(_ url: URL) -> TryResult {
+        switch lock(url, wait: false) {
+        case .acquired(let fd): return .acquired(AfterMeetingLock(fd: fd))
+        case .busy: return .busy
+        case .unavailable: return .unavailable
+        }
+    }
+
+    private enum Raw { case acquired(Int32), busy, unavailable }
+
+    private static func lock(_ url: URL, wait: Bool) -> Raw {
+        let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return .unavailable }
+        while flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0 {
+            let error = errno
+            if error == EINTR { continue }
+            close(fd)
+            return error == EWOULDBLOCK ? .busy : .unavailable
+        }
+        return .acquired(fd)
+    }
+
+    public func release() {
+        guard fd >= 0 else { return }
+        flock(fd, LOCK_UN)
+        close(fd)
+        fd = -1
+    }
+
+    deinit { release() }
 }
 
 /// The one-line texts the record and the surfaces show.
@@ -206,5 +341,35 @@ public enum AfterMeetingText {
     public static func lastLine(of text: String, limit: Int = lineLimit) -> String? {
         let lines = text.split(whereSeparator: \.isNewline).map { line(String($0), limit: limit) }
         return lines.last(where: { !$0.isEmpty })
+    }
+
+    /// The longest line of someone else's output kept (a command's error
+    /// output, a webhook receiver's reply).
+    public static let outputLineLimit = 160
+
+    /// The last non-empty line of a program's or receiver's output, made safe
+    /// to keep in `actions.json` and show in Settings (review item 6): one
+    /// line, at most `limit` characters, with e-mail addresses, password-like
+    /// link values and passcode lines removed (personal context's scrubber)
+    /// and anything that looks like a credential (`token: …`, `Bearer …`, a
+    /// long opaque run of letters and digits) replaced. Nil when none.
+    public static func scrubbedLastLine(of text: String, limit: Int = outputLineLimit) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline).map { String($0) }
+        guard let last = lines.last(where: { !line($0).isEmpty }) else { return nil }
+        var out = String(last.prefix(4 * limit))
+        out = replacing(credentialWord, in: out, with: "$1 [removed]")
+        out = replacing(opaqueRun, in: out, with: "[removed]")
+        out = PersonalContextPrompt.scrubbed(out)
+        let result = line(out, limit: limit)
+        return result.isEmpty ? nil : result
+    }
+
+    private static let credentialWord = try! NSRegularExpression(
+        pattern: #"\b(bearer|basic|token|api[_-]?key|secret|password|passwd|pwd|authorization|auth)\b\s*[:=]?\s*[^\s,;]+"#,
+        options: [.caseInsensitive])
+    private static let opaqueRun = try! NSRegularExpression(pattern: #"\b[A-Za-z0-9_\-]{32,}\b"#)
+
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
     }
 }

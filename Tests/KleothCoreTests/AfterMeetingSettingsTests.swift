@@ -42,11 +42,30 @@ import Testing
         settings.webhookSecret = "invented-secret"
         #expect(AfterMeetingSettings.load(config: settings.config) == settings)
 
-        let file = AfterMeetingSettings.load(config: [Key.commandPath: "/from/config", Key.notesFolder: "/vault"])
-        let keychain = [Key.commandPath: "/from/keychain", Key.notesFolder: ""]
+        let file = AfterMeetingSettings.load(config: [
+            Key.commandPath: "/from/config", Key.notesFolder: "/vault", Key.webhookSecret: "from-config",
+            Key.webhook: "true", Key.notes: "true",
+        ])
+        // Only the keys the app ever set (the Keychain item drops the rest).
+        let keychain = [Key.commandPath: "/from/keychain", Key.webhookSecret: AfterMeetingSettings.clearedValue,
+                        Key.webhook: "false"]
         let merged = file.overlaid(with: keychain)
         #expect(merged.commandPath == "/from/keychain")
-        #expect(merged.notesFolder == "/vault")    // empty = unset: config.json's value shows
+        #expect(merged.notesFolder == "/vault")              // never set in the app: config.json's shows
+        #expect(merged.notesEnabled)
+        #expect(merged.webhookSecret.isEmpty)                // cleared in the app stays cleared (review item 9)
+        #expect(!merged.webhookEnabled)                      // off in the app stays off
+    }
+
+    @Test func aRelativePathIsNoPath() {
+        var settings = AfterMeetingSettings()
+        settings.commandPath = "bin/invented"
+        settings.notesFolder = "Notes"
+        #expect(settings.commandURL == nil)
+        #expect(settings.notesFolderURL == nil)
+        #expect(settings.notesFolderProblem?.contains("full path") == true)
+        #expect(AfterMeetingCommand.problem(path: "bin/invented")?.contains("full path") == true)
+        #expect(AfterMeetingCommand.problem(path: "~/bin/invented-missing")?.contains("There is no file") == true)
     }
 
     @Test func pathsExpandTheHomeFolder() {

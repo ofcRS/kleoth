@@ -59,7 +59,7 @@ import Testing
 
         clock.advance(60)
         let second = await engine.attempt(.command, in: dir)
-        #expect(second?.state == .done && second?.attempts == 2 && second?.detail == "delivered")
+        #expect(second?.state == .done && second?.attempts == 2 && second?.detail == "Exit 0")
         #expect(runner.calls.map { $0.environment["KLEOTH_ATTEMPT"] } == ["1", "2"])
         // Nothing pending any more: no third run.
         #expect(await engine.attempt(.command, in: dir) == nil)

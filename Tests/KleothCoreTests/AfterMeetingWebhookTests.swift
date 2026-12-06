@@ -50,7 +50,8 @@ import FoundationNetworking
         settings.webhookURL = " https://hooks.example.test/k "
         settings.webhookSecret = "invented-secret"
         let meeting = AfterMeetingFixture.meeting()
-        let outcome = await W.send(meeting, settings: settings, queuedAt: t0, transport: transport, now: t0.addingTimeInterval(9))
+        let outcome = await W.send(meeting, settings: settings, deliveryId: "invented-delivery-id", transport: transport,
+                                   now: t0.addingTimeInterval(9))
         #expect(outcome == .done("HTTP 202"))
 
         let request = try #require(transport.recordedRequests.first)
@@ -58,7 +59,7 @@ import FoundationNetworking
         #expect(request.httpMethod == "POST")
         #expect(request.url?.absoluteString == "https://hooks.example.test/k")
         #expect(request.value(forHTTPHeaderField: "X-Kleoth-Event") == "summary.ready")
-        #expect(request.value(forHTTPHeaderField: "X-Kleoth-Delivery") == "meeting-2026-01-01-100000.1767261600")
+        #expect(request.value(forHTTPHeaderField: "X-Kleoth-Delivery") == "invented-delivery-id")
         #expect(request.value(forHTTPHeaderField: "X-Kleoth-Timestamp") == "1767261609")
         #expect(request.value(forHTTPHeaderField: "X-Kleoth-Signature")
                 == W.signature(secret: "invented-secret", timestamp: 1_767_261_609, body: body))
@@ -88,19 +89,22 @@ import FoundationNetworking
         var settings = AfterMeetingSettings()
         settings.webhookURL = "http://localhost:8787/hook"
         settings.webhookTranscript = true
-        _ = await W.send(meeting, settings: settings, queuedAt: t0, transport: transport, now: t0)
+        _ = await W.send(meeting, settings: settings, deliveryId: "d", transport: transport, now: t0)
         let request = try #require(transport.recordedRequests.first)
         #expect(request.value(forHTTPHeaderField: "X-Kleoth-Signature") == nil)
         let body = try #require(request.httpBody)
         let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(object["transcript_markdown"] as? String == "**Sam Invented** [00:00]: Hello there\n")
+        // Rendered from transcript.json (addresses out), never transcript.md as it lies on disk.
+        let rendered = try #require(meeting.shareable.transcript.map(MeetingStore.transcriptLines))
+        #expect(!rendered.isEmpty)
+        #expect(object["transcript_markdown"] as? String == rendered)
     }
 
     @Test func aRefusedURLSendsNothing() async {
         let transport = MockTransport(outcomes: [])
         var settings = AfterMeetingSettings()
         settings.webhookURL = "http://hooks.example.test/k"
-        let outcome = await W.send(AfterMeetingFixture.meeting(), settings: settings, queuedAt: t0, transport: transport, now: t0)
+        let outcome = await W.send(AfterMeetingFixture.meeting(), settings: settings, deliveryId: "d", transport: transport, now: t0)
         guard case .permanent = outcome else { Issue.record("\(outcome)"); return }
         #expect(transport.callCount == 0)
     }
@@ -112,7 +116,7 @@ import FoundationNetworking
         defer { server.stop() }
         var settings = AfterMeetingSettings()
         settings.webhookURL = "http://127.0.0.1:\(server.port)/hook"
-        let outcome = await W.send(AfterMeetingFixture.meeting(), settings: settings, queuedAt: t0,
+        let outcome = await W.send(AfterMeetingFixture.meeting(), settings: settings, deliveryId: "d",
                                    transport: W.transport, now: t0)
         #expect(outcome == .permanent("HTTP 307: redirects are not followed"))
         #expect(server.requestHead().hasPrefix("POST /hook HTTP/1.1"))
@@ -150,6 +154,9 @@ final class OneShotHTTPServer: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             let client = accept(socket, nil, nil)
             guard client >= 0 else { done.signal(); return }
+            // A client that stops reading part-way (a capped reply) must not SIGPIPE the test run.
+            var noSignal: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             var buffer = [UInt8](repeating: 0, count: 65_536)
             var received = Data()
             while !(String(decoding: received, as: UTF8.self).contains("\r\n\r\n")) {

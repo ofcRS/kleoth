@@ -34,7 +34,8 @@ import Testing
     }
 
     @Test func exitCodesMapToDoneRetryAndFailed() {
-        #expect(AfterMeetingCommand.outcome(status: 0, stdout: "sent\n", stderr: "") == .done("sent"))
+        // A success keeps its status only, never what the program printed (review item 6).
+        #expect(AfterMeetingCommand.outcome(status: 0, stdout: "sent\n", stderr: "") == .done("Exit 0"))
         #expect(AfterMeetingCommand.outcome(status: 0, stdout: "", stderr: "") == .done("Exit 0"))
         #expect(AfterMeetingCommand.outcome(status: 75, stdout: "", stderr: "host asleep\n") == .transient("Exit 75: host asleep"))
         #expect(AfterMeetingCommand.outcome(status: 1, stdout: "log\nlast out", stderr: "") == .permanent("Exit 1: last out"))
@@ -64,9 +65,9 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let meeting = AfterMeetingFixture.meeting(directory: dir.appendingPathComponent("meeting-2026-01-01-100000 $(rm -rf ~)"))
         let runner = MockProcessRunner(stdout: "ok")
-        let outcome = await AfterMeetingCommand.run(script, on: meeting, timeoutSeconds: 30, attempt: 1, isTest: false,
+        let outcome = await AfterMeetingCommand.run(script.path, on: meeting, timeoutSeconds: 30, attempt: 1, isTest: false,
                                                     runner: runner, inherited: inherited)
-        #expect(outcome == .done("ok"))
+        #expect(outcome == .done("Exit 0"))
         let call = try #require(runner.calls.first)
         #expect(call.executable == script)
         #expect(call.arguments == [meeting.directory.path])
@@ -82,14 +83,14 @@ import Testing
         try Data("#!/bin/sh\n".utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let meeting = AfterMeetingFixture.meeting()
-        let timedOut = await AfterMeetingCommand.run(script, on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
+        let timedOut = await AfterMeetingCommand.run(script.path, on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
                                                      runner: MockProcessRunner(results: [.failure(ProviderError.timedOut)]))
         #expect(timedOut == .transient("Timed out after 7 s and was stopped."))
-        let refused = await AfterMeetingCommand.run(script, on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
+        let refused = await AfterMeetingCommand.run(script.path, on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
                                                     runner: MockProcessRunner(results: [.failure(CocoaError(.fileReadNoPermission))]))
         guard case .permanent(let line) = refused else { Issue.record("\(refused)"); return }
         #expect(line.hasPrefix("Couldn't start hook"))
-        let unset = await AfterMeetingCommand.run(nil, on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
+        let unset = await AfterMeetingCommand.run("", on: meeting, timeoutSeconds: 7, attempt: 1, isTest: false,
                                                   runner: MockProcessRunner(stdout: ""))
         guard case .permanent = unset else { Issue.record("\(unset)"); return }
     }
@@ -117,7 +118,7 @@ import Testing
         let meeting = try AfterMeetingMeeting.load(from: meetingDir)
         var env = ProcessInfo.processInfo.environment
         env["OPENROUTER_API_KEY"] = "sk-invented"
-        let outcome = await AfterMeetingCommand.run(script, on: meeting, timeoutSeconds: 20, attempt: 1, isTest: false,
+        let outcome = await AfterMeetingCommand.run(script.path, on: meeting, timeoutSeconds: 20, attempt: 1, isTest: false,
                                                     runner: FoundationProcessRunner(), inherited: env)
         #expect(outcome == .transient("Exit 75: busy, later"))
         let lines = try String(contentsOf: library.root.appendingPathComponent("hook-out.txt"), encoding: .utf8)
@@ -147,7 +148,7 @@ import Testing
         var settings = AfterMeetingSettings()
         settings.commandPath = script.path
         let outcome = await AfterMeetingSample.testCommand(settings: settings)
-        #expect(outcome == .done("saw \(AfterMeetingSample.title)"))
+        #expect(outcome == .done("Exit 0"))
         let sampleDir = try String(contentsOf: tools.appendingPathComponent("sample-dir.txt"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         #expect(!FileManager.default.fileExists(atPath: sampleDir))

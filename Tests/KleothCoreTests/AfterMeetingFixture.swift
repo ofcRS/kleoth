@@ -100,4 +100,15 @@ final class FakeRemindersBackend: RemindersBackend, @unchecked Sendable {
             return "reminder-\(created.count)"
         }
     }
+
+    /// Like EventKit's search: the list's reminders whose notes carry `link`.
+    func remindersMade(inList listId: String, link: String) async -> [String: String] {
+        lock.withLock {
+            var found: [String: String] = [:]
+            for (index, item) in created.enumerated() where item.list == listId && item.draft.notes.contains(link) {
+                found[item.draft.title] = "reminder-\(index + 1)"
+            }
+            return found
+        }
+    }
 }

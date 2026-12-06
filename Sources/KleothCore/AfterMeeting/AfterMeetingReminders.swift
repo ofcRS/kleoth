@@ -32,6 +32,10 @@ public protocol RemindersBackend: Sendable {
     func resolveList(identifier: String?, defaultTitle: String) async throws -> (id: String, title: String)
     /// Saves one reminder in the list and returns its identifier.
     func create(_ draft: ReminderDraft, inList listId: String) async throws -> String
+    /// The reminders in the list that carry `link` in their notes (Kleoth's
+    /// own, for that meeting), title → identifier: a round whose record write
+    /// failed adopts them instead of making them twice (review item 16).
+    func remindersMade(inList listId: String, link: String) async -> [String: String]
 }
 
 /// Why the backend could not do its part.
@@ -84,17 +88,20 @@ public enum AfterMeetingReminders {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The reminder for `item` from `meeting`.
+    /// The reminder for `item` from `meeting`. No e-mail address in it (a
+    /// bare-address owner or title becomes the part before the @: review item 10);
+    /// the key is still the task's as the summary has it.
     public static func draft(for item: ActionItem, meeting: AfterMeetingMeeting, userNames: Set<String>) -> ReminderDraft {
-        var notes = ["\(AfterMeetingText.line(meeting.title, limit: 200)) · \(meeting.date)"]
+        let name = Summarizer.participantName
+        var notes = ["\(AfterMeetingText.line(name(meeting.title), limit: 200)) · \(meeting.date)"]
         let owner = AfterMeetingText.line(item.owner, limit: 100)
-        if !isUnassigned(owner), !userNames.contains(normalized(owner)) { notes.append("Owner: \(owner)") }
-        let due = AfterMeetingText.line(item.due ?? "", limit: 100)
+        if !isUnassigned(owner), !userNames.contains(normalized(owner)) { notes.append("Owner: \(name(owner))") }
+        let due = AfterMeetingText.line(name(item.due ?? ""), limit: 100)
         if !due.isEmpty, due.lowercased() != "null" { notes.append("Due: \(due)") }
         notes.append(meeting.link)
         return ReminderDraft(
             itemKey: itemKey(item),
-            title: AfterMeetingText.line(item.task, limit: 250),
+            title: AfterMeetingText.line(name(item.task), limit: 250),
             notes: notes.joined(separator: "\n"),
             url: meeting.link,
             dueDay: dueDay(item.due)
@@ -113,14 +120,16 @@ public enum AfterMeetingReminders {
 
     /// Makes the reminders not made yet (keys in `existing` are skipped: a
     /// reminder the user completed or deleted is never made again). Each one
-    /// made is passed to `made` at once, so a failure part-way keeps them.
+    /// made is passed to `made` at once, so a failure part-way keeps them;
+    /// when `made` cannot record one, the round stops and its retry adopts
+    /// what is already in the list (``RemindersBackend/remindersMade(inList:link:)``).
     public static func sync(
         meeting: AfterMeetingMeeting,
         settings: AfterMeetingSettings,
         userName: String,
         existing: [ReminderLink],
         backend: any RemindersBackend,
-        made: @Sendable (ReminderLink) -> Void
+        made: @Sendable (ReminderLink) throws -> Void
     ) async -> AfterMeetingOutcome {
         guard await backend.hasAccess() else {
             return .permanent("Kleoth has no access to Reminders: allow it in System Settings → Privacy & Security → Reminders.")
@@ -141,17 +150,31 @@ public enum AfterMeetingReminders {
         } catch {
             return outcome(for: error)
         }
+        // Already in the list but not in the record (its write failed last time): adopted, not made again.
+        let inList = await backend.remindersMade(inList: list.id, link: meeting.link)
         var count = 0
+        var adopted = 0
         for draft in drafts {
+            let id: String
+            if let known = inList[draft.title] {
+                id = known
+                adopted += 1
+            } else {
+                do {
+                    id = try await backend.create(draft, inList: list.id)
+                    count += 1
+                } catch {
+                    return outcome(for: error, madeSoFar: count)
+                }
+            }
             do {
-                let id = try await backend.create(draft, inList: list.id)
-                made(ReminderLink(itemKey: draft.itemKey, reminderId: id))
-                count += 1
+                try made(ReminderLink(itemKey: draft.itemKey, reminderId: id))
             } catch {
-                return outcome(for: error, madeSoFar: count)
+                return .transient("Couldn't record a reminder in actions.json: \(error.localizedDescription)")
             }
         }
-        return .done("\(count) reminder\(count == 1 ? "" : "s") added to “\(AfterMeetingText.line(list.title, limit: 80))”")
+        let found = adopted > 0 ? " (\(adopted) already there)" : ""
+        return .done("\(count) reminder\(count == 1 ? "" : "s") added to “\(AfterMeetingText.line(list.title, limit: 80))”\(found)")
     }
 
     static func outcome(for error: any Error, madeSoFar: Int = 0) -> AfterMeetingOutcome {

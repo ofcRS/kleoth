@@ -34,6 +34,30 @@ import KleothCore
         #expect(run.actions(settings: settings) == [.webhook, .command])
     }
 
+    /// A run from the command line leaves no retry for the app to pick up
+    /// later with ITS settings: a "later" is recorded as failed, to be run
+    /// again by hand, and the exit status still says 75. Invented script,
+    /// invented sample meeting in a temporary folder.
+    @Test func aRetryFromTheCommandLineIsLeftToTheUser() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-cli-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let dir = try AfterMeetingSample.write(in: parent)
+        let hook = parent.appendingPathComponent("invented-hook")
+        try Data("#!/bin/sh\necho 'the invented host is asleep' >&2\nexit 75\n".utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        var settings = AfterMeetingSettings()
+        settings.commandPath = hook.path
+
+        let run = try ActionsCommand.Run.parse(["x", "--action", "command"])
+        let status = try await run.perform([.command], in: dir, engine: AfterMeetingEngine(settings: settings))
+        #expect(status == 75)
+        let entry = try #require(AfterMeetingStore().load(in: dir)[.command])
+        #expect(entry.state == .failed)
+        #expect(entry.nextAttemptAt == nil)
+        #expect(entry.lastError?.contains("the invented host is asleep") == true)
+        #expect(entry.lastError?.contains("run it again by hand") == true)
+    }
+
     @Test func statusAndTestParse() throws {
         let status = try ActionsCommand.Status.parse(["--dir", "/tmp/Kleoth", "--failed", "--json"])
         #expect(status.meeting == nil && status.failed && status.json)

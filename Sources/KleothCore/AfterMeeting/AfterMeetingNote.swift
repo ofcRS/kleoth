@@ -23,6 +23,7 @@ public enum AfterMeetingNote {
     /// Action Items as `- [ ]`, highlights), the transcript only when asked,
     /// and a link back to the meeting.
     public static func render(_ meeting: AfterMeetingMeeting, includeTranscript: Bool) -> String {
+        let meeting = meeting.shareable    // no addresses, no calendar notes or ids, no cost (review item 10)
         var out = "---\n"
         out += "title: \(yamlString(meeting.title))\n"
         if !meeting.date.isEmpty { out += "date: \(yamlString(meeting.date, bare: true))\n" }
@@ -153,12 +154,19 @@ public enum AfterMeetingNote {
         _ meeting: AfterMeetingMeeting, settings: AfterMeetingSettings,
         previousFile: String?, previousHash: String?, timeZone: TimeZone = .current
     ) -> Result {
+        if let problem = settings.notesFolderProblem { return Result(outcome: .permanent(problem)) }
         guard let folder = settings.notesFolderURL else {
             return Result(outcome: .permanent("No notes folder is set: choose one in Settings → After a Meeting."))
         }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        switch folderState(folder) {
+        case .missing:
             return Result(outcome: .transient("The notes folder isn't there: \(folder.path)"))
+        case .notAllowed:
+            return Result(outcome: .permanent(notAllowed(folder)))
+        case .notFolder:
+            return Result(outcome: .permanent("\(folder.path) is not a folder."))
+        case .ready:
+            break
         }
         let data = Data(render(meeting, includeTranscript: settings.notesTranscript).utf8)
         let hash = sha256(data)
@@ -167,7 +175,11 @@ public enum AfterMeetingNote {
             let url = folder.appendingPathComponent(previous)
             switch kind(at: url) {
             case .regular:
-                guard let existing = try? Data(contentsOf: url) else { break }
+                // Unreadable (not downloaded from iCloud yet, a lock): wait and
+                // try again, never a "(2)" next to a note that may be the user's.
+                guard let existing = try? Data(contentsOf: url) else {
+                    return Result(outcome: .transient("Couldn't read \(previous) in the notes folder yet (not downloaded?)."))
+                }
                 if sha256(existing) == previousHash {
                     if existing == data {
                         return Result(outcome: .done("Note up to date: \(previous)"), noteFile: previous, noteHash: hash)
@@ -176,18 +188,26 @@ public enum AfterMeetingNote {
                         try replace(url, with: data, in: folder)
                         return Result(outcome: .done("Updated \(previous)"), noteFile: previous, noteHash: hash)
                     } catch {
-                        return Result(outcome: .permanent("Couldn't write \(previous): \(error.localizedDescription)"))
+                        return Result(outcome: writeFailure(error, name: previous, folder: folder))
                     }
                 }
                 // Edited since Kleoth wrote it: kept, and the note goes next to it.
                 return create(data, hash: hash, in: folder, names: (2...maximumNumber).map { numbered(previous, $0) },
                               detail: { "Your edited note was kept; wrote \($0)" })
-            case .missing, .other:
+            case .missing:
+                // Evicted by iCloud (only its `.name.icloud` stand-in is there):
+                // ask for it and wait, or the note would be written over it.
+                let standIn = folder.appendingPathComponent(".\(previous).icloud")
+                if kind(at: standIn) != .missing {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+                    return Result(outcome: .transient("\(previous) in the notes folder is in iCloud only: downloading it first."))
+                }
+            case .other:
                 break
             }
         }
 
-        let name = fileName(pattern: settings.notesFileName, meeting: meeting, timeZone: timeZone)
+        let name = fileName(pattern: settings.notesFileName, meeting: meeting.shareable, timeZone: timeZone)
         return create(data, hash: hash, in: folder, names: [name] + (2...maximumNumber).map { numbered(name, $0) },
                       detail: { "Wrote \($0)" })
     }
@@ -195,11 +215,46 @@ public enum AfterMeetingNote {
     // MARK: - Private
 
     private enum Kind { case missing, regular, other }
+    private enum FolderState { case ready, missing, notAllowed, notFolder }
 
     /// What is at `url`, without following a link at its end.
     private static func kind(at url: URL) -> Kind {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return .missing }
         return (attributes[.type] as? FileAttributeType) == .typeRegular ? .regular : .other
+    }
+
+    /// The notes folder by `stat`'s own answer (review item 15): a missing
+    /// folder may come back (a disk not mounted yet), one Kleoth may not use
+    /// (macOS privacy on Documents or Desktop, or its permissions) will not.
+    private static func folderState(_ folder: URL) -> FolderState {
+        var info = stat()
+        guard stat(folder.path, &info) == 0 else {
+            switch errno {
+            case EACCES, EPERM: return .notAllowed
+            case ENOTDIR: return .notFolder
+            default: return .missing
+            }
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { return .notFolder }
+        guard access(folder.path, W_OK | X_OK) == 0 else {
+            return (errno == EACCES || errno == EPERM) ? .notAllowed : .missing
+        }
+        return .ready
+    }
+
+    private static func notAllowed(_ folder: URL) -> String {
+        "Kleoth isn't allowed to write in \(folder.path): allow it in System Settings → Privacy & Security → Files and Folders, or pick another folder."
+    }
+
+    /// A failed write: not allowed is said as such, naming the folder.
+    private static func writeFailure(_ error: any Error, name: String, folder: URL) -> AfterMeetingOutcome {
+        let posix = ((error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
+            ?? ((error as NSError).domain == NSPOSIXErrorDomain ? (error as NSError).code : nil)
+        let cocoa = (error as? CocoaError)?.code
+        if posix == Int(EACCES) || posix == Int(EPERM) || cocoa == .fileWriteNoPermission {
+            return .permanent(notAllowed(folder))
+        }
+        return .permanent("Couldn't write \(name): \(error.localizedDescription)")
     }
 
     /// The first of `names` that is free, created with `O_EXCL`.
@@ -214,7 +269,7 @@ public enum AfterMeetingNote {
             } catch CocoaError.fileWriteFileExists {
                 continue    // taken between the check and the write
             } catch {
-                return Result(outcome: .permanent("Couldn't write \(name): \(error.localizedDescription)"))
+                return Result(outcome: writeFailure(error, name: name, folder: folder))
             }
         }
         return Result(outcome: .permanent("Every name up to “\(names.last ?? "")” is taken in the notes folder."))

@@ -48,24 +48,39 @@ public enum AfterMeetingSample {
         return dir
     }
 
-    /// Runs `settings`' command once on a fresh sample meeting in a temporary
-    /// folder with `KLEOTH_TEST=1`, then deletes the folder. The program runs
-    /// for real.
+    /// The prefix of every sample folder in the temporary folder.
+    public static let folderPrefix = "kleoth-after-meeting-test-"
+
+    /// A new place for one Test's sample meeting (not made yet).
+    public static func newParent() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(folderPrefix)\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Runs `settings`' command once on a fresh sample meeting in `parent`
+    /// with `KLEOTH_TEST=1`, then deletes `parent`. The program runs for
+    /// real. An app that quits mid-Test deletes `parent` itself.
     public static func testCommand(
-        settings: AfterMeetingSettings, runner: any ProcessRunner = FoundationProcessRunner(),
+        settings: AfterMeetingSettings, parent: URL = newParent(), runner: any ProcessRunner = AfterMeetingCommand.runner,
         inherited: [String: String] = ProcessInfo.processInfo.environment
     ) async -> AfterMeetingOutcome {
-        let parent = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kleoth-after-meeting-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: parent) }
         do {
             let dir = try write(in: parent)
             let meeting = try AfterMeetingMeeting.load(from: dir)
             return await AfterMeetingCommand.run(
-                settings.commandURL, on: meeting, timeoutSeconds: settings.commandTimeoutSeconds,
+                settings.commandPath, on: meeting, timeoutSeconds: settings.commandTimeoutSeconds,
                 attempt: 1, isTest: true, runner: runner, inherited: inherited)
         } catch {
             return .permanent("Couldn't make the sample meeting: \(error.localizedDescription)")
+        }
+    }
+
+    /// Deletes sample folders a quit or a crash left in the temporary folder.
+    public static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix(folderPrefix) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 }

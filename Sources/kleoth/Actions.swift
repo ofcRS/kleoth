@@ -85,9 +85,9 @@ struct ActionsCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Run after-meeting actions on one meeting now, once, and record them like Run again in the app.",
             discussion: """
-            Without --action: every action that is on in config.json. One attempt each, no waiting: a failure \
-            that is worth retrying is left pending (the app retries it when that action is on there). \
-            Exit status: 0 all done, 75 one is to be retried, 1 one failed.
+            Without --action: every action that is on in config.json. One attempt each, no waiting and no \
+            retry left behind: a failure worth retrying is recorded as failed, to run again by hand, and \
+            exits 75. Exit status: 0 all done, 75 one is worth running again later, 1 one failed.
             """
         )
 
@@ -145,27 +145,40 @@ struct ActionsCommand: AsyncParsableCommand {
             guard !chosen.isEmpty else {
                 throw ValidationError("No action is on in config.json: name one with --action (notes, webhook, command).")
             }
-            let engine = AfterMeetingEngine(settings: settings)
+            let worst = try await perform(chosen, in: listing.directory, engine: AfterMeetingEngine(settings: settings))
+            if worst != 0 { throw ExitCode(worst) }
+        }
+
+        /// One attempt of each of `actions` in `dir`, printed; the exit status
+        /// (0 all done, 75 one is to be retried, 1 one failed). Nothing is
+        /// left pending for the app to retry with ITS settings (review item 5):
+        /// a "later" is recorded as failed, to run again by hand, and exits 75.
+        func perform(_ actions: [AfterMeetingAction], in dir: URL, engine: AfterMeetingEngine) async throws -> Int32 {
             var worst: Int32 = 0
-            for action in chosen {
+            for action in actions {
+                let attempt: AfterMeetingEngine.Attempt
                 do {
-                    try engine.begin(action, in: listing.directory, trigger: .byHand)
+                    attempt = try await engine.runByHand(action, in: dir, retries: false)
                 } catch {
-                    throw ValidationError("Couldn't write actions.json in \(listing.directory.path): \(error.localizedDescription)")
+                    throw ValidationError("Couldn't write actions.json in \(dir.path): \(error.localizedDescription)")
                 }
-                guard let entry = await engine.attempt(action, in: listing.directory) else {
+                switch attempt {
+                case .runningElsewhere:
+                    LibraryFormat.stderr("\(action.title): an action is running on this meeting elsewhere (the app?): try again later.")
+                    if worst == 0 { worst = 75 }
+                case .nothingPending:
                     LibraryFormat.stderr("\(action.title): the meeting folder is gone.")
                     worst = 1
-                    continue
-                }
-                print("\(action.title): \(AfterMeetingScan.describe(entry))")
-                switch entry.state {
-                case .done: break
-                case .pending: if worst == 0 { worst = 75 }
-                case .failed: worst = 1    // a failure outranks a retry
+                case .ran(let entry, let wouldRetry):
+                    print("\(action.title): \(AfterMeetingScan.describe(entry))")
+                    if wouldRetry {
+                        if worst == 0 { worst = 75 }
+                    } else if entry.state != .done {
+                        worst = 1    // a failure outranks a retry
+                    }
                 }
             }
-            if worst != 0 { throw ExitCode(worst) }
+            return worst
         }
     }
 
@@ -197,7 +210,7 @@ struct ActionsCommand: AsyncParsableCommand {
             switch outcome {
             case .done(let detail):
                 print("Done\(detail.map { " — \($0)" } ?? "")")
-            case .transient(let line):
+            case .transient(let line, _):
                 print("Would be tried again — \(line)")
                 throw ExitCode(75)
             case .permanent(let line):

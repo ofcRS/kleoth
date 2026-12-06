@@ -105,6 +105,48 @@ public struct AfterMeetingMeeting: Sendable {
 
     /// `kleoth://meeting/<id>`: opens History on this meeting.
     public var link: String { AfterMeetingLink.url(forMeetingId: id) }
+
+    /// This meeting as it may leave the Mac or land in a note (review item
+    /// 10): every e-mail address anywhere in it (a participant stored as a
+    /// bare address, an owner, a speaker, summary or transcript text) becomes
+    /// the part before the @, as the summary request names people; and the
+    /// metadata keeps only title, date, start, participants, language and
+    /// tier — never the calendar's notes, ids, attendees or organizer, the
+    /// cost, or anything of personal context (which lives in other files and
+    /// is never read here).
+    public var shareable: AfterMeetingMeeting {
+        let name = Summarizer.participantName
+        var people: [String] = []
+        for person in participants.map(name) where !person.isEmpty && !people.contains(person) { people.append(person) }
+        let summary = MeetingSummary(
+            title: self.summary.title.map(name),
+            tldr: name(self.summary.tldr),
+            overview: self.summary.overview.map(name),
+            actionItems: self.summary.actionItems.map {
+                ActionItem(owner: name($0.owner), task: name($0.task), due: $0.due.map(name))
+            },
+            perSpeakerHighlights: self.summary.perSpeakerHighlights.map {
+                SpeakerHighlight(speaker: name($0.speaker), highlights: $0.highlights.map(name))
+            })
+        let transcript = self.transcript.map { original in
+            var transcript = original
+            transcript.utterances = original.utterances.map { utterance in
+                var utterance = utterance
+                utterance.speakerName = utterance.speakerName.map(name)
+                utterance.text = name(utterance.text)
+                return utterance
+            }
+            return transcript
+        }
+        let metadata = MeetingMetadata(
+            title: name(self.title), date: date, startedAt: startedAtText, participants: people,
+            languageCode: languageCode, transcriptTier: transcriptTier)
+        return AfterMeetingMeeting(
+            directory: directory, id: id, title: name(title), date: date, startedAt: startedAt,
+            startedAtText: startedAtText, participants: people, languageCode: languageCode,
+            transcriptTier: transcriptTier, durationSeconds: durationSeconds, summary: summary,
+            transcript: transcript, metadata: metadata, speakerNames: speakerNames.mapValues(name))
+    }
 }
 
 /// The `kleoth://meeting/<id>` verb (design §9).

@@ -172,12 +172,18 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         ]
     }
 
-    /// These settings with `values` (the app's Keychain entries) on top: a
-    /// non-empty value there wins; an empty one is unset, so clearing a field
-    /// brings back `config.json`'s value (the `LiveCheckSettings` rule).
+    /// What the app stores for a field the user cleared (review item 9): the
+    /// Keychain item drops an empty string, and an absent key would let
+    /// `config.json`'s value show through again. Read back as empty.
+    public static let clearedValue = " "
+
+    /// These settings (`config.json`'s) with `values` (the app's Keychain
+    /// entries, only the keys it has) on top: every key the app set wins,
+    /// "false" and a cleared field (``clearedValue``) included; a key the app
+    /// never set shows `config.json`'s value (the convention of every other
+    /// key: how a headless install is configured).
     public func overlaid(with values: [String: String]) -> AfterMeetingSettings {
-        let set = values.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return AfterMeetingSettings.load(config: config.merging(set) { _, new in new })
+        AfterMeetingSettings.load(config: config.merging(values) { _, new in new })
     }
 
     /// Whether `action`'s switch is on.
@@ -195,17 +201,26 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         AfterMeetingAction.runOrder.filter(isEnabled)
     }
 
-    /// The command's program, `~` expanded; nil when no path is set.
+    /// The command's program, `~` expanded; nil when no path is set or it is
+    /// not a full path (never resolved against the current folder).
     public var commandURL: URL? {
-        let path = commandPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        AfterMeetingCommand.executableURL(path: commandPath)
     }
 
-    /// The notes folder, `~` expanded; nil when none is set.
+    /// The notes folder, `~` expanded; nil when none is set or it is not a
+    /// full path.
     public var notesFolderURL: URL? {
-        let path = notesFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        let path = (notesFolder.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
+        guard path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Why the notes folder cannot be used as set (none, or not a full
+    /// path); nil when it can be tried.
+    public var notesFolderProblem: String? {
+        let typed = notesFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return "No notes folder is set: choose one in Settings → After a Meeting." }
+        guard notesFolderURL != nil else { return "The notes folder must be a full path (\(typed))." }
+        return nil
     }
 }

@@ -34,16 +34,17 @@ public enum AfterMeetingWebhook {
 
     // MARK: - The request
 
-    /// The same for every attempt of one round, so a receiver can drop a repeat.
-    public static func deliveryId(meetingId: String, queuedAt: Date) -> String {
-        "\(meetingId).\(Int(queuedAt.timeIntervalSince1970))"
-    }
+    /// The most of a receiver's reply that is read: its status line and
+    /// headers are what count; one short line of the body is kept on failure.
+    public static let replyLimit = 4_096
 
     /// The JSON body (sorted keys): meeting facts, the structured summary,
     /// the summary as Markdown without the transcript, and the transcript's
-    /// Markdown only when asked. No audio, cost, calendar ids, notes or addresses.
+    /// Markdown only when asked. No audio, cost, calendar ids, notes or
+    /// addresses (``AfterMeetingMeeting/shareable``).
     public static func body(_ meeting: AfterMeetingMeeting, includeTranscript: Bool, deliveryId: String) throws -> Data {
         func orNull(_ value: Any?) -> Any { value ?? NSNull() }
+        let meeting = meeting.shareable
         let summary = meeting.summary
         var object: [String: Any] = [
             "event": eventName,
@@ -78,8 +79,8 @@ public enum AfterMeetingWebhook {
             summary: summary, transcript: meeting.transcript ?? Transcript(utterances: []),
             metadata: metadata, includeTranscript: false)
         if includeTranscript {
-            let file = meeting.directory.appendingPathComponent("transcript.md")
-            object["transcript_markdown"] = orNull(try? String(contentsOf: file, encoding: .utf8))
+            // Rendered from the shareable transcript, as `transcript.md` lays it out.
+            object["transcript_markdown"] = orNull(meeting.transcript.map(MeetingStore.transcriptLines))
         }
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
     }
@@ -111,18 +112,34 @@ public enum AfterMeetingWebhook {
 
     // MARK: - The answer
 
-    /// 2xx done; 408, 425, 429, 5xx later; anything else (3xx included:
-    /// redirects are not followed) failed. `reply` is the receiver's body,
-    /// whose first line is kept with a failure.
-    public static func outcome(status: Int, reply: Data = Data()) -> AfterMeetingOutcome {
-        let said = AfterMeetingText.lastLine(of: String(decoding: reply.prefix(2_000), as: UTF8.self), limit: 120)
+    /// 2xx done; 408, 425, 429, 5xx later (after `Retry-After` when the
+    /// receiver sends one); anything else (3xx included: redirects are not
+    /// followed) failed. A failure keeps one short, scrubbed line of the
+    /// receiver's reply (review item 6); a success keeps only the status.
+    public static func outcome(status: Int, reply: Data = Data(), retryAfter: String? = nil, now: Date = Date()) -> AfterMeetingOutcome {
+        let said = AfterMeetingText.scrubbedLastLine(of: String(decoding: reply.prefix(replyLimit), as: UTF8.self), limit: 80)
             .map { ": \($0)" } ?? ""
         switch status {
         case 200..<300: return .done("HTTP \(status)")
-        case 408, 425, 429, 500..<600: return .transient("HTTP \(status)\(said)")
+        case 408, 425, 429, 500..<600:
+            return .transient("HTTP \(status)\(said)", retryAfter: retryAfterSeconds(retryAfter, now: now))
         case 300..<400: return .permanent("HTTP \(status): redirects are not followed")
         default: return .permanent("HTTP \(status)\(said)")
         }
+    }
+
+    /// `Retry-After` as seconds from `now`: delta-seconds or an HTTP date;
+    /// nil when absent, unreadable or not in the future.
+    public static func retryAfterSeconds(_ value: String?, now: Date) -> TimeInterval? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+        if let seconds = Int(value) { return seconds > 0 ? TimeInterval(seconds) : nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = formatter.date(from: value) else { return nil }
+        let seconds = date.timeIntervalSince(now)
+        return seconds > 0 ? seconds : nil
     }
 
     /// A request that got no answer: a broken certificate or a bad URL fails,
@@ -145,27 +162,29 @@ public enum AfterMeetingWebhook {
         }
     }
 
-    /// Posts `meeting` once and says what came of it. Never throws.
+    /// Posts `meeting` once as delivery `deliveryId` (a round's UUID: the
+    /// same for its retries, new for every round) and says what came of it.
+    /// Never throws.
     public static func send(
-        _ meeting: AfterMeetingMeeting, settings: AfterMeetingSettings, queuedAt: Date,
+        _ meeting: AfterMeetingMeeting, settings: AfterMeetingSettings, deliveryId: String,
         transport: any HTTPTransport, now: Date
     ) async -> AfterMeetingOutcome {
         if let problem = problem(with: settings.webhookURL) { return .permanent(problem) }
         guard let url = URL(string: settings.webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return .permanent("The webhook URL isn't a URL.")
         }
-        let delivery = deliveryId(meetingId: meeting.id, queuedAt: queuedAt)
         let data: Data
         do {
-            data = try body(meeting, includeTranscript: settings.webhookTranscript, deliveryId: delivery)
+            data = try body(meeting, includeTranscript: settings.webhookTranscript, deliveryId: deliveryId)
         } catch {
             return .permanent("Couldn't build the webhook's body: \(error.localizedDescription)")
         }
         do {
             let (reply, response) = try await transport.data(
-                for: request(to: url, body: data, secret: settings.webhookSecret, deliveryId: delivery, now: now))
+                for: request(to: url, body: data, secret: settings.webhookSecret, deliveryId: deliveryId, now: now))
             guard let http = response as? HTTPURLResponse else { return .transient("No HTTP answer.") }
-            return outcome(status: http.statusCode, reply: reply)
+            return outcome(status: http.statusCode, reply: reply,
+                           retryAfter: http.value(forHTTPHeaderField: "Retry-After"), now: now)
         } catch {
             return outcome(for: error)
         }
@@ -173,8 +192,9 @@ public enum AfterMeetingWebhook {
 
     /// Its own session: ephemeral (no cookies or cache), never waiting for
     /// connectivity (the default transport would wait forever with no server:
-    /// CLAUDE.md), and never following a redirect.
-    public static let transport = URLSessionTransport(session: {
+    /// CLAUDE.md), never following a redirect, and reading at most
+    /// ``replyLimit`` bytes of a reply (review item 7).
+    public static let transport = CappedTransport(session: {
         let config = URLSessionConfiguration.ephemeral
         config.waitsForConnectivity = false
         config.timeoutIntervalForRequest = requestTimeout
@@ -182,7 +202,31 @@ public enum AfterMeetingWebhook {
         config.httpCookieStorage = nil
         config.urlCache = nil
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    }())
+    }(), limit: replyLimit)
+
+    /// A `URLSession` transport that stops reading a reply after `limit`
+    /// bytes and cancels the rest: a receiver cannot fill Kleoth's memory.
+    public struct CappedTransport: HTTPTransport {
+        public let session: URLSession
+        public let limit: Int
+
+        public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            let (bytes, response) = try await session.bytes(for: request)
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count >= limit { break }
+            }
+            bytes.task.cancel()
+            return (data, response)
+        }
+
+        public func upload(for request: URLRequest, fromFile fileURL: URL) async throws -> (Data, URLResponse) {
+            var request = request
+            request.httpBody = try Data(contentsOf: fileURL)
+            return try await data(for: request)
+        }
+    }
 
     /// Refuses every redirect: the 3xx itself comes back as the answer.
     private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
