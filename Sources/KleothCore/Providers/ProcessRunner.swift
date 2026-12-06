@@ -35,6 +35,32 @@ public protocol ProcessRunner: Sendable {
         environment: [String: String],
         timeout: TimeInterval
     ) async throws -> ProcessResult
+
+    /// ``run(executable:arguments:stdin:environment:timeout:)`` in
+    /// `currentDirectory` (nil = this process's own). The default ignores the
+    /// directory, so a test double needs nothing new; `FoundationProcessRunner`
+    /// honours it (the after-meeting command runs in the meeting folder).
+    func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult
+}
+
+public extension ProcessRunner {
+    func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult {
+        try await run(executable: executable, arguments: arguments, stdin: stdin, environment: environment, timeout: timeout)
+    }
 }
 
 /// `Foundation.Process` behind ``ProcessRunner``. Both pipes are drained by
@@ -59,7 +85,20 @@ public struct FoundationProcessRunner: ProcessRunner {
         environment: [String: String],
         timeout: TimeInterval
     ) async throws -> ProcessResult {
-        let box = ProcessBox(executable: executable, arguments: arguments, environment: environment)
+        try await run(executable: executable, arguments: arguments, stdin: stdin, environment: environment,
+                      timeout: timeout, currentDirectory: nil)
+    }
+
+    public func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult {
+        let box = ProcessBox(executable: executable, arguments: arguments, environment: environment,
+                             currentDirectory: currentDirectory)
         try box.start(stdin: stdin)
         // Covers every exit below — success, `ProviderError.timedOut`, and a
         // cancellation throw alike — so a pending EOF that `collect` never
@@ -113,10 +152,11 @@ private final class ProcessBox: @unchecked Sendable {
     private let exitLock = NSLock()
     private var resumed = false
 
-    init(executable: URL, arguments: [String], environment: [String: String]) {
+    init(executable: URL, arguments: [String], environment: [String: String], currentDirectory: URL? = nil) {
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
+        if let currentDirectory { process.currentDirectoryURL = currentDirectory }
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         process.standardInput = stdinPipe
