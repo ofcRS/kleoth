@@ -20,44 +20,7 @@ import Testing
         return url
     }
 
-    // MARK: 1 — a timeout is a timeout, whoever wins the race
-
-    /// Real children that die at once on SIGTERM, several at a time (a busy
-    /// pool is when the exit-wait wins the race against the timeout task's
-    /// throw: status 15 instead of a timeout). Kept to 16: more spawns burn
-    /// enough of this process's CPU to trip `ProcessRunnerTests`' idle check,
-    /// which runs alongside; the next test makes the race certain anyway.
-    @Test func aTimedOutProcessAlwaysThrowsTimedOut() async {
-        let statuses = await Self.timedOutRuns(FoundationProcessRunner(), count: 16)
-        #expect(statuses.isEmpty, "a timed-out run returned exit statuses \(statuses)")
-    }
-
-    /// The same race made certain: the timeout task waits a moment between
-    /// SIGTERM and its throw, so the child's exit always lands first.
-    @Test func aTimedOutProcessThrowsTimedOutEvenWhenItsExitLandsFirst() async {
-        var runner = FoundationProcessRunner()
-        runner.raceWindowForTests = 0.3
-        let statuses = await Self.timedOutRuns(runner, count: 4)
-        #expect(statuses.isEmpty, "a timed-out run returned exit statuses \(statuses)")
-    }
-
-    static func timedOutRuns(_ runner: FoundationProcessRunner, count: Int) async -> [Int32] {
-        await withTaskGroup(of: Int32?.self) { group in
-            for _ in 0..<count {
-                group.addTask {
-                    do {
-                        return try await runner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"],
-                                                    stdin: nil, environment: [:], timeout: 0.1).status
-                    } catch {
-                        return error as? ProviderError == .timedOut ? nil : -1
-                    }
-                }
-            }
-            var returned: [Int32] = []
-            for await status in group { if let status { returned.append(status) } }
-            return returned
-        }
-    }
+    // MARK: 1 and 3–4 — the real-process tests are in AfterMeetingProcessTests (serialized)
 
     // MARK: 2 — the cap holds before running
 
@@ -80,18 +43,7 @@ import Testing
         #expect(entry.lastError?.contains("Stopped after 9 attempts that did not finish") == true)
     }
 
-    // MARK: 4 — output is bounded
-
-    @Test func outputIsCappedToItsTail() async throws {
-        let runner = FoundationProcessRunner(outputLimit: 64 * 1024)
-        let result = try await runner.run(
-            executable: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "dd if=/dev/zero bs=65536 count=32 2>/dev/null; echo END"],    // 2 MB: trimmed many times
-            stdin: nil, environment: [:], timeout: 30)
-        #expect(result.status == 0)
-        #expect(result.stdout.count <= 64 * 1024)
-        #expect(result.stdoutText.hasSuffix("END\n"))
-    }
+    // MARK: 4 — output is bounded (the tail itself: AfterMeetingProcessTests)
 
     @Test func theEnginesRunnerKeepsOnlyATail() {
         let runner = AfterMeetingEngine(settings: AfterMeetingSettings()).runner as? FoundationProcessRunner
@@ -275,67 +227,6 @@ import Testing
     }
 
     // MARK: 3 — a timeout or the app's quit stops the command's whole group
-
-    /// Whether `pid` is gone, waiting up to `seconds` (an orphan is reaped by launchd).
-    static func isGone(_ pid: pid_t, within seconds: TimeInterval = 3) async -> Bool {
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            if kill(pid, 0) != 0, errno == ESRCH { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
-    }
-
-    static func pid(in file: URL, within seconds: TimeInterval = 5) async -> pid_t? {
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            if let text = try? String(contentsOf: file, encoding: .utf8),
-               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { return pid }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return nil
-    }
-
-    @Test func aTimeoutStopsWhatTheCommandStarted() async throws {
-        let tools = try AfterMeetingFixture.temporaryFolder("hook")
-        defer { try? FileManager.default.removeItem(at: tools) }
-        let pidFile = tools.appendingPathComponent("child.pid")
-        let hook = try script("/bin/sleep 30 &\necho $! > '\(pidFile.path)'\nwait", in: tools)
-        // Long enough for the shell to start its child on a busy test run.
-        let run = Task {
-            try await FoundationProcessRunner().run(executable: hook, arguments: [], stdin: nil, environment: [:],
-                                                    timeout: 4, currentDirectory: nil)
-        }
-        let child = try #require(await Self.pid(in: pidFile, within: 4))
-        let result = await run.result
-        guard case .failure(let error) = result else { Issue.record("expected a timeout, got \(result)"); return }
-        #expect(error as? ProviderError == .timedOut)
-        #expect(await Self.isGone(child), "the command's own child \(child) outlived its timeout")
-    }
-
-    @Test func theAppsQuitStopsARunningCommandAndItsChildren() async throws {
-        let tools = try AfterMeetingFixture.temporaryFolder("hook")
-        defer { try? FileManager.default.removeItem(at: tools) }
-        let pidFile = tools.appendingPathComponent("child.pid")
-        let hook = try script("/bin/sleep 30 &\necho $! > '\(pidFile.path)'\nwait", in: tools)
-        let registry = ProcessGroupRegistry()
-        let runner = FoundationProcessRunner(registry: registry)
-        let run = Task {
-            try await runner.run(executable: hook, arguments: [], stdin: nil, environment: [:], timeout: 30, currentDirectory: nil)
-        }
-        let child = try #require(await Self.pid(in: pidFile))
-        #expect(registry.count == 1)
-        registry.stopAll(grace: 0.5)    // what applicationWillTerminate does, synchronously
-        #expect(await Self.isGone(child))
-        let result = await run.result
-        guard case .failure(let error) = result, error is CancellationError else {
-            Issue.record("expected a cancelled run, got \(result)"); return
-        }
-        // Nothing new starts once the app is quitting.
-        await #expect(throws: CancellationError.self) {
-            try await runner.run(executable: hook, arguments: [], stdin: nil, environment: [:], timeout: 5, currentDirectory: nil)
-        }
-    }
 
     @Test func aTestsSampleFolderLeftByAQuitIsRemoved() throws {
         let temp = try AfterMeetingFixture.temporaryFolder("tmp")

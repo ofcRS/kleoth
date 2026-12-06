@@ -361,8 +361,10 @@ Small enough to fit: one POST, the same retry rules. Keys: `after_meeting_webhoo
 ## 14 Review round (2026-12-06)
 
 An independent review found the branch not mergeable. Each finding, what changed, and its pin (tests in
-`AfterMeetingReviewTests`, `ActionsCLITests`, `AfterMeetingSettingsTests`; red first for 1, 2, 4, 5, 7, 8, 10, 13,
-checked again by undoing each fix at once: every pinned test failed, then passed with the fixes back).
+`AfterMeetingReviewTests`, `ActionsCLITests`, `AfterMeetingSettingsTests`, and the real-process ones in
+`AfterMeetingProcessTests`, one `.serialized` suite so their children don't starve the rest of the run on a slow
+CI runner; red first for 1, 2, 4, 5, 7, 8, 10, 13, checked again by undoing each fix at once: every pinned test
+failed, then passed with the fixes back).
 
 1. **A timeout read as `Exit 15`** (MAJOR). When the child's exit won the race against the timeout task's throw,
    the run returned status 15 → permanent. `ProcessBox` now sets `timedOut` before `terminate()` and the runner
