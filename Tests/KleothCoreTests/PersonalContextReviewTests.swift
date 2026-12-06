@@ -48,7 +48,7 @@ import Testing
                                                        scan: ContextMeetingScan.scan(outputDir: root))
     }
 
-    // MARK: - 1. Earlier meetings only for the same people
+    // MARK: - 1. Earlier meetings only for a meeting everyone here was in
 
     @Test func aOneToOneNeverReachesAMeetingWithSomeoneElse() throws {
         try meeting("2026-11-10-100000", title: "Private one-to-one", people: [Self.bob], tldr: "Bob's private plans.")
@@ -65,10 +65,44 @@ import Testing
         #expect(!text.contains("2026-11-10"))
     }
 
-    @Test func aBiggerEarlierMeetingIsNotSentEither() throws {
+    /// The coordinator's follow-up: a meeting that included everyone here (and
+    /// more) may be quoted — Bob was in Bob + Carla's meeting, so Bob's later
+    /// one-to-one may see it. Its title is the person line's "last" too.
+    @Test func aBiggerEarlierMeetingReachesALaterMeetingOfSomeOfItsPeople() throws {
         try meeting("2026-11-10-100000", title: "Wide sync", people: [Self.bob, Self.carla], tldr: "Carla's numbers.")
         let now = try meeting("2026-11-27-100000", title: "Catch-up", people: [Self.bob])
-        #expect(EarlierMeetings.pick(for: try current(now), among: ContextMeetingScan.scan(outputDir: root)).isEmpty)
+        let picked = EarlierMeetings.pick(for: try current(now), among: ContextMeetingScan.scan(outputDir: root))
+        #expect(picked.map(\.meeting.title) == ["Wide sync"])
+        #expect(picked.first?.relation == .people)
+        let bob = try #require(try inputs(now).people.first { $0.name == "Bob Example" })
+        #expect(bob.lastTitle == "Wide sync")
+        #expect(bob.lastMet == "2026-11-10")
+    }
+
+    /// Ranking: the same series first, then exactly these people, then larger
+    /// meetings that included them all; newest first within each.
+    @Test func seriesThenTheSamePeopleThenLargerMeetings() throws {
+        try meeting("2026-11-03-100000", title: "Weekly sync", people: [Self.bob, Self.dave], series: "series-1", tldr: "S1.")
+        try meeting("2026-11-05-100000", title: "Pair", people: [Self.bob], tldr: "Pair.")
+        try meeting("2026-11-06-100000", title: "Wide A", people: [Self.bob, Self.carla], tldr: "A.")
+        try meeting("2026-11-07-100000", title: "Wide B", people: [Self.bob, Self.dave, Self.carla], tldr: "B.")
+        try meeting("2026-11-08-100000", title: "Dave only", people: [Self.dave], tldr: "Not Bob.")
+        let now = try meeting("2026-11-27-100000", title: "Weekly sync", people: [Self.bob], series: "series-1")
+        let picked = EarlierMeetings.pick(for: try current(now), among: ContextMeetingScan.scan(outputDir: root), limit: 10)
+        #expect(picked.map(\.meeting.title) == ["Weekly sync", "Pair", "Wide B", "Wide A"])
+        #expect(picked.map(\.relation) == [.series, .people, .people, .people])
+        // The default limit keeps the first three.
+        #expect(EarlierMeetings.pick(for: try current(now), among: ContextMeetingScan.scan(outputDir: root)).count == 3)
+    }
+
+    /// Two empty lists match only within one series.
+    @Test func aMeetingOfNobodyElseSeesOnlyItsOwnSoloSeries() throws {
+        try meeting("2026-11-13-100000", title: "Planning block", people: [], series: "solo", tldr: "Plans.")
+        try meeting("2026-11-14-100000", title: "Planning block", people: [Self.bob], series: "solo", tldr: "With Bob.")
+        try meeting("2026-11-15-100000", title: "Other solo", people: [], tldr: "Other.")
+        let now = try meeting("2026-11-27-100000", title: "Planning block", people: [], series: "solo")
+        let picked = EarlierMeetings.pick(for: try current(now), among: ContextMeetingScan.scan(outputDir: root))
+        #expect(picked.map(\.meeting.day) == ["2026-11-13"])
     }
 
     @Test func theSamePeopleAreSent() throws {

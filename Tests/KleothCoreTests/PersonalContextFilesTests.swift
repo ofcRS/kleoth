@@ -176,11 +176,12 @@ import Testing
         let scan = ContextMeetingScan.scan(outputDir: root)
         let this = ContextMeeting(folder: current, metadata: try metadata(in: current), hasSummary: false)
         let picked = EarlierMeetings.pick(for: this, among: scan)
-        #expect(picked.map(\.meeting.day) == ["2026-11-13", "2026-11-06"], "Only earlier ones, with a summary, newest first.")
-        #expect(picked.allSatisfy { $0.relation == .series })
+        // The series' earlier ones with a summary, newest first; then, room left, the newer side chat with Anna.
+        #expect(picked.map(\.meeting.day) == ["2026-11-13", "2026-11-06", "2026-11-20"])
+        #expect(picked.map(\.relation) == [.series, .series, .people])
     }
 
-    @Test func withoutASeriesOnlyTheSamePeopleCount() throws {
+    @Test func withoutASeriesOnlyMeetingsEveryoneHereWasInCount() throws {
         try meeting("2026-11-10-100000", title: "Pair", people: [Self.anna, Self.boris], tldr: "Pair.")
         try meeting("2026-11-12-100000", title: "Wide", people: [Self.anna, Self.carla, Self.boris,
                                                                   MeetingAttendee(name: "Dan Example", email: "dan@example.com"),
@@ -190,12 +191,17 @@ import Testing
         let current = try meeting("2026-11-27-100000", title: "Catch-up", people: [Self.anna, Self.boris])
         let this = ContextMeeting(folder: current, metadata: try metadata(in: current), hasSummary: false)
         let picked = EarlierMeetings.pick(for: this, among: ContextMeetingScan.scan(outputDir: root))
-        #expect(picked.map(\.meeting.title) == ["Pair"], "Exactly the same two people; a wider meeting or another person is nothing.")
-        #expect(picked.first?.relation == .people)
+        #expect(picked.map(\.meeting.title) == ["Pair", "Wide"],
+                "The same two people first, then a wider meeting both were in; one without them is nothing.")
+        #expect(picked.allSatisfy { $0.relation == .people })
     }
 
-    /// Review round item 1: the same people both ways, one identity rule.
+    /// Review round item 1: everyone here was there (the rule); the same
+    /// people both ways (the ranking); one identity rule.
     @Test func samePeopleMeansExactlyTheSamePeople() {
+        #expect(EarlierMeetings.everyone([Self.anna], wasIn: [Self.anna, Self.boris]))
+        #expect(!EarlierMeetings.everyone([Self.anna, Self.boris], wasIn: [Self.anna]))
+        #expect(!EarlierMeetings.everyone([Self.anna], wasIn: [MeetingAttendee(name: "anna example", email: nil)]))
         #expect(EarlierMeetings.samePeople([Self.anna, Self.boris], [Self.boris, Self.anna]))
         #expect(!EarlierMeetings.samePeople([Self.anna], [Self.anna, Self.boris]))
         #expect(!EarlierMeetings.samePeople([Self.anna, Self.boris], [Self.anna]))
@@ -223,7 +229,7 @@ import Testing
         let block = try #require(context.prepare(meetingDir: current, metadata: try metadata(in: current), code: "c0dec0dec0de"))
         #expect(block.text.contains("| I lead the billing team."))
         #expect(block.text.contains("| Agenda: the launch plan."))
-        #expect(block.text.contains("| Anna Example: 1 earlier meeting with the user; the last with these same people on 2026-11-20 (“Weekly sync”)."))
+        #expect(block.text.contains("| Anna Example: 1 earlier meeting with the user; the last one with everyone here on 2026-11-20 (“Weekly sync”)."))
         #expect(block.text.contains("| 2026-11-20 · Weekly sync (the same calendar series)"))
         #expect(block.text.contains("| Action items: Anna Example: Send the draft (due Friday)"))
         #expect(!block.text.contains("@"))

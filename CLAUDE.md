@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1067 + 10 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1069 + 10 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -367,8 +367,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   lowest shrinking first) in the USER message between the header and `Transcript:`; system prompt and schema
   SHA-256-pinned; off or empty = byte-identical request. Every section LiveCheckPrompt-fenced (per-request code, `| `
   lines) and scrubbed (`PersonalContextPrompt.scrubbed`: addresses, link `pwd=`-style values, passcode/PIN lines);
-  earlier meetings and a person's "last met" ONLY from meetings with EXACTLY the same people (`EarlierMeetings.samePeople`,
-  series included; identity = address when both have one, name only when neither has: `identityKey`); declined
+  earlier meetings and a person's "last met" ONLY from meetings EVERYONE in this one was in (current ⊆ earlier,
+  `EarlierMeetings.qualifies`; series included; ranked series > exact set > supersets; empty lists only within a series; identity = address when both have one, name only when neither has: `identityKey`); declined
   attendees are nobody's people; near the token guard the block is dropped, never fatal; people files and earlier meetings are deterministic (`meta.json` + existing
   `summary.json`, no model-written memory); built off the main actor for all four app summary paths + the CLI;
   `localtranscribe` (the demo data) never builds one.
@@ -597,8 +597,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   core + CLI + capture tests (matcher and prompt builder red first), both builds, the release build's smoke test, the
   CLI on invented folders. Not yet: anything by eye (popover card, Up next, onboarding row, Settings sections,
   Preview), a real calendar (no access on the build Mac: ids/series keys across Google/Exchange/iCloud unprobed), a
-  real summary with a block (design §6 checklist 1–15). Review round (design §7, same day): same-people-only earlier
-  meetings, scrubbing, whole-line markers, hashed people files, pin limit, shared-calendar events stripped, one
+  real summary with a block (design §6 checklist 1–15). Review round (design §7, same day): earlier meetings only when
+  everyone here was in them, scrubbing, whole-line markers, hashed people files, pin limit, shared-calendar events stripped, one
   `EKEventStore` off main; items 1–6 red first.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

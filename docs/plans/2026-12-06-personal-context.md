@@ -124,11 +124,11 @@ Sections, in priority order (the first is kept longest when the total is over):
 1. **Profile** (`me.md`, comments out): at most 2,000 characters.
 2. **The event's notes** (`calendar_notes`): at most 1,200.
 3. **People in this meeting** (declined attendees are not): at most 10, each its name, how many earlier
-   meetings with the user (a number), the date and title of the last earlier meeting with exactly this
-   meeting's people (none without one), and the user's notes from the person's file (outside
+   meetings with the user (a number), the date and title of the last earlier meeting that everyone in this
+   meeting was in (none without one), and the user's notes from the person's file (outside
    Kleoth's markers, only while the file has them; at most 300 characters).
-4. **Earlier meetings**: only meetings with exactly this meeting's people (§7 item 1); the same
-   `calendar_series_key` first; with none, any such meeting. Only meetings that started before this one and have a `summary.json`; the newest
+4. **Earlier meetings**: only meetings that everyone in this meeting was in (§7 item 1); the same
+   `calendar_series_key` first, then meetings of exactly these people, then larger ones. Only meetings that started before this one and have a `summary.json`; the newest
    3; each its date, title, TL;DR (≤ 500) and up to 5 action items (≤ 160 each), introduced as "Kleoth
    does not know whether they were done".
 
@@ -167,7 +167,7 @@ only as long as the JSON shape and the transcript's language stay as asked.
   block (and from the request's `Participants:` line, §7 item 2c), with link passwords and passcode/PIN lines;
   anything else the user or an invite wrote goes as written.
 - No earlier meeting's text (TL;DR, action items, title, date) reaches a meeting with someone who was not in
-  it (§7 item 1). An event only on a calendar shared with the user keeps no people and no notes (§7 item 14).
+  it: an earlier meeting qualifies only when everyone in this meeting was in it (§7 item 1). An event only on a calendar shared with the user keeps no people and no notes (§7 item 14).
 - The calendar is read only with access already given; nothing is logged (titles, attendees and notes
   stay out of the unified log); a demo launch reads no calendar and builds no block.
 - `context.json` and Settings' Preview show exactly what was or would be sent (Preview uses the same
@@ -266,20 +266,26 @@ shared event, the block dropped inside `summarize`) were written with their fixe
 
 1. **Earlier meetings leaked to people who were not in them.** The invariant: no text of an earlier meeting
    (TL;DR, action items, title, date) reaches the summary of a meeting that includes someone who was not in that
-   earlier meeting. The rule (`EarlierMeetings.samePeople`, `pick`, `PersonalContext.inputs`):
+   earlier meeting. The rule (`EarlierMeetings.qualifies`, `pick`, `PersonalContext.inputs`; first shipped in
+   this round as exact-same-set, then relaxed to the subset below at the coordinator's request — the exact set
+   excluded meetings the invariant allows, such as a Bob + Dave meeting for a later Bob one-to-one):
    - Identity (`MeetingAttendee.identityKey`): `email:<address>` when the person has an address, else
      `name:<display name, lowercased>`. Two people are the same only when their keys are equal: an address never
      matches a bare name, two addresses never match through a shared name. One key, so the relation is an
      equivalence and `rebuildAll`, `otherPeople`, the scan and the block all agree.
-   - An earlier meeting qualifies only when its people and this meeting's people are the same set, both ways:
-     everyone here was there, and everyone there is here. The user is never one of the people; declined attendees
-     are not people (item 10). Two empty sets are the same (a solo series); one empty set matches nothing.
+   - An earlier meeting qualifies when everyone in this meeting was in it: this meeting's people ⊆ the earlier
+     meeting's, this meeting's list non-empty. The earlier meeting may have had more people (they are not here to
+     read anything). The user is never one of the people; declined attendees are not people (item 10). A meeting of
+     nobody else qualifies only against an occurrence of its own series that had nobody else either.
    - Series too: a series occurrence is quoted only under the same rule (no exception argued: a weekly with a
-     guest this week must not get last week's text). Series matches still come first; with none, any meeting of
-     the same people outside a series (not for a meeting of nobody else or of more than 15 people).
+     guest this week must not get last week's text).
+   - Ranking (`pick`, newest first within each, the first 3): the same series; then meetings of exactly these
+     people; then larger meetings that included them all. The two people tiers are not used for a meeting of
+     nobody else or of more than 15 people, and skip meetings of more than 15.
    - A person's line keeps their count of earlier meetings with the user (a number, no text of any meeting), but
-     the date and title it names are those of the newest earlier meeting with exactly this meeting's people, and
-     none without one ("…; the last with these same people on DAY (“Title”)").
+     the date and title it names are those of the newest earlier meeting that qualifies, and none without one
+     ("…; the last one with everyone here on DAY (“Title”)"). An earlier meeting's line says "(everyone here was in
+     it)" instead of "(with the same people)".
 2. **"E-mail addresses never go" was not enforced.**
    - (a) A people file without its marker lines sends no notes. Its next rewrite puts Kleoth's part back on top and
      drops only the lines in a form Kleoth writes (a stray marker, `# <the name Kleoth writes>`, `- E-mail:`,
@@ -314,7 +320,7 @@ shared event, the block dropped inside `summarize`) were written with their fixe
    throwing, and every caller asks first (`carry(background:…)`) so `context.json` records `left_out:
    "transcript_too_long"` with an empty `block` and every source `left_out`. The CLI says so on stderr.
 10. Declined attendees are nobody's people (`MeetingAttendee.declined`): no people file, no count, not in the
-    same-people rule. An event whose other attendees all declined has no people, not the stored names.
+    rule of item 1. An event whose other attendees all declined has no people, not the stored names.
 11. The Calendar caption says every summary request names the meeting's people (as names) and what personal
     context adds; CHANGELOG's marker claim describes the whole-line markers and the restore.
 12. One `EKEventStore` for the app's life (`CalendarStore`), made at the first read with access and dropped at a
@@ -329,12 +335,13 @@ shared event, the block dropped inside `summarize`) were written with their fixe
     is not theirs keeps its title, span, ids and head count but no participants, attendees, organizer or notes
     (`CalendarEventFacts.withoutPeopleAndNotes`), so nothing stores or sends them.
 15. Tests named by the review: a file without markers, a fake marker in a name and title (no growth across
-    rewrites), slug collisions and a foreign file, the extra-person and bigger-meeting overlap, a series with a new
+    rewrites), slug collisions and a foreign file, an extra person excluded, a larger earlier meeting allowed, the ranking, solo series only, a series with a new
     person, address-vs-name identity, `rebuildAll` counting once, the pin limit, plus scrubbing, `Participants:`,
     declined people, the trailing slash, the dropped block and its record, the stripped shared event, one row per
     invite.
 
 Verified after the round: `swift build && swift test` (1067 + 10), `swift build --package-path app && swift test
 --package-path app` (77), `KLEOTH_NO_INSTALL=1 bash app/make-app.sh release` with its smoke test, and `kleoth
-context people|preview` on invented folders (hashed file names, whole-line markers, the new person line). Not
+context people|preview` on invented folders (hashed file names, whole-line markers, the new person line). After the
+rule's relaxation to the subset: `swift build && swift test` (1069 + 10) and the app build again. Not
 verified: anything by eye or against a real calendar (§5, §6 13–15).

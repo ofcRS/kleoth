@@ -46,7 +46,7 @@ import Foundation
         #expect(text.contains("Quote code: \(Self.code)."))
         #expect(text.contains("| I lead the billing team at Example Co."))
         #expect(text.contains("| Agenda: the launch plan."))
-        #expect(text.contains("| Anna Example: 2 earlier meetings with the user; the last with these same people on 2026-11-27 (“Weekly sync”)."))
+        #expect(text.contains("| Anna Example: 2 earlier meetings with the user; the last one with everyone here on 2026-11-27 (“Weekly sync”)."))
         #expect(text.contains("| Notes: Owns the invoices service."))
         #expect(text.contains("| 2026-11-27 · Weekly sync (the same calendar series)"))
         #expect(text.contains("| TL;DR: The billing page moves on Friday."))
@@ -161,7 +161,7 @@ import Foundation
     @Test func aMeetingRelatedByPeopleSaysSo() throws {
         let block = try #require(PersonalContextPrompt.block(
             PersonalContextInputs(earlierMeetings: [Self.meeting("2026-11-27", relation: .people, items: [])]), code: Self.code))
-        #expect(block.text.contains("| 2026-11-27 · Weekly sync (with the same people)"))
+        #expect(block.text.contains("| 2026-11-27 · Weekly sync (everyone here was in it)"))
         #expect(!block.text.contains("Action items:"))
         #expect(block.sources.first?.relation == "people")
     }

@@ -117,24 +117,37 @@ extension URL {
 }
 
 /// Which earlier meetings a summary is told about (design §2.3, review round
-/// §11): only meetings with EXACTLY this meeting's people — everyone in this
-/// meeting was in the earlier one, and everyone in the earlier one is in this
-/// one (`samePeople`) — so no earlier meeting's text reaches someone who was
-/// not in it. The same calendar series first, under the same rule; with none,
-/// any such meeting. Only meetings that started before this one and have a
-/// summary.
+/// §7): only meetings that everyone in this meeting was in (`qualifies`:
+/// this meeting's people ⊆ the earlier one's), so no earlier meeting's text
+/// reaches someone who was not in it. Ranked: the same calendar series first,
+/// then meetings of exactly these people, then larger ones that included
+/// them all; newest first within each. Only meetings that started before
+/// this one and have a summary.
 public enum EarlierMeetings {
     public static func pick(for current: ContextMeeting, among all: [ContextMeeting],
                             limit: Int = PersonalContextPrompt.earlierLimit)
         -> [(meeting: ContextMeeting, relation: PersonalContextEarlierMeeting.Relation)] {
-        let candidates = before(current, among: all).filter { $0.hasSummary && samePeople(current.people, $0.people) }
-        if let key = current.seriesKey {
-            let series = candidates.filter { $0.seriesKey == key }
-            if !series.isEmpty { return series.prefix(limit).map { ($0, .series) } }
+        let candidates = before(current, among: all).filter { $0.hasSummary && qualifies($0, for: current) }
+        let series = candidates.filter { current.seriesKey != nil && $0.seriesKey == current.seriesKey }
+        // Outside a series, a meeting of nobody else (or of more than 15) says nothing about who this one is with.
+        let others = current.people.isEmpty || current.isLarge ? [] : candidates.filter { candidate in
+            !candidate.isLarge && !series.contains { $0.folder.isSameFolder(as: candidate.folder) }
         }
-        // Outside a series, a meeting of nobody else says nothing about who this one is with.
-        guard !current.people.isEmpty, !current.isLarge else { return [] }
-        return candidates.filter { !$0.isLarge }.prefix(limit).map { ($0, .people) }
+        let exact = others.filter { samePeople(current.people, $0.people) }
+        let wider = others.filter { !samePeople(current.people, $0.people) }
+        return Array((series.map { ($0, PersonalContextEarlierMeeting.Relation.series) }
+                      + (exact + wider).map { ($0, PersonalContextEarlierMeeting.Relation.people) }).prefix(limit))
+    }
+
+    /// `earlier` may be quoted to `current`: every person of `current` (the
+    /// user and declined attendees are never people) was in `earlier`, by
+    /// `MeetingAttendee.identityKey`. A meeting of nobody else qualifies only
+    /// against an occurrence of its own series that had nobody else either.
+    public static func qualifies(_ earlier: ContextMeeting, for current: ContextMeeting) -> Bool {
+        guard !current.people.isEmpty else {
+            return current.seriesKey != nil && earlier.seriesKey == current.seriesKey && earlier.people.isEmpty
+        }
+        return everyone(current.people, wasIn: earlier.people)
     }
 
     /// The other meetings that started before `current`, newest first.
@@ -145,11 +158,14 @@ public enum EarlierMeetings {
         })
     }
 
-    /// The same people on both sides (`MeetingAttendee.isSamePerson`): each
-    /// of `a` is in `b` and each of `b` is in `a`. Two empty lists are the
-    /// same (a solo series); one empty list matches nothing else.
+    /// Each of `people` is in `meeting` (`MeetingAttendee.isSamePerson`).
+    public static func everyone(_ people: [MeetingAttendee], wasIn meeting: [MeetingAttendee]) -> Bool {
+        people.allSatisfy { person in meeting.contains { $0.isSamePerson(as: person) } }
+    }
+
+    /// The same people on both sides: each of `a` is in `b` and each of `b`
+    /// is in `a`. Ranks an exact match before a larger meeting.
     public static func samePeople(_ a: [MeetingAttendee], _ b: [MeetingAttendee]) -> Bool {
-        a.allSatisfy { person in b.contains { $0.isSamePerson(as: person) } }
-            && b.allSatisfy { person in a.contains { $0.isSamePerson(as: person) } }
+        everyone(a, wasIn: b) && everyone(b, wasIn: a)
     }
 }

@@ -36,9 +36,9 @@ public struct PersonalContext: Sendable {
         var current = ContextMeeting(folder: meetingDir, metadata: metadata, hasSummary: false)
         if current.startedAt == nil { current.startedAt = Date() }
         let before = EarlierMeetings.before(current, among: scan).filter { !$0.isLarge }
-        // The one earlier meeting a person's line may name: the newest with
-        // exactly this meeting's people (review round item 1).
-        let lastTogether = before.first { EarlierMeetings.samePeople(current.people, $0.people) }
+        // The one earlier meeting a person's line may name: the newest that
+        // everyone in this meeting was in (review round item 1).
+        let lastTogether = before.first { EarlierMeetings.qualifies($0, for: current) }
 
         if !current.isLarge {
             inputs.people = current.people.compactMap { person in

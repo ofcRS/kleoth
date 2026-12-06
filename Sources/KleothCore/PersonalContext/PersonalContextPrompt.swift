@@ -6,9 +6,9 @@ public struct PersonalContextPerson: Sendable {
     public var name: String
     /// Meetings with the user before this one (the scan's count; a number only).
     public var earlierMeetings: Int
-    /// `yyyy-MM-dd` and title of the last earlier meeting with exactly this
-    /// meeting's people (`EarlierMeetings.samePeople`); nil without one, so
-    /// no meeting someone else here was not in is ever named.
+    /// `yyyy-MM-dd` and title of the last earlier meeting that everyone in
+    /// this meeting was in (`EarlierMeetings.qualifies`); nil without one, so
+    /// no meeting someone here was not in is ever named.
     public var lastMet: String?
     public var lastTitle: String?
     /// The user's own notes from the person's file (outside Kleoth's markers).
@@ -28,7 +28,7 @@ public struct PersonalContextEarlierMeeting: Sendable {
     public enum Relation: String, Sendable {
         /// The same recurring calendar event (`calendar_series_key`).
         case series
-        /// Exactly the same people (`EarlierMeetings.samePeople`).
+        /// Everyone in this meeting was in it (`EarlierMeetings.qualifies`).
         case people
     }
 
@@ -227,7 +227,7 @@ public enum PersonalContextPrompt {
         }
         if person.earlierMeetings > 0 {
             if let day = person.lastMet {
-                line += "; the last with these same people on \(day)"
+                line += "; the last one with everyone here on \(day)"
                 if let title = person.lastTitle.map(LiveCheckPrompt.singleLine), !title.isEmpty { line += " (“\(title)”)" }
             }
             line += "."
@@ -239,7 +239,7 @@ public enum PersonalContextPrompt {
     }
 
     static func earlierEntry(_ meeting: PersonalContextEarlierMeeting) -> String {
-        let relation = meeting.relation == .series ? "the same calendar series" : "with the same people"
+        let relation = meeting.relation == .series ? "the same calendar series" : "everyone here was in it"
         var lines = ["\(meeting.date) · \(LiveCheckPrompt.singleLine(meeting.title)) (\(relation))"]
         let tldr = LiveCheckPrompt.singleLine(meeting.tldr)
         if !tldr.isEmpty { lines.append("TL;DR: " + capped(tldr, at: tldrLimit)) }
