@@ -33,6 +33,9 @@ import Foundation
         #expect(Settings.load(config: ["output_dir": "  "]).outputDir.path == home.appendingPathComponent("Kleoth").path)
         #expect(Settings.load(config: ["output_dir": "/Volumes/Notes/Meetings"]).outputDir.path == "/Volumes/Notes/Meetings")
         #expect(Settings.load(config: ["output_dir": "~/Meetings"]).outputDir.path == NSHomeDirectory() + "/Meetings")
+        // A relative path is the home folder's, never the working directory's (meetings are written there too).
+        #expect(Settings.load(config: ["output_dir": "Meetings/2026"]).outputDir.path == home.appendingPathComponent("Meetings/2026").path)
+        #expect(Settings.load(config: ["output_dir": "./Meetings/../Notes"]).outputDir.path == home.appendingPathComponent("Notes").path)
     }
 
     // MARK: - Microphone (the pill menu's pick, 2026-09-09)
