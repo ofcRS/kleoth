@@ -37,4 +37,8 @@ if [ -d "$FW" ]; then
     codesign "${FLAGS[@]}" "$V/Updater.app"
     codesign "${FLAGS[@]}" "$FW"
 fi
+# The `kleoth` tool (`kleoth mcp`): a plain binary, no entitlements; signed before the app seals it.
+if [ -e "$APP/Contents/Helpers/kleoth" ]; then
+    codesign "${FLAGS[@]}" --identifier dev.kleoth.cli "$APP/Contents/Helpers/kleoth"
+fi
 codesign "${FLAGS[@]}" --entitlements "$DIR/bundle/Kleoth.entitlements" "$APP"

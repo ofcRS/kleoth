@@ -271,6 +271,7 @@ struct SettingsView: View {
             calendarSection
             SettingsMeetingDetectionSection()
             SettingsLiveCheckSection()
+            SettingsMeetingsMCPSection()
             historySection("Open Meetings", target: .meetings)
         case .dictation:
             SettingsDictationSection(
