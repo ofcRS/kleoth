@@ -19,6 +19,7 @@ struct Kleoth: AsyncParsableCommand {
             Rename.self,
             Render.self,
             Illustrate.self,
+            ContextCommand.self,
         ]
     )
 }
@@ -209,6 +210,9 @@ struct Summarize: AsyncParsableCommand {
     @Flag(name: .long, help: "Send no personal-dictionary terms: no keyterms to ElevenLabs (they cost slightly more), no preferred spellings to the AI provider.")
     var noDictionary: Bool = false
 
+    @Flag(name: .long, help: "Send no personal context (your profile, the meeting's people, earlier meetings, the event's notes), even with personal_context on in config.json.")
+    var noContext: Bool = false
+
     func run() async throws {
         // Checked before any provider is detected or called. The ceiling keeps
         // the cut-off retry's doubled budget far from overflow.
@@ -252,7 +256,8 @@ struct Summarize: AsyncParsableCommand {
                 dir: inputURL,
                 summarizer: summarizer,
                 model: resolvedModel,
-                provider: selection.provider
+                provider: selection.provider,
+                settings: settings
             )
             return
         }
@@ -273,12 +278,16 @@ struct Summarize: AsyncParsableCommand {
         metadata.summaryProvider = selection.provider.rawValue
         let options = ScribeOptions.meeting(keyterms: terms)
         announceKeyterms(terms)
+        // A fresh file has no calendar event: the profile at most.
+        let background = personalContext(settings: settings, outputDir: baseDir, meetingDir: nil, metadata: metadata)
+        announcePersonalContext(background, provider: selection.provider)
 
         let result = try await pipeline.run(
             audioFile: inputURL,
             metadata: metadata,
             options: options,
-            summarize: true
+            summarize: true,
+            personalContext: background
         )
 
         let summaryPath = result.meetingDir.appendingPathComponent("summary.md").path
@@ -297,6 +306,21 @@ struct Summarize: AsyncParsableCommand {
     /// keyterms and the summary's preferred spellings (none with `--no-dictionary`).
     func vocabulary(dictionary: PersonalDictionaryStore = PersonalDictionaryStore()) -> [String] {
         noDictionary ? [] : dictionary.sentTerms()
+    }
+
+    /// The personal-context block this command sends (design 2026-12-06):
+    /// none unless `personal_context` is `"true"` in config.json, none with
+    /// `--no-context`. With a meeting folder, that meeting's people files are
+    /// rewritten first, as in the app. `outputDir` holds `context/`.
+    func personalContext(settings: Settings, outputDir: URL, meetingDir: URL?, metadata: MeetingMetadata) -> PersonalContextBlock? {
+        guard settings.personalContext, !noContext else { return nil }
+        return PersonalContext(outputDir: outputDir).prepare(meetingDir: meetingDir, metadata: metadata)
+    }
+
+    /// Says on stderr how much personal context goes to the provider — never what.
+    private func announcePersonalContext(_ block: PersonalContextBlock?, provider: AIProvider) {
+        guard let block else { return }
+        printError("Sending \(block.text.count) characters of personal context to \(provider.displayName) (--no-context sends none; `kleoth context preview` shows them).")
     }
 
     /// The cost a re-summarized meeting records: the new summary's cost, and
@@ -334,13 +358,24 @@ struct Summarize: AsyncParsableCommand {
         dir: URL,
         summarizer: Summarizer,
         model: String,
-        provider: AIProvider
+        provider: AIProvider,
+        settings: Settings
     ) async throws {
         let transcript = try store(forBase: dir).loadTranscript(in: dir)
 
         var metadata = try loadMetadata(in: dir)
         metadata.model = model
         metadata.summaryProvider = provider.rawValue
+
+        // Personal context lives beside the meetings: the folder this one is in.
+        let background = personalContext(settings: settings, outputDir: dir.deletingLastPathComponent(),
+                                         meetingDir: dir, metadata: metadata)
+        announcePersonalContext(background, provider: provider)
+        var summarizer = summarizer
+        // Near the token guard the block gives way rather than failing the summary.
+        let leftOut = summarizer.carry(background: background?.text, transcript: transcript, metadata: metadata)
+            ? PersonalContextRecord.transcriptTooLong : nil
+        if leftOut != nil { printError("The transcript is too long to add personal context: the summary goes without it.") }
 
         let (summary, summaryUSD) = try await summarizer.summarize(
             transcript: transcript,
@@ -383,6 +418,7 @@ struct Summarize: AsyncParsableCommand {
             speakerMap: speakerMap,
             metadata: metadata
         )
+        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: savedDir)
 
         let summaryPath = savedDir.appendingPathComponent("summary.md").path
         print("Summary written to: \(summaryPath)")

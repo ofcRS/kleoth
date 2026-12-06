@@ -74,6 +74,20 @@ public enum MeetingServiceMatcher {
         }
     }
 
+    /// Whether an event's URL / location / notes hold a call link: one of the
+    /// services' web addresses (never a bare service name, which an agenda can
+    /// mention without being a call). "Up next" lists such events first.
+    public static func hasCallLink(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return callLinkHosts.contains { lower.contains($0) }
+    }
+
+    static let callLinkHosts = [
+        "meet.google.com", "zoom.us/", "zoomgov.com/", "teams.microsoft.com", "teams.live.com", "webex.com/",
+        "whereby.com/", "meet.jit.si", "telemost.yandex", "talk.kontur", "vk.com/call", "jazz.sber",
+        "facetime.apple.com", "chime.aws", "gotomeet", "around.co/", "discord.gg/", "slack.com/huddle",
+    ]
+
     /// Lowercase tokens a calendar event's URL / location / notes would carry
     /// for a service — given its id ("google-meet") or its name ("Google Meet").
     public static func linkTokens(forService service: String) -> [String] {

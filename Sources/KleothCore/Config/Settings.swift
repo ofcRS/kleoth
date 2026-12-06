@@ -48,6 +48,11 @@ public struct Settings: Sendable {
     public var coverSettings: CoverSettings
     /// "Check that" during a meeting (design doc 2026-12-03); off by default.
     public var liveCheck: LiveCheckSettings
+    /// Personal context in summaries (design doc 2026-12-06): the profile,
+    /// the meeting's people, earlier meetings and the event's notes go into
+    /// each summary request. Strict opt-in (`personal_context` = `"true"`
+    /// only), off by default — an update opts nobody in.
+    public var personalContext: Bool
 
     public init(
         outputDir: URL,
@@ -63,7 +68,8 @@ public struct Settings: Sendable {
         inputDeviceId: String? = nil,
         providerSettings: ProviderSettings = ProviderSettings(),
         coverSettings: CoverSettings = CoverSettings(),
-        liveCheck: LiveCheckSettings = LiveCheckSettings()
+        liveCheck: LiveCheckSettings = LiveCheckSettings(),
+        personalContext: Bool = false
     ) {
         self.outputDir = outputDir
         self.defaultModel = defaultModel
@@ -79,7 +85,11 @@ public struct Settings: Sendable {
         self.providerSettings = providerSettings
         self.coverSettings = coverSettings
         self.liveCheck = liveCheck
+        self.personalContext = personalContext
     }
+
+    /// The `personal_context` key, in `config.json` and the app's Keychain.
+    public static let personalContextKey = "personal_context"
 
     /// `providerSettings` with OpenRouter's two models filled from the
     /// legacy `defaultModel` / `dictationModel` settings when no `ai_models`
@@ -176,7 +186,9 @@ public struct Settings: Sendable {
             inputDeviceId: inputDeviceId,
             providerSettings: providerSettings,
             coverSettings: CoverSettings.load(config: config),
-            liveCheck: LiveCheckSettings.load(config: config)
+            liveCheck: LiveCheckSettings.load(config: config),
+            // Strict opt-in, the `auto_transcribe` rule.
+            personalContext: config[personalContextKey] == "true"
         )
     }
 

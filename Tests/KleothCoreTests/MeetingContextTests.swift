@@ -18,6 +18,60 @@ import Foundation
         #expect(back.context == context)
     }
 
+    /// Personal-context design §2.1: the event's facts round-trip under the
+    /// exact snake_case keys, and a `meta.json` from before them still reads.
+    @Test func eventFactsRoundTripUnderTheirKeys() throws {
+        var context = MeetingContext(calendarTitle: "Weekly sync")
+        context.calendarEventId = "evt-1@calendar.example"
+        context.calendarSeriesKey = "evt-1@calendar.example"
+        context.calendarName = "Work"
+        context.calendarAttendees = [
+            MeetingAttendee(name: "Me", email: "me@example.com", isUser: true, status: "accepted"),
+            MeetingAttendee(name: "Anna Example", email: "anna@example.com", status: "tentative"),
+        ]
+        context.calendarOrganizer = MeetingAttendee(name: "Boris Example", email: "boris@example.com", status: "accepted")
+        context.calendarNotes = "Agenda: the launch plan."
+        let data = try MeetingStore.makeEncoder().encode(MeetingMetadata(title: "Weekly sync", date: "2026-12-06", context: context))
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let stored = try #require(json["context"] as? [String: Any])
+        #expect(Set(stored.keys) == ["calendar_title", "calendar_event_id", "calendar_series_key", "calendar_name",
+                                     "calendar_attendees", "calendar_organizer", "calendar_notes"])
+        let attendee = try #require((stored["calendar_attendees"] as? [[String: Any]])?.first)
+        #expect(Set(attendee.keys) == ["name", "email", "is_user", "status"])
+        let back = try MeetingStore.makeDecoder().decode(MeetingMetadata.self, from: data)
+        #expect(back.context == context)
+    }
+
+    @Test func aContextFromBeforeTheEventFactsStillDecodes() throws {
+        let old = Data(#"{"title":"Old","date":"2026-11-01","participants":["Anna"],"consent_acknowledged":true,"context":{"started_from":"menu","calendar_title":"Old","calendar_other_attendees":1}}"#.utf8)
+        let context = try #require(try MeetingStore.makeDecoder().decode(MeetingMetadata.self, from: old).context)
+        #expect(context.calendarTitle == "Old")
+        #expect(context.calendarAttendees == nil)
+        #expect(context.calendarSeriesKey == nil)
+        #expect(context.otherPeople.isEmpty)
+    }
+
+    @Test func storedNotesAreTrimmedCappedAndBlankIsNone() {
+        #expect(MeetingContext.storedNotes(nil) == nil)
+        #expect(MeetingContext.storedNotes("  \n ") == nil)
+        #expect(MeetingContext.storedNotes(" Agenda ") == "Agenda")
+        let long = String(repeating: "a", count: MeetingContext.notesLimit + 50)
+        #expect(MeetingContext.storedNotes(long)?.count == MeetingContext.notesLimit)
+    }
+
+    @Test func otherPeopleDropTheUserAndAddTheOrganizerOnce() {
+        var context = MeetingContext()
+        context.calendarAttendees = [
+            MeetingAttendee(name: "Me", email: "me@example.com", isUser: true),
+            MeetingAttendee(name: nil, email: "anna.example@example.com"),
+            MeetingAttendee(name: "Chris", email: nil),
+        ]
+        context.calendarOrganizer = MeetingAttendee(name: "Anna Example", email: "anna.example@example.com")
+        #expect(context.otherPeople.map(\.displayName) == ["Anna Example", "Chris"])
+        #expect(MeetingAttendee.address(fromURL: "mailto:Anna@Example.COM") == "anna@example.com")
+        #expect(MeetingAttendee.address(fromURL: "urn:uuid:1234") == nil)
+    }
+
     @Test func absentContextDecodesNil() throws {
         let data = Data(#"{"title":"Old","date":"2026-06-01","participants":[],"consent_acknowledged":true}"#.utf8)
         let metadata = try MeetingStore.makeDecoder().decode(MeetingMetadata.self, from: data)

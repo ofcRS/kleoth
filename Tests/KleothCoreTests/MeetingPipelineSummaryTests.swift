@@ -47,7 +47,9 @@ import Foundation
     /// Runs the pipeline on a canned transcript into a store under `baseDir`,
     /// with the metadata stamped the way callers stamp it before a run:
     /// model "m", provider "openrouter".
-    static func run(summarizer: Summarizer?, summarize: Bool = true, title: String = "Launch", in baseDir: URL) async throws -> Outcome {
+    static func run(summarizer: Summarizer?, summarize: Bool = true, title: String = "Launch",
+                    personalContext: PersonalContextBlock? = nil, meetingDir: URL? = nil,
+                    in baseDir: URL) async throws -> Outcome {
         let transcriber = CannedTranscriber(response: ScribeResponse(
             words: [ScribeWord(text: "Hello", start: 0, end: 0.5, type: "word", speakerId: "speaker_0")],
             audioDurationSecs: 60
@@ -65,7 +67,9 @@ import Foundation
             audioFile: audioFile,
             metadata: MeetingMetadata(title: title, date: "2026-09-24", model: "m", summaryProvider: "openrouter"),
             options: ScribeOptions(),
-            summarize: summarize
+            summarize: summarize,
+            meetingDir: meetingDir,
+            personalContext: personalContext
         )
         return Outcome(
             summary: result.summary,
@@ -203,6 +207,54 @@ import Foundation
 
         #expect(run.summary != nil)
         #expect(run.meta.title == "Weekly sync with Acme")
+    }
+
+    // MARK: - Personal context (design 2026-12-06 §2.2)
+
+    static let background = PersonalContextBlock(
+        text: "BACKGROUND FOR THIS SUMMARY, from Kleoth.",
+        sources: [PersonalContextSource(kind: "profile", path: "context/me.md", characters: 12, status: "sent")]
+    )
+
+    /// The block rides in the request, and `context.json` says so beside the summary.
+    @Test func aSummaryWithABackgroundRecordsIt() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let client = MockChatClient(results: [.success(ChatCompletion(content: Self.completeAnswer, finishReason: "stop"))])
+
+        let run = try await Self.run(summarizer: Summarizer(client: client), personalContext: Self.background, in: baseDir)
+
+        #expect(try #require(client.calls.first).messages[1].content.contains("\n\nBACKGROUND FOR THIS SUMMARY, from Kleoth.\n\nTranscript:\n"))
+        let record = try #require(PersonalContextRecord.load(in: run.meetingDir))
+        #expect(record.block == Self.background.text)
+        #expect(record.summaryProvider == "openrouter")
+        #expect(record.model == "m")
+    }
+
+    /// A failed summary keeps whatever described the summary before (none here).
+    @Test func aFailedSummaryWritesNoRecord() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let failing = Summarizer(client: MockChatClient(results: [.failure(OpenRouterError.httpError(status: 500, bodySnippet: "x"))]))
+
+        let run = try await Self.run(summarizer: failing, personalContext: Self.background, in: baseDir)
+
+        #expect(run.summary == nil)
+        #expect(!run.hasFile("context.json"))
+    }
+
+    /// A summary written without a block removes an older `context.json`.
+    @Test func aSummaryWithoutABackgroundRemovesAStaleRecord() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("context.json"))
+
+        let run = try await Self.run(summarizer: Self.answering(Self.completeAnswer), meetingDir: dir, in: baseDir)
+
+        #expect(run.summary != nil)
+        #expect(!run.hasFile("context.json"))
     }
 }
 
