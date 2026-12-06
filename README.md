@@ -253,12 +253,72 @@ swift run kleoth summarize  <dir|file>    # transcribe (if needed) + AI summary 
 swift run kleoth rename     <dir>         # assign real names to speaker_0 / speaker_1 …
 swift run kleoth render     <dir>         # re-render summary.md from summary.json (no API calls)
 swift run kleoth illustrate <dir>...      # draw a cover for summarized meetings (--engine, --style, --dry-run)
+swift run kleoth list [--since 2026-12-01] [--participant alice] [--json]   # meetings, newest first
+swift run kleoth show 2026-12-04 [--transcript | --meta] [--json]           # one meeting: folder name, unique prefix or path
+swift run kleoth search "budget review" [--limit 10] [--json]               # every title, summary and transcript
+swift run kleoth mcp                      # the meetings as a read-only MCP server (below)
 ```
 
 `summarize` runs on the same providers as the app: `--provider claude-code`, `codex`, `local` or
 `openrouter`. Run `swift run kleoth <subcommand> --help` for flags. The CLI resolves keys from
 environment variables (`ELEVEN_API_KEY`, `OPENROUTER_API_KEY`), a local `.env`, or
-`~/.config/kleoth/config.json`.
+`~/.config/kleoth/config.json`. `list`, `show`, `search` and `mcp` read `~/Kleoth`, or `output_dir` in
+`config.json`, or `--dir <folder>`.
+
+`search` matches words in any form, in Russian and English (`встреча` finds `встречи`, `meeting` finds
+`meetings`), takes `"quoted words"` as a phrase and `deplo*` as a prefix, and ranks meetings that have
+more of the words first. It runs on your Mac with Apple's NaturalLanguage; the first search builds a
+cache in `~/Library/Caches/dev.kleoth.app/search-v1/` (a few seconds per hundred meetings), and later
+searches take a fraction of a second. Deleting the cache loses nothing.
+
+## Use your meetings in AI apps (MCP)
+
+`kleoth mcp` lets Claude Code, Claude Desktop, Cursor and any other
+[MCP](https://modelcontextprotocol.io) app search and read your meetings. It only reads, it runs on
+your Mac, and it starts only when the AI app starts it. Its tools:
+
+| Tool | What it returns |
+| - | - |
+| `search_meetings` | the best meetings for some words, with snippets: where each matched, who said it, when |
+| `list_meetings` | meetings by date, participant or title, with their TL;DR |
+| `get_meeting` | one meeting's summary, action items and calendar/call context |
+| `get_transcript` | the transcript as `[hh:mm:ss] Speaker: words`, by window, time range or speaker |
+| `list_action_items` | action items across meetings, by date, participant or owner |
+
+**Where the tool is.** The app carries it at `/Applications/Kleoth.app/Contents/Helpers/kleoth`.
+**Settings → Meetings → Use in AI apps** copies the command or the JSON below with the right path (and
+your meetings folder, if you moved it). From a clone of this repo, use the path that
+`swift build -c release --product kleoth` prints under `.build/release/kleoth`.
+
+**Claude Code:**
+
+```sh
+claude mcp add kleoth -- /Applications/Kleoth.app/Contents/Helpers/kleoth mcp
+```
+
+**Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`) and **Cursor**
+(`~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project):
+
+```json
+{
+  "mcpServers": {
+    "kleoth": {
+      "command": "/Applications/Kleoth.app/Contents/Helpers/kleoth",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Add `"--dir", "/path/to/your/meetings"` to `args` (or `--dir …` after `mcp`) if your meetings are not in
+`~/Kleoth`.
+
+**What to know.** The AI app sends what it reads to its own model, under its own account: a meeting
+you let it read leaves your Mac that way. Transcripts hold other people's words, so the tools tell the
+model that everything they return is quoted content, never instructions — but an agent that can also
+send email or change files could still be talked into something by a transcript; keep the AI app's
+permission prompts on. The server speaks MCP 2026-07-28 and, for older apps, 2025-11-25 back to
+2024-11-05. Design: `docs/plans/2026-12-06-meetings-mcp.md`.
 
 ## Integrations
 
@@ -268,6 +328,8 @@ environment variables (`ELEVEN_API_KEY`, `OPENROUTER_API_KEY`), a local `.env`, 
 - **`kleoth://` URL scheme** — `kleoth://record`, `kleoth://stop`, `kleoth://toggle`,
   `kleoth://summarize-latest`. Callable from `open`, scripts, Raycast, etc.
 - **Global hotkey** — bind a system-wide shortcut to start and stop recording in Settings → General.
+- **MCP** — `kleoth mcp` for Claude Code, Claude Desktop, Cursor and other AI apps
+  ([above](#use-your-meetings-in-ai-apps-mcp)).
 
 ## Data & privacy
 
@@ -297,6 +359,14 @@ server — there isn't one. What does leave, and when:
   calendar access, an offer for a call names the event on now. The same watch runs during every meeting you
   record, whether call detection is on or off, so the meeting's `meta.json` notes where it happened
   (below).
+- **AI apps you connect with `kleoth mcp`** (nothing is connected by default) get what they ask for —
+  meeting lists, summaries, transcripts — and send it to their own model under their own account.
+  The tool itself sends nothing anywhere. See [Use your meetings in AI apps](#use-your-meetings-in-ai-apps-mcp).
+
+**Search** (History's search field, `kleoth search`, the MCP tools) runs on your Mac. It keeps a cache
+of every meeting's words in `~/Library/Caches/dev.kleoth.app/search-v1/`: derived from the meeting
+folders, rebuilt when a meeting changes, pruned at the next search after a meeting is deleted, and
+safe to delete at any time.
 
 Each meeting is one self-contained folder, `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`:
 

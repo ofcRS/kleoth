@@ -14,7 +14,8 @@ in `CHANGELOG.md`; the state of work in flight is in `CLAUDE.md` → State.
   "Send again" on a meeting. "Check that" (2026-12-03, `docs/plans/2026-12-03-live-check.md`) already
   talks to T3 over ssh (`LiveCheckRemote`, `T3Agent`, the private shared connection): reuse them.
 - **`kleoth mcp`.** A stdio MCP server over the meetings on disk (list, read a transcript, read a
-  summary), after the push above.
+  summary). Built on `feature/meetings-mcp` (2026-12-06, `docs/plans/2026-12-06-meetings-mcp.md`), with
+  on-device full-text search; waiting on a run from a real AI app.
 
 ## Later
 
