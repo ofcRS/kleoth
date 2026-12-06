@@ -141,6 +141,16 @@ enum AppConfig {
             if let value = Keychain.get(key) { liveCheck[key] = value }
         }
         if !liveCheck.isEmpty { merged.liveCheck = merged.liveCheck.overlaid(with: liveCheck) }
+        // After a meeting: every key under its own `after_meeting_*` name (the webhook
+        // secret included: a credential, kept in this Keychain item). A key the app set
+        // wins, "false" and a cleared field included (stored as
+        // `AfterMeetingSettings.clearedValue`, as the item drops an empty string); a key it
+        // never set shows config.json's value (review item 9).
+        var afterMeeting: [String: String] = [:]
+        for key in AfterMeetingSettings.Key.all {
+            if let value = Keychain.get(key) { afterMeeting[key] = value }
+        }
+        if !afterMeeting.isEmpty { merged.afterMeeting = merged.afterMeeting.overlaid(with: afterMeeting) }
         // Personal context in summaries: the same strict "true" opt-in.
         if let personal = Keychain.get(Keychain.Account.personalContext), !personal.isEmpty {
             merged.personalContext = (personal == "true")
@@ -161,6 +171,7 @@ enum AppConfig {
             merged.meetingDetection = false      // no controller runs on a demo launch anyway
             merged.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
             merged.personalContext = false           // no summary runs on a demo launch either
+            merged.afterMeeting = AfterMeetingSettings()   // no action runs or asks for access
         }
         return merged
     }

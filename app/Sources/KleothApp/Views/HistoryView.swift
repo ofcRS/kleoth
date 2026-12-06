@@ -66,6 +66,7 @@ struct HistoryView: View {
     @EnvironmentObject private var screenRecording: ScreenRecordingController
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var covers: CoverController
+    @EnvironmentObject private var afterMeeting: AfterMeetingController
     @State private var scope: HistoryScope = .meetings
     @State private var selection = Set<RecentMeeting.ID>()
     @State private var search = ""
@@ -189,6 +190,7 @@ struct HistoryView: View {
                             isSummarizing: controller.isSummarizingMeeting(meeting.directory),
                             showsCover: covers.showsCovers,
                             isDrawingCover: covers.isBusy(meeting.directory),
+                            failedActions: afterMeeting.failedActions(at: meeting.directory),
                             searchHit: searchHit(for: meeting),
                             isRenaming: renamingID == meeting.id,
                             renameDraft: $renameDraft,
@@ -510,6 +512,9 @@ private struct MeetingSidebarRow: View {
     /// Whether a cover job is queued or running for this meeting: the row
     /// then shows the tile with its spinner even before there is a picture.
     let isDrawingCover: Bool
+    /// After-meeting actions that FAILED here (design 2026-12-06 §9): a quiet
+    /// mark, the names in its tooltip, the details on the meeting page.
+    let failedActions: [AfterMeetingAction]
     /// Where the History search found its words in this meeting, if it did.
     let searchHit: MeetingSearchHit?
     let isRenaming: Bool
@@ -597,6 +602,13 @@ private struct MeetingSidebarRow: View {
                 if let errorMessage {
                     KleothPill("Failed", systemImage: "exclamationmark.triangle", tint: KleothPalette.failureTint)
                         .help(errorMessage)
+                }
+                if !failedActions.isEmpty {
+                    Image(systemName: "exclamationmark.arrow.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(KleothPalette.failureTint)
+                        .help("After this meeting, failed: \(failedActions.map(\.title).joined(separator: ", ")). Details on the meeting page.")
+                        .accessibilityLabel("After-meeting action failed: \(failedActions.map(\.title).joined(separator: ", "))")
                 }
             }
         }

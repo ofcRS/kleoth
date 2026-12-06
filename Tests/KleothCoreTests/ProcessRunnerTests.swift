@@ -122,8 +122,12 @@ private func cpuTimeSeconds() -> Double {
     /// merely "eventually" — a pending EOF landing after the collectors were
     /// released used to leave a dispatch source re-arming in a tight loop.
     /// Proven two ways: the runner still works right after, and CPU usage
-    /// over the following second stays near idle (a busy spin burns most of
-    /// a core, not a fraction of one).
+    /// stays near idle (a busy spin burns most of a core, not a fraction of
+    /// one). The CPU is the WHOLE process's, and other suites run alongside
+    /// this one: their bursts can fill any one window on a busy machine (it
+    /// failed 1 run in 8 with every core hogged and no after-meeting test in
+    /// the run). A spin never lets up, so the check passes on the first
+    /// quiet half-second of up to twenty, at the same 30%-of-a-core bound.
     @Test func timedOutRunLeavesNoArmedReaders() async throws {
         await #expect(throws: ProviderError.timedOut) {
             _ = try await runner.run(
@@ -132,10 +136,14 @@ private func cpuTimeSeconds() -> Double {
         }
         try await Task.sleep(for: .milliseconds(300))
 
-        let cpuBefore = cpuTimeSeconds()
-        try await Task.sleep(for: .seconds(1))
-        let cpuAfter = cpuTimeSeconds()
-        #expect(cpuAfter - cpuBefore < 0.3)
+        var windows: [Double] = []
+        for _ in 0..<20 {
+            let cpuBefore = cpuTimeSeconds()
+            try await Task.sleep(for: .milliseconds(500))
+            windows.append(cpuTimeSeconds() - cpuBefore)
+            if windows.last! < 0.15 { break }
+        }
+        #expect(windows.last! < 0.15, "no quiet half-second: CPU per window \(windows)")
 
         let followUp = try await runner.run(
             executable: URL(fileURLWithPath: "/bin/echo"), arguments: ["ok"],

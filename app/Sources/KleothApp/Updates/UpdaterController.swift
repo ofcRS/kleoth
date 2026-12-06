@@ -153,7 +153,9 @@ final class UpdaterController: NSObject, ObservableObject {
             dictation: (dictation?.isSessionActive ?? false) || !(dictation?.busyPendingIds.isEmpty ?? true),
             // A Check that request can outlive its meeting (a Retry after the stop).
             backgroundJobs: (meetings?.pipelineJobsPending ?? 0) > 0 || !(CoverController.shared?.busyPaths.isEmpty ?? true)
-                || (LiveCheckController.shared?.isRequestInFlight ?? false)
+                || (LiveCheckController.shared?.isRequestInFlight ?? false),
+            // A command, note, reminder or webhook running now; a retry that waits resumes at launch.
+            afterMeetingActions: AfterMeetingController.shared?.isBusy ?? false
         )
     }
 

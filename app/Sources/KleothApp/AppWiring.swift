@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import KeyboardShortcuts
+import KleothCore
 
 /// Global hotkey names. The user binds these in Settings; the handler is
 /// registered in `AppDelegate`.
@@ -99,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "Check that" (live-check design): its hotkey, only while the feature is on,
         // and the meeting follower. After the recording controller exists.
         MainActor.assumeIsolated { LiveCheckController.sharedInstance().start() }
+        // After a meeting: read every meeting's actions.json off the main actor,
+        // mark failures, resume waiting retries. After the recording controller exists.
+        MainActor.assumeIsolated { AfterMeetingController.sharedInstance().start() }
         // The kleoth tool AI apps start (Settings → Meetings): out of quarantine, which the user
         // lifted for the app by opening it (meetings-MCP design §10).
         BundledTool.releaseQuarantine()
@@ -155,12 +159,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Synchronous: drops any live dictation, deletes its temp clips, removes
         // the NSEvent monitors.
         MainActor.assumeIsolated { DictationController.shared?.shutdown() }
+        // After a meeting: stops a running command's whole process group (its round
+        // stays pending for the next launch) and deletes a Test's sample folder.
+        MainActor.assumeIsolated { AfterMeetingController.shared?.shutdown() }
     }
 
-    /// Routes `kleoth://record`, `kleoth://stop`, `kleoth://toggle`, and
-    /// `kleoth://summarize-latest`.
+    /// Routes `kleoth://record`, `kleoth://stop`, `kleoth://toggle`,
+    /// `kleoth://summarize-latest`, and `kleoth://meeting/<id>` (opens History on
+    /// that meeting: the link in a reminder, a note or a webhook's body).
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "kleoth" {
+            if url.host == AfterMeetingLink.host {
+                MainActor.assumeIsolated { Self.openMeeting(url) }
+                continue
+            }
             let verb = url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard let command = RecordingController.Command(rawValue: verb) else {
                 NSLog("Kleoth: ignoring unknown URL command '\(verb)'")
@@ -168,5 +180,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             Task { @MainActor in RecordingController.shared?.handle(command) }
         }
+    }
+
+    /// `kleoth://meeting/<id>`: a plain folder name directly in the meetings
+    /// folder, or nothing happens (a link can never reach another folder).
+    @MainActor private static func openMeeting(_ url: URL) {
+        guard let id = AfterMeetingLink.meetingId(from: url), let controller = RecordingController.shared else {
+            NSLog("Kleoth: ignoring a meeting link that names no meeting")
+            return
+        }
+        let directory = controller.settings.outputDir.appendingPathComponent(id, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            NSLog("Kleoth: no meeting folder for that link")
+            return
+        }
+        controller.openInHistory(directory: directory)
     }
 }

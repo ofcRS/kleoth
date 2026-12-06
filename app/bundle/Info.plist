@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.6.0</string>
+	<string>0.7.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>21</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
@@ -47,6 +47,8 @@
 	<string>Kleoth is open source. See the project repository for license terms.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kleoth records your microphone to transcribe meetings locally.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Kleoth adds a meeting's action items to a Reminders list you choose, and finds that list again. It never changes or deletes your reminders. This is optional.</string>
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

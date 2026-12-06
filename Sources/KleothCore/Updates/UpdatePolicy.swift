@@ -30,6 +30,9 @@ public enum UpdatePolicy {
         /// Anything else on the serial pipeline queue, or a cover being drawn: work a relaunch would
         /// drop without a word.
         public var backgroundJobs: Bool
+        /// An after-meeting action (a command, a note, reminders, a webhook) is running
+        /// (after-meeting design §2). Waiting retries do not count: they resume at the next launch.
+        public var afterMeetingActions: Bool
 
         public init(
             meetingRecording: Bool = false,
@@ -37,7 +40,8 @@ public enum UpdatePolicy {
             screenRecording: Bool = false,
             recordingTranscription: Bool = false,
             dictation: Bool = false,
-            backgroundJobs: Bool = false
+            backgroundJobs: Bool = false,
+            afterMeetingActions: Bool = false
         ) {
             self.meetingRecording = meetingRecording
             self.meetingProcessing = meetingProcessing
@@ -45,13 +49,14 @@ public enum UpdatePolicy {
             self.recordingTranscription = recordingTranscription
             self.dictation = dictation
             self.backgroundJobs = backgroundJobs
+            self.afterMeetingActions = afterMeetingActions
         }
 
         public static let idle = Activity()
 
         public var isIdle: Bool {
             !meetingRecording && !meetingProcessing && !screenRecording && !recordingTranscription
-                && !dictation && !backgroundJobs
+                && !dictation && !backgroundJobs && !afterMeetingActions
         }
 
         /// What an update waits for, for "installs after …": the capture the user is in first, the
@@ -62,6 +67,7 @@ public enum UpdatePolicy {
             if dictation { return "the dictation" }
             if meetingProcessing || recordingTranscription { return "the transcription" }
             if backgroundJobs { return "the background jobs" }
+            if afterMeetingActions { return "the after-meeting actions" }
             return nil
         }
     }

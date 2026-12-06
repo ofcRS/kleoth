@@ -35,6 +35,32 @@ public protocol ProcessRunner: Sendable {
         environment: [String: String],
         timeout: TimeInterval
     ) async throws -> ProcessResult
+
+    /// ``run(executable:arguments:stdin:environment:timeout:)`` in
+    /// `currentDirectory` (nil = this process's own). The default ignores the
+    /// directory, so a test double needs nothing new; `FoundationProcessRunner`
+    /// honours it (the after-meeting command runs in the meeting folder).
+    func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult
+}
+
+public extension ProcessRunner {
+    func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult {
+        try await run(executable: executable, arguments: arguments, stdin: stdin, environment: environment, timeout: timeout)
+    }
 }
 
 /// `Foundation.Process` behind ``ProcessRunner``. Both pipes are drained by
@@ -50,7 +76,22 @@ public struct FoundationProcessRunner: ProcessRunner {
     /// exited; this bounds that wait so `run` always returns.
     private static let outputGracePeriod: TimeInterval = 1.0
 
-    public init() {}
+    /// The most bytes kept per pipe: the TAIL (the pipes are still drained to
+    /// the end). Nil keeps everything (the AI adapters parse their whole output).
+    public var outputLimit: Int?
+
+    /// Where a running child's process group is listed, so a quitting app
+    /// can stop it (`ProcessGroupRegistry.stopAll`). Nil: not listed.
+    public var registry: ProcessGroupRegistry?
+
+    /// Tests only: how long the timeout task waits between SIGTERM and its
+    /// throw, so the child's exit reliably lands first (the race of review item 1).
+    var raceWindowForTests: TimeInterval = 0
+
+    public init(outputLimit: Int? = nil, registry: ProcessGroupRegistry? = nil) {
+        self.outputLimit = outputLimit
+        self.registry = registry
+    }
 
     public func run(
         executable: URL,
@@ -59,31 +100,64 @@ public struct FoundationProcessRunner: ProcessRunner {
         environment: [String: String],
         timeout: TimeInterval
     ) async throws -> ProcessResult {
-        let box = ProcessBox(executable: executable, arguments: arguments, environment: environment)
+        try await run(executable: executable, arguments: arguments, stdin: stdin, environment: environment,
+                      timeout: timeout, currentDirectory: nil)
+    }
+
+    public func run(
+        executable: URL,
+        arguments: [String],
+        stdin: Data?,
+        environment: [String: String],
+        timeout: TimeInterval,
+        currentDirectory: URL?
+    ) async throws -> ProcessResult {
+        let box = ProcessBox(executable: executable, arguments: arguments, environment: environment,
+                             currentDirectory: currentDirectory, outputLimit: outputLimit)
+        if registry?.isStopping == true { throw CancellationError() }
         try box.start(stdin: stdin)
+        registry?.add(box)
         // Covers every exit below — success, `ProviderError.timedOut`, and a
         // cancellation throw alike — so a pending EOF that `collect` never
         // gets called to consume can't leave an armed dispatch source behind.
-        defer { box.finish() }
-
-        let status: Int32 = try await withTaskCancellationHandler {
-            try await withThrowingTaskGroup(of: Int32.self) { group in
-                group.addTask { await box.waitForExit() }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(timeout))
-                    box.terminate()
-                    throw ProviderError.timedOut
-                }
-                // Exactly two tasks were just added, so the first result is
-                // never nil — either the exit status, or the timeout task's
-                // thrown error (which also terminated the process).
-                let first = try await group.next()!
-                group.cancelAll()
-                return first
-            }
-        } onCancel: {
-            box.terminate()
+        defer {
+            registry?.remove(box)
+            box.finish()
         }
+
+        let status: Int32
+        do {
+            status = try await withTaskCancellationHandler {
+                try await withThrowingTaskGroup(of: Int32.self) { group in
+                    group.addTask { await box.waitForExit() }
+                    let raceWindow = raceWindowForTests
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(timeout))
+                        // Marked BEFORE the signal: an exit the signal caused
+                        // can win the race below, and must still read as a timeout.
+                        box.markTimedOut()
+                        box.terminate()
+                        if raceWindow > 0 { usleep(useconds_t(raceWindow * 1_000_000)) }    // a preempted thread, on purpose
+                        throw ProviderError.timedOut
+                    }
+                    // Exactly two tasks were just added, so the first result is
+                    // never nil — either the exit status, or the timeout task's
+                    // thrown error (which also terminated the process).
+                    let first = try await group.next()!
+                    group.cancelAll()
+                    return first
+                }
+            } onCancel: {
+                box.terminate()
+            }
+        } catch {
+            if box.didTimeOut { throw ProviderError.timedOut }
+            throw error
+        }
+        // Whoever won the race: a run the timeout stopped is a timeout (not
+        // "exit 15"), and one an app quit stopped is a cancellation.
+        if box.didTimeOut { throw ProviderError.timedOut }
+        if registry?.isStopping == true { throw CancellationError() }
         try Task.checkCancellation()
         // Collected in parallel, each bounded by its own grace period — a
         // slow/held-open stderr must not add to stdout's wait.
@@ -103,30 +177,47 @@ public struct FoundationProcessRunner: ProcessRunner {
 /// is the only place that spawns the process — and `finish()` must be called
 /// on every exit path of the caller that started it, even one that never
 /// reads output, so the pipe readers are always torn down deterministically.
-private final class ProcessBox: @unchecked Sendable {
+final class ProcessBox: @unchecked Sendable {
     private let process = Process()
     private let stdoutPipe = Pipe()
     private let stderrPipe = Pipe()
     private let stdinPipe = Pipe()
-    private let stdoutCollector = PipeCollector()
-    private let stderrCollector = PipeCollector()
+    private let stdoutCollector: PipeCollector
+    private let stderrCollector: PipeCollector
     private let exitLock = NSLock()
     private var resumed = false
+    private var timedOut = false
+    /// The child's own process group (Foundation's `Process` starts every
+    /// child as the leader of a new group: probed on macOS 26), so a signal
+    /// reaches what the child started too. Nil when it is not its own group:
+    /// then only the child is signalled, never this process's group.
+    private var group: pid_t?
 
-    init(executable: URL, arguments: [String], environment: [String: String]) {
+    init(executable: URL, arguments: [String], environment: [String: String], currentDirectory: URL? = nil,
+         outputLimit: Int? = nil) {
+        stdoutCollector = PipeCollector(limit: outputLimit)
+        stderrCollector = PipeCollector(limit: outputLimit)
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
+        if let currentDirectory { process.currentDirectoryURL = currentDirectory }
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         process.standardInput = stdinPipe
     }
+
+    func markTimedOut() { exitLock.withLock { timedOut = true } }
+    var didTimeOut: Bool { exitLock.withLock { timedOut } }
 
     func start(stdin: Data?) throws {
         stdoutCollector.start(handle: stdoutPipe.fileHandleForReading)
         stderrCollector.start(handle: stderrPipe.fileHandleForReading)
 
         try process.run()
+        let pid = process.processIdentifier
+        if pid > 0, getpgid(pid) == pid, pid != getpgrp() {
+            exitLock.withLock { group = pid }
+        }
 
         let inHandle = stdinPipe.fileHandleForWriting
         // A child that exits before reading all of stdin (e.g. an
@@ -187,16 +278,43 @@ private final class ProcessBox: @unchecked Sendable {
     }
 
     func terminate() {
-        guard process.isRunning else { return }
-        process.terminate()
-        // SIGTERM is polite; a stuck child gets SIGKILL two seconds later.
-        // Re-read `processIdentifier`/`isRunning` at fire time rather than
-        // capturing the pid now — a pid captured up front could, in
-        // principle, have been reaped and reused by the time this fires.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process] in
+        let group = exitLock.withLock { self.group }
+        if let group {
+            // The whole group: a script's own children (and theirs) too.
+            guard killpg(group, SIGTERM) == 0 || process.isRunning else { return }
+        } else {
             guard process.isRunning else { return }
-            kill(process.processIdentifier, SIGKILL)
+            process.terminate()
         }
+        // SIGTERM is polite; whatever ignores it gets SIGKILL two seconds
+        // later — the group's members even after its leader has exited (a
+        // grandchild that ignores SIGTERM). Without a group, re-read
+        // `isRunning` at fire time rather than trusting a pid captured now.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process] in
+            if let group {
+                killpg(group, SIGKILL)
+            } else if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+    }
+
+    /// For an app that is quitting: SIGTERM to the group now, SIGKILL to
+    /// whatever is left after `grace` seconds, synchronously.
+    func stopNow(grace: TimeInterval) {
+        let group = exitLock.withLock { self.group }
+        let target = group ?? process.processIdentifier
+        guard target > 0 else { return }
+        func signal(_ sig: Int32) -> Bool {
+            group != nil ? killpg(target, sig) == 0 : (process.isRunning && kill(target, sig) == 0)
+        }
+        guard signal(SIGTERM) else { return }
+        let deadline = Date().addingTimeInterval(grace)
+        while Date() < deadline {
+            usleep(20_000)
+            if !signal(0) { return }
+        }
+        _ = signal(SIGKILL)
     }
 
     func stdout(within grace: TimeInterval) async -> Data { await stdoutCollector.collect(within: grace) }
@@ -234,6 +352,24 @@ private final class PipeCollector: @unchecked Sendable {
     private var isFinished = false
     private var eofWaiters: [() -> Void] = []
     private weak var handle: FileHandle?
+    /// Bytes kept (the tail); nil keeps everything. The pipe is drained to
+    /// its end either way, or a chatty child would block on a full pipe.
+    private let limit: Int?
+
+    init(limit: Int? = nil) {
+        self.limit = limit.map { max($0, 1) }
+    }
+
+    /// Appends under the lock, trimming to the tail when the buffer is past
+    /// twice the limit (amortised: not a copy per chunk).
+    private func append(_ chunk: Data) {
+        lock.withLock {
+            buffer.append(chunk)
+            if let limit, buffer.count > 2 * limit {
+                buffer = Data(buffer.suffix(limit))
+            }
+        }
+    }
 
     func start(handle: FileHandle) {
         self.handle = handle
@@ -249,7 +385,7 @@ private final class PipeCollector: @unchecked Sendable {
             if chunk.isEmpty {
                 self.finish()
             } else {
-                self.lock.withLock { self.buffer.append(chunk) }
+                self.append(chunk)
             }
         }
     }
@@ -287,11 +423,45 @@ private final class PipeCollector: @unchecked Sendable {
                 resumeOnce.fire()
             }
         }
-        return lock.withLock { buffer }
+        return lock.withLock {
+            guard let limit, buffer.count > limit else { return buffer }
+            return Data(buffer.suffix(limit))
+        }
     }
 
     deinit {
         handle?.readabilityHandler = nil
+    }
+}
+
+/// The children of one kind of run that are running now (the after-meeting
+/// command's: `AfterMeetingCommand.running`), so an app that quits can stop
+/// them and their process groups instead of leaving them behind with
+/// ppid 1. Once ``stopAll(grace:)`` has run, every run listed here, running
+/// or about to start, ends in `CancellationError`.
+public final class ProcessGroupRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var boxes: [ObjectIdentifier: ProcessBox] = [:]
+    private var stopping = false
+
+    public init() {}
+
+    var isStopping: Bool { lock.withLock { stopping } }
+
+    /// How many runs are listed.
+    public var count: Int { lock.withLock { boxes.count } }
+
+    func add(_ box: ProcessBox) { lock.withLock { boxes[ObjectIdentifier(box)] = box } }
+    func remove(_ box: ProcessBox) { _ = lock.withLock { boxes.removeValue(forKey: ObjectIdentifier(box)) } }
+
+    /// SIGTERM to every listed process group, then SIGKILL to whatever is
+    /// left after `grace` seconds. Synchronous: for `applicationWillTerminate`.
+    public func stopAll(grace: TimeInterval = 0.5) {
+        let running = lock.withLock {
+            stopping = true
+            return Array(boxes.values)
+        }
+        for box in running { box.stopNow(grace: grace) }
     }
 }
 

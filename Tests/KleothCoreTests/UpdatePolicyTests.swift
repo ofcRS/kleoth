@@ -13,6 +13,15 @@ import Testing
         #expect(!UpdatePolicy.mayRelaunch(Activity(recordingTranscription: true)))
         #expect(!UpdatePolicy.mayRelaunch(Activity(dictation: true)))
         #expect(!UpdatePolicy.mayRelaunch(Activity(backgroundJobs: true)))
+        // A command, note, reminder or webhook in flight after a meeting (after-meeting design §2).
+        #expect(!UpdatePolicy.mayRelaunch(Activity(afterMeetingActions: true)))
+    }
+
+    @Test func afterMeetingActionsAreWaitedForLast() {
+        #expect(Activity(afterMeetingActions: true).waitingFor == "the after-meeting actions")
+        #expect(Activity(backgroundJobs: true, afterMeetingActions: true).waitingFor == "the background jobs")
+        #expect(Activity(dictation: true, afterMeetingActions: true).waitingFor == "the dictation")
+        #expect(!Activity(afterMeetingActions: true).isIdle)
     }
 
     @Test func waitsForTheCaptureBeforeTheBackgroundWork() {

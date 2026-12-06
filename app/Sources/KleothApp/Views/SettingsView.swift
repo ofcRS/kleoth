@@ -4,7 +4,7 @@ import KleothCore
 import KleothCapture
 import KeyboardShortcuts
 
-/// Settings window: a sidebar of six pages (`SettingsPage`), each a plain
+/// Settings window: a sidebar of seven pages (`SettingsPage`), each a plain
 /// grouped `Form` of that page's sections under its own title — the System
 /// Settings idiom, no chrome of its own. Section headers are plain text and
 /// each section ends in a quiet caption. All edits are committed to the controller (and Keychain)
@@ -274,6 +274,8 @@ struct SettingsView: View {
             SettingsLiveCheckSection()
             SettingsMeetingsMCPSection()
             historySection("Open Meetings", target: .meetings)
+        case .afterMeeting:
+            SettingsAfterMeetingSection()
         case .dictation:
             SettingsDictationSection(
                 dictationModel: $dictationModel,

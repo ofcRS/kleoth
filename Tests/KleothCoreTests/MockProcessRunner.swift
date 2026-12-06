@@ -9,6 +9,7 @@ final class MockProcessRunner: ProcessRunner, @unchecked Sendable {
         let stdin: Data?
         let environment: [String: String]
         let timeout: TimeInterval
+        var currentDirectory: URL? = nil
         var stdinText: String? { stdin.map { String(decoding: $0, as: UTF8.self) } }
     }
 
@@ -26,8 +27,15 @@ final class MockProcessRunner: ProcessRunner, @unchecked Sendable {
     }
 
     func run(executable: URL, arguments: [String], stdin: Data?, environment: [String: String], timeout: TimeInterval) async throws -> ProcessResult {
+        try await run(executable: executable, arguments: arguments, stdin: stdin, environment: environment,
+                      timeout: timeout, currentDirectory: nil)
+    }
+
+    func run(executable: URL, arguments: [String], stdin: Data?, environment: [String: String], timeout: TimeInterval,
+             currentDirectory: URL?) async throws -> ProcessResult {
         let result: Result<ProcessResult, Error> = lock.withLock {
-            calls.append(Call(executable: executable, arguments: arguments, stdin: stdin, environment: environment, timeout: timeout))
+            calls.append(Call(executable: executable, arguments: arguments, stdin: stdin, environment: environment,
+                              timeout: timeout, currentDirectory: currentDirectory))
             let result = results[min(index, results.count - 1)]
             if index < results.count - 1 { index += 1 }
             return result

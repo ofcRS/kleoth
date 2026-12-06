@@ -53,6 +53,9 @@ public struct Settings: Sendable {
     /// each summary request. Strict opt-in (`personal_context` = `"true"`
     /// only), off by default — an update opts nobody in.
     public var personalContext: Bool
+    /// After a meeting (design doc 2026-12-06): what Kleoth does with a
+    /// summarized meeting. Every action off by default.
+    public var afterMeeting: AfterMeetingSettings
 
     public init(
         outputDir: URL,
@@ -69,7 +72,8 @@ public struct Settings: Sendable {
         providerSettings: ProviderSettings = ProviderSettings(),
         coverSettings: CoverSettings = CoverSettings(),
         liveCheck: LiveCheckSettings = LiveCheckSettings(),
-        personalContext: Bool = false
+        personalContext: Bool = false,
+        afterMeeting: AfterMeetingSettings = AfterMeetingSettings()
     ) {
         self.outputDir = outputDir
         self.defaultModel = defaultModel
@@ -86,6 +90,7 @@ public struct Settings: Sendable {
         self.coverSettings = coverSettings
         self.liveCheck = liveCheck
         self.personalContext = personalContext
+        self.afterMeeting = afterMeeting
     }
 
     /// The `personal_context` key, in `config.json` and the app's Keychain.
@@ -196,7 +201,8 @@ public struct Settings: Sendable {
             coverSettings: CoverSettings.load(config: config),
             liveCheck: LiveCheckSettings.load(config: config),
             // Strict opt-in, the `auto_transcribe` rule.
-            personalContext: config[personalContextKey] == "true"
+            personalContext: config[personalContextKey] == "true",
+            afterMeeting: AfterMeetingSettings.load(config: config)
         )
     }
 

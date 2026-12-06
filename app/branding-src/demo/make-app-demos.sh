@@ -64,7 +64,7 @@ plutil -replace CFBundleDisplayName -string "Kleoth Demo" "$PLIST"
 # No kleoth:// routing, and no usage strings: a missed gate that reached for the mic,
 # system audio or the calendar would crash the copy, not prompt you.
 for key in CFBundleURLTypes NSMicrophoneUsageDescription NSAudioCaptureUsageDescription \
-           NSCalendarsUsageDescription NSCalendarsFullAccessUsageDescription; do
+           NSCalendarsUsageDescription NSCalendarsFullAccessUsageDescription NSRemindersFullAccessUsageDescription; do
   plutil -remove "$key" "$PLIST"
 done
 cp app/.build/debug/KleothApp "$APP/Contents/MacOS/Kleoth"
