@@ -1,0 +1,301 @@
+import AppKit
+import KleothCore
+import SwiftUI
+
+/// Settings → After a Meeting (design 2026-12-06 §9): one section per action,
+/// each its own switch, off by default. Text fields are drafts written on
+/// Return and when the page goes away. Each caption says what leaves the Mac;
+/// each section ends with the action's last result across all meetings.
+struct SettingsAfterMeetingSection: View {
+    @EnvironmentObject private var after: AfterMeetingController
+
+    @State private var fileName = ""
+    @State private var webhookURL = ""
+    @State private var webhookSecret = ""
+    @State private var commandPath = ""
+    @State private var loaded = false
+
+    private static let timeoutChoices = [30, 60, 120, 300, 600, 1_800, 3_600]
+    private typealias Key = AfterMeetingSettings.Key
+
+    var body: some View {
+        Group {
+            notesSection
+            remindersSection
+            webhookSection
+            commandSection
+        }
+        .onAppear {
+            load()
+            after.refreshReminderLists()
+        }
+        .onDisappear(perform: commit)
+    }
+
+    // MARK: - Notes folder
+
+    private var notesSection: some View {
+        Section {
+            Toggle("Write a note for each meeting", isOn: flag(\.notesEnabled, Key.notes))
+            if after.settings.notesEnabled {
+                LabeledContent("Folder") {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        Text(after.settings.notesFolder.isEmpty ? "Not set" : abbreviated(after.settings.notesFolder))
+                            .foregroundStyle(after.settings.notesFolder.isEmpty ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Choose…") { chooseNotesFolder() }
+                    }
+                }
+                TextField("File name", text: $fileName, prompt: Text(AfterMeetingSettings.defaultFileName))
+                    .onSubmit(commit)
+                Toggle("Include the transcript", isOn: flag(\.notesTranscript, Key.notesTranscript))
+                lastResult(.notes)
+            }
+        } header: {
+            Text("Notes folder")
+        } footer: {
+            captionFooter("One Markdown note per meeting, with front matter (title, date, people, tags), the summary and its action items as checkboxes — for Obsidian or any folder of notes. The name can use {date}, {time}, {title} and {id}. A note you edited is never written over: the new one goes next to it. Nothing leaves this Mac unless that folder syncs.")
+        }
+    }
+
+    // MARK: - Reminders
+
+    private var remindersSection: some View {
+        Section {
+            Toggle("Add action items to Reminders", isOn: Binding(
+                get: { after.settings.remindersEnabled },
+                set: { after.setRemindersEnabled($0) }
+            ))
+            if let notice = after.remindersNotice {
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(KleothPalette.failureTint)
+                    .font(.callout)
+            }
+            if after.settings.remindersEnabled {
+                Picker("List", selection: Binding(
+                    get: { after.settings.remindersList },
+                    set: { after.set($0, for: Key.remindersList) }
+                )) {
+                    Text("Kleoth (made when first needed)").tag("")
+                    ForEach(after.reminderLists) { list in
+                        Text(list.title).tag(list.id)
+                    }
+                    if !after.settings.remindersList.isEmpty,
+                       !after.reminderLists.contains(where: { $0.id == after.settings.remindersList }) {
+                        Text("A list that is gone").tag(after.settings.remindersList)
+                    }
+                }
+                Toggle("Everyone's action items, not only yours", isOn: flag(\.remindersEveryone, Key.remindersEveryone))
+                lastResult(.reminders)
+            }
+        } header: {
+            Text("Reminders")
+        } footer: {
+            captionFooter("Your own and unassigned action items become reminders, each with the meeting's title, date and a link back. Kleoth adds each item once and never changes or deletes a reminder. Reminders sync through your iCloud account like any other. Asks for access to Reminders when you turn it on.")
+        }
+    }
+
+    // MARK: - Webhook
+
+    private var webhookSection: some View {
+        Section {
+            Toggle("Send each meeting to a webhook", isOn: flag(\.webhookEnabled, Key.webhook))
+            if after.settings.webhookEnabled {
+                TextField("URL", text: $webhookURL, prompt: Text("https://…"))
+                    .onSubmit(commit)
+                if !after.settings.webhookURL.isEmpty, let problem = AfterMeetingWebhook.problem(with: after.settings.webhookURL) {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(KleothPalette.failureTint)
+                        .font(.callout)
+                }
+                LabeledContent {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        SecureField("Secret", text: $webhookSecret, prompt: Text("optional"))
+                            .labelsHidden()
+                            .onSubmit(commit)
+                        Button("Generate") {
+                            after.generateWebhookSecret()
+                            load()
+                        }
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(after.settings.webhookSecret, forType: .string)
+                        }
+                        .disabled(after.settings.webhookSecret.isEmpty)
+                    }
+                } label: {
+                    Text("Signing secret")
+                    Text("Signs each request (X-Kleoth-Signature, HMAC-SHA256). Kept in Kleoth's Keychain item.")
+                }
+                Toggle("Include the transcript", isOn: flag(\.webhookTranscript, Key.webhookTranscript))
+                lastResult(.webhook)
+            }
+        } header: {
+            Text("Webhook")
+        } footer: {
+            captionFooter("When a summary is ready, Kleoth posts the meeting's title, date, people, summary and action items as JSON — and the transcript only with its switch — to this URL: https, or http to this Mac only. Retried for about 8 hours when it can't be reached.")
+        }
+    }
+
+    // MARK: - Command
+
+    private var commandSection: some View {
+        Section {
+            Toggle("Run a command", isOn: flag(\.commandEnabled, Key.command))
+            if after.settings.commandEnabled {
+                LabeledContent("Program") {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        TextField("Program", text: $commandPath, prompt: Text("/path/to/script"))
+                            .labelsHidden()
+                            .onSubmit(commit)
+                        Button("Choose…") { chooseCommand() }
+                    }
+                }
+                if let url = after.settings.commandURL, let problem = AfterMeetingCommand.problem(with: url) {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(KleothPalette.failureTint)
+                        .font(.callout)
+                }
+                Picker("Stop it after", selection: Binding(
+                    get: {
+                        let current = after.settings.commandTimeoutSeconds
+                        return Self.timeoutChoices.contains(current) ? current : AfterMeetingSettings.defaultTimeoutSeconds
+                    },
+                    set: { after.set(String($0), for: Key.commandTimeoutSeconds) }
+                )) {
+                    ForEach(Self.timeoutChoices, id: \.self) { seconds in
+                        Text(seconds < 60 ? "\(seconds) seconds" : "\(seconds / 60) minute\(seconds == 60 ? "" : "s")").tag(seconds)
+                    }
+                }
+                LabeledContent {
+                    Button(after.isTesting ? "Testing…" : "Test") {
+                        commit()
+                        after.testCommand()
+                    }
+                    .disabled(after.isTesting || after.settings.commandURL == nil)
+                } label: {
+                    testLabel
+                }
+                lastResult(.command)
+            }
+        } header: {
+            Text("Command")
+        } footer: {
+            captionFooter("Runs your program with the meeting's folder as its argument and KLEOTH_* variables naming the summary, transcript and meta.json (docs/after-meeting.md). Exit 0 is done, 75 means try again later, anything else failed. It runs as you and can do anything you can, with any meeting — send it anywhere. Test runs it for real on an invented sample meeting, with KLEOTH_TEST=1.")
+        }
+    }
+
+    @ViewBuilder
+    private var testLabel: some View {
+        switch after.testResult {
+        case .none:
+            Text("Sample meeting")
+        case let .done(line):
+            Label(line, systemImage: "checkmark.circle.fill")
+                .foregroundStyle(KleothPalette.successTint)
+                .font(.callout)
+        case let .retry(line):
+            Label("Would be tried again — \(line)", systemImage: "arrow.clockwise.circle.fill")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+        case let .failed(line):
+            Label(line, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(KleothPalette.failureTint)
+                .font(.callout)
+        }
+    }
+
+    // MARK: - Pieces
+
+    @ViewBuilder
+    private func lastResult(_ action: AfterMeetingAction) -> some View {
+        LabeledContent("Last") {
+            if let last = after.lastResults[action] {
+                Text("\(AfterMeetingScan.describe(last.entry)) · \(last.directory.lastPathComponent)")
+                    .foregroundStyle(last.entry.state == .failed ? AnyShapeStyle(KleothPalette.failureTint) : AnyShapeStyle(.secondary))
+                    .font(.callout)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+            } else {
+                Text("Not run yet").foregroundStyle(.secondary).font(.callout)
+            }
+        }
+    }
+
+    private func flag(_ path: KeyPath<AfterMeetingSettings, Bool>, _ key: String) -> Binding<Bool> {
+        Binding(
+            get: { after.settings[keyPath: path] },
+            set: { after.set($0 ? "true" : "false", for: key) }
+        )
+    }
+
+    private func abbreviated(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private func chooseNotesFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "The folder Kleoth writes a note into for each meeting."
+        if !after.settings.notesFolder.isEmpty, let url = after.settings.notesFolderURL { panel.directoryURL = url }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        after.set(url.path, for: Key.notesFolder)
+    }
+
+    private func chooseCommand() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        after.set(url.path, for: Key.commandPath)
+        load()
+    }
+
+    private func load() {
+        let settings = after.settings
+        fileName = settings.notesFileName
+        webhookURL = settings.webhookURL
+        webhookSecret = settings.webhookSecret
+        commandPath = settings.commandPath
+        loaded = true
+    }
+
+    /// Writes the drafts that changed, then shows what is in effect (a
+    /// cleared field falls back to `config.json`'s value when it has one).
+    private func commit() {
+        guard loaded else { return }
+        let settings = after.settings
+        let drafts: [(String, String, String)] = [
+            (Key.notesFileName, fileName, settings.notesFileName),
+            (Key.webhookURL, webhookURL, settings.webhookURL),
+            (Key.webhookSecret, webhookSecret, settings.webhookSecret),
+            (Key.commandPath, commandPath, settings.commandPath),
+        ]
+        var wrote = false
+        for (key, draft, stored) in drafts {
+            let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value != stored {
+                after.set(value, for: key)
+                wrote = true
+            }
+        }
+        if wrote { load() }
+    }
+
+    /// The standard quiet footer caption (the `SettingsMeetingDetectionSection` copy).
+    private func captionFooter(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.top, KleothMetrics.spacingXS)
+    }
+}

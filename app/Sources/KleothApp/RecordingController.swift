@@ -710,6 +710,7 @@ public final class RecordingController: ObservableObject {
             PersonalContext.recordSummary(background, leftOut: contextLeftOut, metadata: meta, in: dir)
             contentRevision &+= 1
             CoverController.shared?.summaryWritten(in: dir)
+            AfterMeetingController.shared?.summaryWritten(in: dir)
             statusMessage = "Summarized \"\(meta.title)\"."
         } catch {
             reportMeetingError("Summary failed: \(error.localizedDescription)", in: dir)
@@ -1635,7 +1636,10 @@ public final class RecordingController: ObservableObject {
             // audio probed for duration).
             if let meetingDir { unmarkProcessing(meetingDir) } else { loadRecentMeetings() }
             contentRevision &+= 1
-            if result.summary != nil { CoverController.shared?.summaryWritten(in: result.meetingDir) }
+            if result.summary != nil {
+                CoverController.shared?.summaryWritten(in: result.meetingDir)
+                AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
+            }
             if let summaryError = result.summaryError {
                 // The result's folder, not `meetingDir`: an import whose folder
                 // could not be made up front saved into one the pipeline derived.
@@ -1838,7 +1842,10 @@ public final class RecordingController: ObservableObject {
             }
             unmarkProcessing(dir)
             contentRevision &+= 1
-            if result.summary != nil { CoverController.shared?.summaryWritten(in: result.meetingDir) }
+            if result.summary != nil {
+                CoverController.shared?.summaryWritten(in: result.meetingDir)
+                AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
+            }
             transcriptionProgress = nil
             if let summaryError = result.summaryError {
                 reportSummaryFailure(
@@ -2020,7 +2027,10 @@ public final class RecordingController: ObservableObject {
             }
             unmarkProcessing(dir)
             contentRevision &+= 1
-            if result.summary != nil { CoverController.shared?.summaryWritten(in: result.meetingDir) }
+            if result.summary != nil {
+                CoverController.shared?.summaryWritten(in: result.meetingDir)
+                AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
+            }
             if let summaryError = result.summaryError {
                 reportSummaryFailure(
                     summaryError,

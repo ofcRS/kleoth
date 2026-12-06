@@ -33,6 +33,9 @@ struct KleothApp: App {
     /// "Check that" (live-check design). Injected into Settings ONLY; started by
     /// `applicationDidFinishLaunching`; whichever asks first creates the one instance.
     @StateObject private var liveCheck = LiveCheckController.sharedInstance()
+    /// After a meeting (design 2026-12-06): History's failure mark, the meeting page's
+    /// actions and Settings read it; started by `applicationDidFinishLaunching`.
+    @StateObject private var afterMeeting = AfterMeetingController.sharedInstance()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -68,6 +71,7 @@ struct KleothApp: App {
                 .environmentObject(dictation)
                 .environmentObject(screenRecording)
                 .environmentObject(covers)
+                .environmentObject(afterMeeting)
         }
         .defaultSize(width: 960, height: 640)
 
@@ -103,6 +107,7 @@ struct KleothApp: App {
                 .environmentObject(detection)
                 .environmentObject(updates)
                 .environmentObject(liveCheck)
+                .environmentObject(afterMeeting)
         }
         // The app menu exists while a window makes Kleoth a regular app (History, Settings):
         // "Check for Updates…" sits under "About Kleoth", where Mac apps keep it.

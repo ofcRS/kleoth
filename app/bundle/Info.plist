@@ -47,6 +47,8 @@
 	<string>Kleoth is open source. See the project repository for license terms.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kleoth records your microphone to transcribe meetings locally.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Kleoth adds a meeting's action items to a Reminders list you choose, and finds that list again. It never changes or deletes your reminders. This is optional.</string>
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

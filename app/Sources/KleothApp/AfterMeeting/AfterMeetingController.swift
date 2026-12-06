@@ -1,0 +1,357 @@
+import AppKit
+import Foundation
+import KleothCore
+import os
+
+/// Runs the after-meeting actions (design `docs/plans/2026-12-06-after-meeting.md`):
+/// a note in a notes folder, action items to Reminders, a webhook, a command.
+/// `@MainActor`, one app-lifetime instance (the `CoverController` shape), so
+/// `RecordingController`'s summary saves reach it without a view.
+///
+/// Never part of the pipeline: it never marks a meeting as processing and
+/// never waits for, or delays, a transcription. One meeting at a time, one
+/// action at a time, on its own worker; every file read, program and request
+/// runs off the main actor (`AfterMeetingEngine` is nonisolated). The record
+/// is the meeting's `actions.json`; what this holds in memory (the records it
+/// has read, what runs, when each retry is due) is rebuilt from disk at launch.
+///
+/// Inert on a demo launch: `start()` refuses, nothing is queued, Settings
+/// writes nothing and Reminders access is never asked for.
+@MainActor
+final class AfterMeetingController: ObservableObject {
+    private(set) static var shared: AfterMeetingController?
+
+    /// The one instance: `KleothApp` (views) and `AppDelegate` (start) both
+    /// ask; whichever asks first creates it.
+    static func sharedInstance() -> AfterMeetingController {
+        if let shared { return shared }
+        let controller = AfterMeetingController()
+        shared = controller
+        return controller
+    }
+
+    struct Running: Equatable {
+        var path: String
+        var action: AfterMeetingAction
+    }
+
+    enum TestResult: Equatable {
+        case done(String)
+        case retry(String)
+        case failed(String)
+    }
+
+    @Published private(set) var settings = AfterMeetingSettings()
+    /// Standardized meeting path → its record, for every meeting that has one.
+    @Published private(set) var records: [String: AfterMeetingRecord] = [:]
+    /// The action running now, if any.
+    @Published private(set) var running: Running?
+    /// Each action's latest entry across all meetings, for Settings.
+    @Published private(set) var lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:]
+    @Published private(set) var isTesting = false
+    @Published private(set) var testResult: TestResult?
+    @Published private(set) var remindersAccess: ReminderStore.Access = .notAsked
+    struct ReminderList: Identifiable, Equatable {
+        var id: String
+        var title: String
+    }
+
+    @Published private(set) var reminderLists: [ReminderList] = []
+    /// A line under the Reminders switch when access was refused.
+    @Published private(set) var remindersNotice: String?
+
+    /// For Sparkle: a relaunch waits while an action runs.
+    var isBusy: Bool { running != nil }
+
+    /// Meeting paths with a FAILED action: History's mark.
+    func failedActions(at directory: URL) -> [AfterMeetingAction] {
+        records[Self.key(directory)]?.failedActions ?? []
+    }
+
+    func record(for directory: URL) -> AfterMeetingRecord? {
+        records[Self.key(directory)]
+    }
+
+    func isRunning(_ action: AfterMeetingAction, at directory: URL) -> Bool {
+        running == Running(path: Self.key(directory), action: action)
+    }
+
+    /// Whether the meeting has a job queued (or running) right now.
+    func isQueued(_ directory: URL) -> Bool {
+        queue.contains(Self.key(directory)) || running?.path == Self.key(directory)
+    }
+
+    private var started = false
+    /// Meeting paths waiting for the worker, in order.
+    private var queue: [String] = []
+    /// Meeting path → when its earliest waiting retry is due.
+    private var waits: [String: Date] = [:]
+    private var worker: Task<Void, Never>?
+    private var timer: Timer?
+    private var testTask: Task<Void, Never>?
+    private let log = Logger(subsystem: "dev.kleoth", category: "AfterMeeting")
+
+    private init() {
+        settings = AppConfig.settings().afterMeeting
+        remindersAccess = ReminderStore.access
+    }
+
+    // MARK: - Launch
+
+    /// Launch (`AppDelegate`, never a demo launch): read every meeting's
+    /// `actions.json` off the main actor, mark failures, and schedule what
+    /// waits: overdue retries run now, the rest at their time.
+    func start() {
+        guard !started, !DemoMode.isOn else { return }
+        started = true
+        reload()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { AfterMeetingController.shared?.checkWaits() }
+        }
+    }
+
+    /// Re-reads the settings and every record (after a settings write, and at launch).
+    func reload() {
+        settings = AppConfig.settings().afterMeeting
+        remindersAccess = ReminderStore.access
+        guard started else { return }
+        let root = AppConfig.settings().outputDir
+        Task {
+            let items = await Task.detached(priority: .utility) { AfterMeetingScan.scan(root: root) }.value
+            self.apply(scan: items)
+        }
+        if settings.remindersEnabled { refreshReminderLists() }
+    }
+
+    private func apply(scan items: [AfterMeetingScan.Item]) {
+        var records: [String: AfterMeetingRecord] = [:]
+        for item in items { records[Self.key(item.directory)] = item.record }
+        self.records = records
+        lastResults = AfterMeetingScan.lastResults(items)
+        let now = Date()
+        for item in items {
+            let due = AfterMeetingPlan.due(record: item.record, enabled: settings.enabledActions, now: now)
+            guard let first = due.first else { continue }
+            schedule(Self.key(item.directory), at: first.at)
+        }
+        let failed = items.filter { !$0.record.failedActions.isEmpty }.count
+        log.notice("scanned \(items.count, privacy: .public) records, \(failed, privacy: .public) with a failure, \(self.waits.count + self.queue.count, privacy: .public) to run")
+    }
+
+    // MARK: - Triggers
+
+    /// The automatic hook, called by `RecordingController` right after a
+    /// summary is saved (every path: the pipeline, Fully transcribe, an
+    /// on-device rerun, Summarize). Starts each action that is on and never
+    /// ran in this meeting; a re-summarize therefore starts nothing again.
+    func summaryWritten(in directory: URL) {
+        guard started, !DemoMode.isOn else { return }
+        let enabled = settings.enabledActions
+        guard !enabled.isEmpty else { return }
+        let engine = makeEngine()
+        Task {
+            let started = await Task.detached(priority: .utility) { () -> Bool in
+                let record = engine.store.load(in: directory)
+                var any = false
+                for action in AfterMeetingPlan.automatic(enabled: enabled, record: record) {
+                    if (try? engine.begin(action, in: directory, trigger: .automatic)) != nil { any = true }
+                }
+                return any
+            }.value
+            guard started else { return }
+            self.refreshRecord(at: directory)
+            self.enqueue(Self.key(directory))
+        }
+    }
+
+    /// Run / Run again on the meeting page: a new round of `action`, by hand,
+    /// keeping what it made before (reminders, the note's file).
+    func runAgain(_ action: AfterMeetingAction, in directory: URL) {
+        guard started, !DemoMode.isOn, !isRunning(action, at: directory) else { return }
+        let engine = makeEngine()
+        Task {
+            let ok = await Task.detached(priority: .userInitiated) {
+                (try? engine.begin(action, in: directory, trigger: .byHand)) != nil
+            }.value
+            guard ok else { return }
+            self.refreshRecord(at: directory)
+            self.enqueue(Self.key(directory))
+        }
+    }
+
+    // MARK: - The worker
+
+    private func enqueue(_ path: String) {
+        waits[path] = nil
+        if !queue.contains(path), running?.path != path { queue.append(path) }
+        updateTimer()
+        guard worker == nil else { return }
+        worker = Task { await self.drain() }
+    }
+
+    /// Runs every due action of every queued meeting, one at a time.
+    private func drain() async {
+        while !queue.isEmpty {
+            let path = queue.removeFirst()
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            // The record is re-read before each action, so one switched off (or
+            // a meeting deleted) meanwhile is skipped. Each action runs at most
+            // once per pass: a record that could not be written must not spin.
+            var ran: Set<AfterMeetingAction> = []
+            while true {
+                let enabled = settings.enabledActions
+                let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
+                let due = AfterMeetingPlan.due(record: record, enabled: enabled, now: Date())
+                guard let next = due.first else { break }
+                if ran.contains(next.action) {
+                    schedule(path, at: Date().addingTimeInterval(AfterMeetingRetry.delays[0]))
+                    break
+                }
+                if next.at > Date() {
+                    schedule(path, at: next.at)
+                    break
+                }
+                ran.insert(next.action)
+                running = Running(path: path, action: next.action)
+                let engine = makeEngine()
+                let entry = await engine.attempt(next.action, in: directory)
+                running = nil
+                if let entry {
+                    log.notice("\(next.action.rawValue, privacy: .public) in \(directory.lastPathComponent, privacy: .public): \(entry.state.rawValue, privacy: .public), attempt \(entry.attempts, privacy: .public)")
+                    if let error = entry.lastError { log.notice("… \(error, privacy: .private)") }
+                } else {
+                    break    // nothing pending after all, or the folder is gone
+                }
+                refreshRecord(at: directory)
+            }
+            refreshRecord(at: directory)
+        }
+        worker = nil
+        updateTimer()
+    }
+
+    private func schedule(_ path: String, at date: Date) {
+        if date <= Date() {
+            enqueue(path)
+            return
+        }
+        if let known = waits[path], known <= date { return }
+        waits[path] = date
+        updateTimer()
+    }
+
+    /// Every 30 s while a retry waits (wall-clock: a Mac that slept past one
+    /// runs it on wake); nothing ticks when nothing waits.
+    private func updateTimer() {
+        if waits.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+                MainActor.assumeIsolated { AfterMeetingController.shared?.checkWaits() }
+            }
+            timer?.tolerance = 5
+        }
+    }
+
+    private func checkWaits() {
+        let now = Date()
+        for (path, date) in waits where date <= now { enqueue(path) }
+    }
+
+    private func refreshRecord(at directory: URL) {
+        let key = Self.key(directory)
+        Task {
+            let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
+            if record.isEmpty { self.records[key] = nil } else { self.records[key] = record }
+            var latest = self.lastResults
+            for (action, entry) in record.entries {
+                if let known = latest[action], known.entry.lastActivity > entry.lastActivity { continue }
+                latest[action] = AfterMeetingScan.LastResult(directory: directory, entry: entry)
+            }
+            self.lastResults = latest
+        }
+    }
+
+    private func makeEngine() -> AfterMeetingEngine {
+        AfterMeetingEngine(
+            settings: settings,
+            userName: RecordingController.shared?.userName ?? "",
+            reminders: ReminderStore.shared
+        )
+    }
+
+    // MARK: - Settings
+
+    /// Writes one setting into the Keychain item and re-reads everything. A
+    /// demo launch writes nothing.
+    func set(_ value: String, for key: String) {
+        guard !DemoMode.isOn else { return }
+        _ = Keychain.set(value, key)
+        reload()
+    }
+
+    /// The Reminders switch: on asks for access first (the system prompt the
+    /// first time) and stays off when it is refused.
+    func setRemindersEnabled(_ on: Bool) {
+        guard !DemoMode.isOn else { return }
+        guard on else {
+            remindersNotice = nil
+            set("false", for: AfterMeetingSettings.Key.reminders)
+            return
+        }
+        Task {
+            let granted = await ReminderStore.shared.requestAccess()
+            self.remindersAccess = ReminderStore.access
+            if granted {
+                self.remindersNotice = nil
+                self.set("true", for: AfterMeetingSettings.Key.reminders)
+            } else {
+                self.remindersNotice = "Kleoth has no access to Reminders. Allow it in System Settings → Privacy & Security → Reminders, then turn this on again."
+            }
+        }
+    }
+
+    func refreshReminderLists() {
+        guard ReminderStore.access == .granted else {
+            reminderLists = []
+            return
+        }
+        Task {
+            let lists = await ReminderStore.shared.lists()
+            self.reminderLists = lists.map { ReminderList(id: $0.id, title: $0.title) }
+        }
+    }
+
+    /// Settings' Test: the command once on the invented sample meeting.
+    func testCommand() {
+        guard !DemoMode.isOn, !isTesting else { return }
+        isTesting = true
+        testResult = nil
+        let settings = self.settings
+        testTask = Task {
+            let outcome = await AfterMeetingSample.testCommand(settings: settings)
+            self.isTesting = false
+            switch outcome {
+            case .done(let detail): self.testResult = .done(detail ?? "Exit 0")
+            case .transient(let line): self.testResult = .retry(line)
+            case .permanent(let line): self.testResult = .failed(line)
+            }
+        }
+    }
+
+    /// A new random webhook secret (32 bytes, hex), stored in the Keychain item.
+    func generateWebhookSecret() {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
+        set(bytes.map { String(format: "%02x", $0) }.joined(), for: AfterMeetingSettings.Key.webhookSecret)
+    }
+
+    // MARK: - Helpers
+
+    static func key(_ directory: URL) -> String {
+        directory.standardizedFileURL.path
+    }
+}

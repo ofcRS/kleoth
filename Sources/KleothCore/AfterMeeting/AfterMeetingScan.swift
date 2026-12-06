@@ -18,6 +18,11 @@ public enum AfterMeetingScan {
     public struct LastResult: Sendable, Equatable {
         public var directory: URL
         public var entry: AfterMeetingEntry
+
+        public init(directory: URL, entry: AfterMeetingEntry) {
+            self.directory = directory
+            self.entry = entry
+        }
     }
 
     /// The folders directly under `root` that hold an `actions.json` with at

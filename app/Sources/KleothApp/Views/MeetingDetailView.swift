@@ -165,6 +165,10 @@ struct MeetingDetailView: View {
            let failure = controller.meetingError(for: meeting.directory) {
             meetingErrorCard(failure)
         }
+        // After this meeting (design 2026-12-06 §9): only with a summary, the trigger.
+        if summary != nil {
+            AfterMeetingActionsView(directory: meeting.directory)
+        }
     }
 
     // MARK: - Header

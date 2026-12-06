@@ -197,6 +197,8 @@ final class DemoDirector {
             .environmentObject(dictation)
             .environmentObject(screen)
             .environmentObject(covers ?? CoverController())   // set in `start()`; History's views crash without one
+            // Never started in demo mode: no record is read, nothing runs, no mark shows.
+            .environmentObject(AfterMeetingController.sharedInstance())
             .frame(width: windowSize.width, height: windowSize.height)
         return present(root, size: windowSize, title: "Meeting History")
     }
@@ -217,6 +219,8 @@ final class DemoDirector {
             // Never started in demo mode (no hotkey, nothing sent); the Meetings page
             // shows its toggle off (`AppConfig` clears the settings on a demo launch).
             .environmentObject(LiveCheckController.sharedInstance())
+            // Never started in demo mode: every switch shows off, nothing is written or asked for.
+            .environmentObject(AfterMeetingController.sharedInstance())
         return present(root, size: CGSize(width: 780, height: 560), title: "Settings")
     }
 
@@ -389,6 +393,8 @@ final class DemoDirector {
             // bundle: without it the row shows the key, "record_shortcut" (#22).
             // A fresh demo copy has no shortcut set, so the placeholder shows.
             if page == .general { expect("Record Shortcut", in: image, on: name) }
+            // After a Meeting: its first switch, all off on a demo launch.
+            if page == .afterMeeting { expect("Write a note for each meeting", in: image, on: name) }
         }
         return failures
     }
