@@ -1198,6 +1198,7 @@ public final class RecordingController: ObservableObject {
                 invalidateFolderSize(dir)
                 clearMeetingError(for: dir)
                 CoverController.shared?.forget(dir)
+                HistoryFullTextSearch.forget(dir) // its words in the search cache go with it
                 trashedTitles.append(meeting.title)
             } catch {
                 failure = error.localizedDescription

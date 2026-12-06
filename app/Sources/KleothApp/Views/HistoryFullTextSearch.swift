@@ -1,5 +1,6 @@
 import SwiftUI
 import KleothCore
+import os
 
 /// History's full-text search (meetings-MCP design §7): the same search as
 /// `kleoth search` and the MCP server, run off the main actor, one index per
@@ -13,17 +14,27 @@ enum HistoryFullTextSearch {
         var hits: [String: MeetingSearchHit]
     }
 
-    static func search(_ query: String, root: URL) async -> Results {
+    /// The matches, or nil when the calling task was cancelled first (the
+    /// user typed on): the search stops between meetings and passes rather
+    /// than finishing for nobody.
+    static func search(_ query: String, root: URL) async -> Results? {
         let index = indexes.index(for: root)
-        return await Task.detached(priority: .userInitiated) {
+        let stop = StopFlag()
+        let work = Task.detached(priority: .userInitiated) { () -> Results? in
             let options = MeetingSearchOptions(limit: 1_000, hitsPerMeeting: 1, snippetLength: 140)
-            let response = index.search(query, options: options)
+            let response = index.search(query, options: options, shouldStop: { stop.isSet })
+            guard !response.cancelled else { return nil }
             var hits: [String: MeetingSearchHit] = [:]
             for result in response.results where result.matchedTerms.count == response.terms.count {
                 if let hit = result.hits.first { hits[result.id] = hit }
             }
             return Results(query: query, hits: hits)
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            stop.set()
+        }
     }
 
     /// Brings the cache up to date in the background (History opening), so
@@ -33,7 +44,21 @@ enum HistoryFullTextSearch {
         Task.detached(priority: .utility) { index.refresh() }
     }
 
+    /// Deletes a meeting's words from the search cache now (it went to the Trash).
+    static func forget(_ dir: URL) {
+        let index = indexes.index(for: dir.deletingLastPathComponent())
+        let folder = dir.lastPathComponent
+        Task.detached(priority: .utility) { index.forget(folder: folder) }
+    }
+
     private static let indexes = IndexShelf()
+}
+
+/// Set once from any thread, read from the search's workers.
+private final class StopFlag: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: false)
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
 }
 
 /// One `MeetingSearchIndex` per folder, kept for the app's life (it remembers

@@ -467,7 +467,7 @@ struct HistoryView: View {
         guard !Task.isCancelled else { return }
         isSearchingFullText = true
         let results = await HistoryFullTextSearch.search(query, root: controller.settings.outputDir)
-        guard !Task.isCancelled, query == search else { return }
+        guard let results, !Task.isCancelled, query == search else { return }
         fullText = results
         isSearchingFullText = false
     }
