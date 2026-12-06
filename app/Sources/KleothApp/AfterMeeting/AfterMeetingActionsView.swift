@@ -2,8 +2,8 @@ import KleothCore
 import SwiftUI
 
 /// The meeting page's "After this meeting" (design 2026-12-06 §9): one row
-/// per action that is on or ever ran here — its state, its last error and
-/// Run / Run again. Folded to one line when everything is done; open when
+/// per action that is on or ever ran here — its state, its last error,
+/// Run / Run again, and Dismiss on a failure (it leaves History's mark). Folded to one line when everything is done; open when
 /// anything failed, waits or runs. Hidden when no action is on and none ever
 /// ran here. Reads the controller's copy of `actions.json`: no file is read in
 /// a view.
@@ -17,13 +17,20 @@ struct AfterMeetingActionsView: View {
     private var record: AfterMeetingRecord { after.record(for: directory) ?? AfterMeetingRecord() }
 
     private var actions: [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { record[$0] != nil || after.settings.isEnabled($0) }
+        AfterMeetingAction.runOrder.filter { entry($0) != nil || after.settings.isEnabled($0) }
+    }
+
+    /// The action's entry, or the one a newer Kleoth wrote that this one
+    /// can't read (shown as failed, kept as it is on disk).
+    private func entry(_ action: AfterMeetingAction) -> AfterMeetingEntry? {
+        record[action] ?? record.unreadable[action]
     }
 
     /// Open by default when something needs a look: a failure, a wait, a run.
     private var needsAttention: Bool {
         actions.contains { action in
-            after.isRunning(action, at: directory) || record[action].map { $0.state != .done } ?? false
+            after.isRunning(action, at: directory)
+                || record[action].map { $0.state != .done && $0.dismissedAt == nil } ?? false
         }
     }
 
@@ -57,14 +64,15 @@ struct AfterMeetingActionsView: View {
         let failed = record.failedActions
         if !failed.isEmpty { return "\(failed.map(\.title).joined(separator: ", ")) failed" }
         if actions.contains(where: { after.isRunning($0, at: directory) }) { return "Running…" }
-        let states = actions.map { record[$0]?.state }
+        let states = actions.map { entry($0)?.state }
         if states.contains(where: { $0 == .pending }) { return "Waiting" }
         if states.allSatisfy({ $0 == .done }) { return "All done" }
         return "\(states.filter { $0 == .done }.count) of \(actions.count) done"
     }
 
     private func row(_ action: AfterMeetingAction) -> some View {
-        let entry = record[action]
+        let entry = entry(action)
+        let readable = record[action] != nil
         let running = after.isRunning(action, at: directory)
         let enabled = after.settings.isEnabled(action)
         return HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
@@ -80,6 +88,13 @@ struct AfterMeetingActionsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if readable, let entry, entry.state == .failed, entry.dismissedAt == nil, !running {
+                Button("Dismiss") {
+                    after.dismiss(action, in: directory)
+                }
+                .controlSize(.small)
+                .help("Keep this failure here but take it off History. Nothing runs again by itself.")
+            }
             Button(entry == nil ? "Run" : "Run Again") {
                 after.runAgain(action, in: directory)
             }
@@ -93,6 +108,7 @@ struct AfterMeetingActionsView: View {
         if running { return "Running…" }
         guard let entry else { return "Not run" }
         if entry.state == .pending, !enabled { return "Off in Settings — waits until it is on again" }
+        if entry.state == .failed, entry.dismissedAt != nil { return "\(AfterMeetingScan.describe(entry)) · Dismissed" }
         return AfterMeetingScan.describe(entry)
     }
 

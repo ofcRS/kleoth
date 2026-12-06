@@ -63,9 +63,10 @@ final class AfterMeetingController: ObservableObject {
     /// For Sparkle: a relaunch waits while an action runs.
     var isBusy: Bool { running != nil }
 
-    /// Meeting paths with a FAILED action: History's mark.
+    /// The meeting's FAILED actions that are on and not dismissed: History's
+    /// mark (one for an action turned off since could never be cleared).
     func failedActions(at directory: URL) -> [AfterMeetingAction] {
-        records[Self.key(directory)]?.failedActions ?? []
+        records[Self.key(directory)]?.failedActions(among: settings.enabledActions) ?? []
     }
 
     func record(for directory: URL) -> AfterMeetingRecord? {
@@ -82,6 +83,8 @@ final class AfterMeetingController: ObservableObject {
     }
 
     private var started = false
+    /// Set by ``shutdown()``: the worker writes and starts nothing more.
+    private var isShuttingDown = false
     /// Meeting paths waiting for the worker, in order.
     private var queue: [String] = []
     /// Meeting path → when its earliest waiting retry is due.
@@ -89,6 +92,9 @@ final class AfterMeetingController: ObservableObject {
     private var worker: Task<Void, Never>?
     private var timer: Timer?
     private var testTask: Task<Void, Never>?
+    /// The running Test's sample folder, deleted by ``shutdown()`` if the app
+    /// quits mid-Test.
+    private var testParent: URL?
     private let log = Logger(subsystem: "dev.kleoth", category: "AfterMeeting")
 
     private init() {
@@ -105,6 +111,8 @@ final class AfterMeetingController: ObservableObject {
         guard !started, !DemoMode.isOn else { return }
         started = true
         reload()
+        // A Test's sample folder left by a quit or a crash.
+        Task.detached(priority: .utility) { AfterMeetingSample.removeLeftovers() }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in
@@ -142,10 +150,12 @@ final class AfterMeetingController: ObservableObject {
 
     // MARK: - Triggers
 
-    /// The automatic hook, called by `RecordingController` right after a
-    /// summary is saved (every path: the pipeline, Fully transcribe, an
-    /// on-device rerun, Summarize). Starts each action that is on and never
-    /// ran in this meeting; a re-summarize therefore starts nothing again.
+    /// The automatic hook, called by `RecordingController` right after the
+    /// app saves a summary (the pipeline, Fully transcribe, an on-device
+    /// rerun, Summarize; not `kleoth summarize` or a summary written outside
+    /// the app). Starts each action that is on and never ran in this meeting:
+    /// a re-summarize starts nothing again, but an OLD meeting re-summarized
+    /// runs, for the first time, every action turned on since.
     func summaryWritten(in directory: URL) {
         guard started, !DemoMode.isOn else { return }
         let enabled = settings.enabledActions
@@ -181,9 +191,35 @@ final class AfterMeetingController: ObservableObject {
         }
     }
 
+    /// Dismiss on the meeting page: the failure stays in `actions.json` but
+    /// leaves History's mark; nothing starts again by itself.
+    func dismiss(_ action: AfterMeetingAction, in directory: URL) {
+        guard started, !DemoMode.isOn else { return }
+        let engine = makeEngine()
+        Task {
+            _ = await Task.detached(priority: .userInitiated) { try? engine.dismiss(action, in: directory) }.value
+            self.refreshRecord(at: directory)
+        }
+    }
+
+    /// The app quits (`applicationWillTerminate`, synchronously): the command
+    /// running now is stopped with its whole process group (TERM, then KILL
+    /// after half a second), its round stays pending in `actions.json` (the
+    /// attempt was counted before it ran) and resumes at the next launch, and
+    /// a Test's sample folder is deleted.
+    func shutdown() {
+        isShuttingDown = true
+        timer?.invalidate()
+        timer = nil
+        AfterMeetingCommand.running.stopAll(grace: 0.5)
+        if let testParent { try? FileManager.default.removeItem(at: testParent) }
+        testParent = nil
+    }
+
     // MARK: - The worker
 
     private func enqueue(_ path: String) {
+        guard !isShuttingDown else { return }
         waits[path] = nil
         if !queue.contains(path), running?.path != path { queue.append(path) }
         updateTimer()
@@ -216,14 +252,21 @@ final class AfterMeetingController: ObservableObject {
                 ran.insert(next.action)
                 running = Running(path: path, action: next.action)
                 let engine = makeEngine()
-                let entry = await engine.attempt(next.action, in: directory)
+                let attempt = await engine.run(next.action, in: directory)
                 running = nil
-                if let entry {
+                guard !isShuttingDown else { return }
+                switch attempt {
+                case .ran(let entry, _):
                     log.notice("\(next.action.rawValue, privacy: .public) in \(directory.lastPathComponent, privacy: .public): \(entry.state.rawValue, privacy: .public), attempt \(entry.attempts, privacy: .public)")
                     if let error = entry.lastError { log.notice("… \(error, privacy: .private)") }
-                } else {
+                case .runningElsewhere:
+                    // `kleoth actions run` (or another copy) holds the meeting: look again in a minute.
+                    log.notice("\(directory.lastPathComponent, privacy: .public): busy elsewhere, again in 60 s")
+                    schedule(path, at: Date().addingTimeInterval(AfterMeetingRetry.delays[0]))
+                case .nothingPending:
                     break    // nothing pending after all, or the folder is gone
                 }
+                guard case .ran = attempt else { break }
                 refreshRecord(at: directory)
             }
             refreshRecord(at: directory)
@@ -286,10 +329,13 @@ final class AfterMeetingController: ObservableObject {
     // MARK: - Settings
 
     /// Writes one setting into the Keychain item and re-reads everything. A
+    /// cleared field is stored as `AfterMeetingSettings.clearedValue` (the item
+    /// drops an empty string, and config.json's value would show again). A
     /// demo launch writes nothing.
     func set(_ value: String, for key: String) {
         guard !DemoMode.isOn else { return }
-        _ = Keychain.set(value, key)
+        let cleared = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        _ = Keychain.set(cleared ? AfterMeetingSettings.clearedValue : value, key)
         reload()
     }
 
@@ -331,12 +377,15 @@ final class AfterMeetingController: ObservableObject {
         isTesting = true
         testResult = nil
         let settings = self.settings
+        let parent = AfterMeetingSample.newParent()
+        testParent = parent
         testTask = Task {
-            let outcome = await AfterMeetingSample.testCommand(settings: settings)
+            let outcome = await AfterMeetingSample.testCommand(settings: settings, parent: parent)
             self.isTesting = false
+            if self.testParent == parent { self.testParent = nil }
             switch outcome {
             case .done(let detail): self.testResult = .done(detail ?? "Exit 0")
-            case .transient(let line): self.testResult = .retry(line)
+            case .transient(let line, _): self.testResult = .retry(line)
             case .permanent(let line): self.testResult = .failed(line)
             }
         }

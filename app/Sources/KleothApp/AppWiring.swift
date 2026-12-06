@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Synchronous: drops any live dictation, deletes its temp clips, removes
         // the NSEvent monitors.
         MainActor.assumeIsolated { DictationController.shared?.shutdown() }
+        // After a meeting: stops a running command's whole process group (its round
+        // stays pending for the next launch) and deletes a Test's sample folder.
+        MainActor.assumeIsolated { AfterMeetingController.shared?.shutdown() }
     }
 
     /// Routes `kleoth://record`, `kleoth://stop`, `kleoth://toggle`,

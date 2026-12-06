@@ -73,19 +73,33 @@ final class ReminderStore: RemindersBackend, @unchecked Sendable {
                 .first(where: { $0.title == defaultTitle && $0.allowsContentModifications }) {
                 return .success((existing.calendarIdentifier, existing.title))
             }
-            guard let source = store.defaultCalendarForNewReminders()?.source
-                    ?? store.sources.first(where: { $0.sourceType == .local }) else {
-                return .failure(.cannotMakeList("no Reminders account to put it in"))
+            // The default list's account first; one that can't take a new list
+            // (some Exchange or managed accounts) falls through to iCloud, then On
+            // My Mac (review item 16).
+            let candidates = [store.defaultCalendarForNewReminders()?.source].compactMap { $0 }
+                + store.sources.filter { $0.sourceType == .calDAV && $0.title == "iCloud" }
+                + store.sources.filter { $0.sourceType == .local }
+            var sources: [EKSource] = []
+            for source in candidates where !sources.contains(where: { $0.sourceIdentifier == source.sourceIdentifier }) {
+                sources.append(source)
             }
-            let calendar = EKCalendar(for: .reminder, eventStore: store)
-            calendar.title = defaultTitle
-            calendar.source = source
-            do {
-                try store.saveCalendar(calendar, commit: true)
-                return .success((calendar.calendarIdentifier, calendar.title))
-            } catch {
-                return .failure(.cannotMakeList(error.localizedDescription))
+            guard !sources.isEmpty else {
+                return .failure(.cannotMakeList("no Reminders account to put it in: make a list in Reminders and pick it in Settings"))
             }
+            var refusals: [String] = []
+            for source in sources {
+                let calendar = EKCalendar(for: .reminder, eventStore: store)
+                calendar.title = defaultTitle
+                calendar.source = source
+                do {
+                    try store.saveCalendar(calendar, commit: true)
+                    return .success((calendar.calendarIdentifier, calendar.title))
+                } catch {
+                    refusals.append("\(source.title): \(error.localizedDescription)")
+                }
+            }
+            return .failure(.cannotMakeList(
+                "no account would take a new list (\(refusals.joined(separator: "; "))): make one in Reminders and pick it in Settings"))
         }
         guard let result else { throw RemindersBackendError.noAccess }
         return try result.get()
@@ -113,6 +127,34 @@ final class ReminderStore: RemindersBackend, @unchecked Sendable {
         }
         guard let result else { throw RemindersBackendError.noAccess }
         return try result.get()
+    }
+
+    func remindersMade(inList listId: String, link: String) async -> [String: String] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard Self.access == .granted else {
+                    self.store = nil
+                    continuation.resume(returning: [:])
+                    return
+                }
+                let store = self.store ?? EKEventStore()
+                self.store = store
+                guard let calendar = store.calendar(withIdentifier: listId) else {
+                    continuation.resume(returning: [:])
+                    return
+                }
+                // Completed ones too: a reminder the user ticked off is never made again.
+                store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { reminders in
+                    var found: [String: String] = [:]
+                    for reminder in reminders ?? [] {
+                        let notesLink = (reminder.notes ?? "").split(separator: "\n").contains { $0 == link }
+                        guard notesLink || reminder.url?.absoluteString == link, let title = reminder.title else { continue }
+                        found[title] = found[title] ?? reminder.calendarItemIdentifier
+                    }
+                    continuation.resume(returning: found)
+                }
+            }
+        }
     }
 
     // MARK: - Private

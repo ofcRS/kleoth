@@ -141,8 +141,11 @@ enum AppConfig {
             if let value = Keychain.get(key) { liveCheck[key] = value }
         }
         if !liveCheck.isEmpty { merged.liveCheck = merged.liveCheck.overlaid(with: liveCheck) }
-        // After a meeting: the same, every key under its own `after_meeting_*` name
-        // (the webhook secret included: a credential, kept in this Keychain item).
+        // After a meeting: every key under its own `after_meeting_*` name (the webhook
+        // secret included: a credential, kept in this Keychain item). A key the app set
+        // wins, "false" and a cleared field included (stored as
+        // `AfterMeetingSettings.clearedValue`, as the item drops an empty string); a key it
+        // never set shows config.json's value (review item 9).
         var afterMeeting: [String: String] = [:]
         for key in AfterMeetingSettings.Key.all {
             if let value = Keychain.get(key) { afterMeeting[key] = value }

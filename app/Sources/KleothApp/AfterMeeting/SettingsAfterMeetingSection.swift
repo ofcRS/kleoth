@@ -47,6 +47,11 @@ struct SettingsAfterMeetingSection: View {
                         Button("Choose…") { chooseNotesFolder() }
                     }
                 }
+                if !after.settings.notesFolder.isEmpty, let problem = after.settings.notesFolderProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(KleothPalette.failureTint)
+                        .font(.callout)
+                }
                 TextField("File name", text: $fileName, prompt: Text(AfterMeetingSettings.defaultFileName))
                     .onSubmit(commit)
                 Toggle("Include the transcript", isOn: flag(\.notesTranscript, Key.notesTranscript))
@@ -55,7 +60,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Notes folder")
         } footer: {
-            captionFooter("One Markdown note per meeting, with front matter (title, date, people, tags), the summary and its action items as checkboxes — for Obsidian or any folder of notes. The name can use {date}, {time}, {title} and {id}. A note you edited is never written over: the new one goes next to it. Nothing leaves this Mac unless that folder syncs.")
+            captionFooter("One Markdown note per meeting, with front matter (title, date, people, tags), the summary and its action items as checkboxes — for Obsidian or any folder of notes. The name can use {date}, {time}, {title} and {id}. A note you edited is never written over: the new one goes next to it. A folder in Documents, Desktop or iCloud Drive needs macOS's permission; if it is refused, the note fails and says so. Nothing leaves this Mac unless that folder syncs.")
         }
     }
 
@@ -134,7 +139,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Webhook")
         } footer: {
-            captionFooter("When a summary is ready, Kleoth posts the meeting's title, date, people, summary and action items as JSON — and the transcript only with its switch — to this URL: https, or http to this Mac only. Retried for about 8 hours when it can't be reached.")
+            captionFooter("When a summary is ready, Kleoth posts the meeting's title, date, people, summary and action items as JSON — and the transcript only with its switch — to this URL: https, or http to this Mac only. Retried for about 8 hours when it can't be reached. A failure keeps one short line of the reply, addresses and tokens removed.")
         }
     }
 
@@ -152,7 +157,7 @@ struct SettingsAfterMeetingSection: View {
                         Button("Choose…") { chooseCommand() }
                     }
                 }
-                if let url = after.settings.commandURL, let problem = AfterMeetingCommand.problem(with: url) {
+                if !after.settings.commandPath.isEmpty, let problem = AfterMeetingCommand.problem(path: after.settings.commandPath) {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(KleothPalette.failureTint)
                         .font(.callout)
@@ -182,7 +187,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Command")
         } footer: {
-            captionFooter("Runs your program with the meeting's folder as its argument and KLEOTH_* variables naming the summary, transcript and meta.json (docs/after-meeting.md). Exit 0 is done, 75 means try again later, anything else failed. It runs as you and can do anything you can, with any meeting — send it anywhere. Test runs it for real on an invented sample meeting, with KLEOTH_TEST=1.")
+            captionFooter("Runs your program with the meeting's folder as its argument and KLEOTH_* variables naming the summary, transcript and meta.json (docs/after-meeting.md). Exit 0 is done, 75 means try again later, anything else failed. When it fails, the last line it printed is kept, shortened and with addresses and tokens removed; when it succeeds, only that it did. It runs as you and can do anything you can, with any meeting — send it anywhere. Test runs it for real on an invented sample meeting, with KLEOTH_TEST=1.")
         }
     }
 
@@ -269,8 +274,9 @@ struct SettingsAfterMeetingSection: View {
         loaded = true
     }
 
-    /// Writes the drafts that changed, then shows what is in effect (a
-    /// cleared field falls back to `config.json`'s value when it has one).
+    /// Writes the drafts that changed, then shows what is in effect. A
+    /// cleared field stays cleared (`config.json`'s value shows only for a
+    /// field never set in the app).
     private func commit() {
         guard loaded else { return }
         let settings = after.settings
