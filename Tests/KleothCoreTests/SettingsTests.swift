@@ -25,6 +25,16 @@ import Foundation
         #expect(Settings.load(config: ["auto_transcribe": ""]).autoTranscribe == false)
     }
 
+    // MARK: - Meetings folder (the CLI's; the app's Keychain pick overlays it)
+
+    @Test func outputDirComesFromConfigElseKleothInHome() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        #expect(Settings.load(config: [:]).outputDir.path == home.appendingPathComponent("Kleoth").path)
+        #expect(Settings.load(config: ["output_dir": "  "]).outputDir.path == home.appendingPathComponent("Kleoth").path)
+        #expect(Settings.load(config: ["output_dir": "/Volumes/Notes/Meetings"]).outputDir.path == "/Volumes/Notes/Meetings")
+        #expect(Settings.load(config: ["output_dir": "~/Meetings"]).outputDir.path == NSHomeDirectory() + "/Meetings")
+    }
+
     // MARK: - Microphone (the pill menu's pick, 2026-09-09)
 
     @Test func loadParsesInputDevice() {
