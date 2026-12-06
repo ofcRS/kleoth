@@ -4,6 +4,19 @@ All notable changes to Kleoth are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Up next in the menu.** With calendar access, the menu lists today's next calls (up to three, meetings with other people first), each with a Record button. A recording started there gets that event even when you start a few minutes early. Nothing ever starts on its own, and the recording notice still comes first if you haven't confirmed it.
+- **Calendar access is easier to find.** The menu suggests it once (Enable or Not now; it never asks again either way), onboarding has an optional Calendar row, and Settings → Meetings → Calendar opens System Settings when access was turned off.
+- **Personal context in summaries (opt-in, off by default).** Settings → Meetings → Personal context: with it on, each summary request also carries your profile (`~/Kleoth/context/me.md`, which you write), what Kleoth knows about the meeting's people (how often you met, the last meeting, and your notes in `context/people/<name>.md`), the calendar event's notes, and the TL;DR and action items of up to three earlier meetings of the same recurring event or with the same people — at most 6,000 characters, quoted as data. It goes only to your summary provider, which may be a cloud service: the switch's caption names it. E-mail addresses are never sent. Kleoth writes the people files itself from your meetings' calendar events (no AI) and never touches what you write below their marker line. Preview shows exactly what the next summary would carry, and each meeting's `context.json` records what its summary was sent. Off, summary requests are byte-for-byte what they were.
+- **CLI:** `kleoth summarize` sends personal context when `personal_context` is `"true"` in `~/.config/kleoth/config.json`, and `--no-context` sends none for one run. `kleoth context preview [meeting-dir]` prints what a summary would carry (it sends and writes nothing); `kleoth context people` writes the people files for all your meetings.
+
+### Changed
+
+- **A meeting keeps more of its calendar event.** A recording now finds the event you joined late or that is still running, and its `meta.json` keeps the event's attendees (names, e-mail addresses and replies), organizer, calendar, notes (up to 4,000 characters), and ids that tie the occurrences of a recurring event together. All of it stays on this Mac unless you turn personal context on. Events longer than 12 hours no longer name a meeting.
+
 ## [0.5.14] — 2026-12-04
 
 ### Changed

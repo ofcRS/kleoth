@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (998 + 6 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1046 + 10 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -66,14 +66,16 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
   (defaults, geometry, session machine, audio math, `Record`/`Store` transcript sidecar), `Usage/`,
   `Covers/` (drawing, store, engines), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
-  `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext`, `MeetingNaming`,
-  `CalendarEventMatcher`), `Concurrency/` (`withTimeout`, `withDeadline`), `Updates/` (`UpdatePolicy`: when
+  `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext` + `MeetingAttendee`, `MeetingNaming`,
+  `CalendarEventMatcher` (+ pinned `CalendarEventKey`, `UpcomingEvents` = Up next)), `PersonalContext/`
+  (`PersonalContextPrompt` = the pure block builder, `PersonalContextFiles`, `ContextMeetingScan` + `EarlierMeetings`,
+  `PeopleDirectory`, `PersonalContext` = prepare/preview/`context.json`), `Concurrency/` (`withTimeout`, `withDeadline`), `Updates/` (`UpdatePolicy`: when
   Sparkle may relaunch, who shows a scheduled find), `LiveHelp/` ("Check that": `LiveCheckSettings` + validation,
   `LiveCheckRemote` = the one ssh/remote-string builder, `T3Agent` + exit-code map, `LiveCheckPrompt` = seed/check
   messages with fenced quoted data, `LiveCheckLedger`/`LiveCheckAnswer`, `LiveCheckMachine`, `LiveCheckRecordStore`,
   `PCMTailRing`, `LiveCheckChunking` + `LiveCheckHeard` = background chunks and the meeting's words,
   `LiveCheckPreparation` = when and how much to prepare).
-- `kleoth` CLI: `transcribe`, `summarize`, `rename`, `render`, `illustrate`. `KleothCoreTests`; `KleothCLITests`
+- `kleoth` CLI: `transcribe`, `summarize` (`--no-context`), `rename`, `render`, `illustrate`, `context preview|people`. `KleothCoreTests`; `KleothCLITests`
   (`@testable import kleoth`: what a command sends and records).
 
 **`app/` package** (macOS 14.4; deps: `..` as `.package(name: "kleoth-app", path: "..")`,
@@ -97,7 +99,7 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `SettingsLiveCheckSection`), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`, `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
   Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar over
-  `SettingsPage`, `SettingsCoversSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
+  `SettingsPage`, `SettingsCoversSection`, `SettingsPersonalContextSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
 - Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`, `livecheck`.
 
@@ -106,16 +108,24 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 `docs/plans/2026-09-23-dictation-retry.md`, `docs/plans/2026-09-24-summary-truncation-and-onboarding-skip.md`,
 `docs/plans/2026-09-24-positioning.md`, `docs/plans/2026-09-24-demo-mode.md` (`-KleothDemo`: what a demo launch must never do),
 `docs/plans/2026-09-24-meeting-illustrations.md`, `docs/plans/2026-09-24-dictation-context.md`,
-`docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`.
+`docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`,
+`docs/plans/2026-12-06-personal-context.md`.
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
   `transcript.{json,md}`, `summary.{json,md}`, `speakers.json`, `meta.json`; optional
   `variants/<tier>/` archives the non-active transcript tier. Every meeting has `meta.json` from stop (title,
   participants, consent, `context` = app/service/origin/mic seconds/calendar event/a window title that named a
-  meeting); no `transcript.json` = "Untranscribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
+  meeting; since `feature/personal-context` also `calendar_event_id`/`calendar_series_key`/`calendar_name`/
+  `calendar_attendees`/`calendar_organizer` (`{name, email, is_user, status}`)/`calendar_notes` ≤ 4,000); no
+  `transcript.json` = "Untranscribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
+- Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
+  `context/people/<slug>.md` (Kleoth's part between `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the
+  user's); `context.json` in a meeting folder = the block its summary was sent + sources (moves with its summary's
+  variant, removed when a summary is written without one). Key `personal_context` (`"true"` opt-in; Keychain in the
+  app, config.json for the CLI). UserDefaults `dev.kleoth.calendar.suggestionDismissed`.
 - Meeting covers: `cover.jpg` + `cover.json` (`CoverRecord`: `drawn`/`skipped`/`removed`; `skipped`/`removed`
   block automatic redraws) in the meeting folder; a dropped-in `cover.png` shows too; no key in `meta.json`.
   Keys `cover_engine` (Off is written `"off"`, never empty), `cover_automatic`, `cover_style`, `cover_models`.
@@ -343,6 +353,19 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   UTF-16; newest lines kept whole (one line alone too long keeps its newest part), the cut named. Ring = max(window,
   300) + 60 (360 s default, unchanged). The session is set up a main-actor turn after the recording's start (calendar
   + dictionary off main), never inside `notifyCapture`.
+- **Calendar deeper + personal context (2026-12-06, `feature/personal-context`, design
+  `docs/plans/2026-12-06-personal-context.md`):** EventKit only. `calendar_event_id` = `calendarItemExternalIdentifier`
+  (else `calendarItemIdentifier`); `calendar_series_key` = the same, only when the event recurs; the lookup fetches
+  [start − 12 h, start + 5 min], events > 12 h are out like all-day ones, an Up next start pins its event
+  (`CalendarEventKey` = id + occurrence start). Access is asked only on a click (Settings, the popover's one-time card,
+  onboarding's optional row), never in demo mode. Up next: today, ≤ 3, meetings first; Record = `start(origin:
+  .calendar, event:)`, consent unchanged, never an auto-start. Personal context is OPT-IN (`personal_context` =
+  `"true"`): ONE block (≤ 6,000 chars: profile 2,000 > event notes 1,200 > ≤ 10 people > ≤ 3 earlier meetings, the
+  lowest shrinking first) in the USER message between the header and `Transcript:`; system prompt and schema
+  SHA-256-pinned; off or empty = byte-identical request. Every section LiveCheckPrompt-fenced (per-request code, `| `
+  lines); never an e-mail address; people files and earlier meetings are deterministic (`meta.json` + existing
+  `summary.json`, no model-written memory); built off the main actor for all four app summary paths + the CLI;
+  `localtranscribe` (the demo data) never builds one.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -563,5 +586,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   seven chunks, no gap, 2,850 vs 2,853 words against one pass, no word lost or repeated at a cut; four failed chunks =
   a 245 s gap named as failed. Not yet: the app by eye, a real meeting with both on, ElevenLabs' billing of a
   cancelled call.
+- Unreleased (`feature/personal-context`, 2026-12-06): "Kleoth knows you" step 1 = the calendar deeper (event facts in
+  `meta.json`, in-progress/pinned matching, Up next, the access card) + opt-in personal context in summaries. Verified:
+  core + CLI + capture tests (matcher and prompt builder red first), both builds, the release build's smoke test, the
+  CLI on invented folders. Not yet: anything by eye (popover card, Up next, onboarding row, Settings sections,
+  Preview), a real calendar (no access on the build Mac: ids/series keys across Google/Exchange/iCloud unprobed), a
+  real summary with a block (design §6 checklist 1–12).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

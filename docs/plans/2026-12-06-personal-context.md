@@ -185,7 +185,40 @@ only as long as the JSON shape and the transcript's language stay as asked.
 
 ## 5. Verified / not verified
 
-To fill in at the end of the branch.
+Verified (2026-12-06, invented data only):
+
+- Red before green: `CalendarEventMatcherPinnedTests`/`UpcomingEventsTests` and `PersonalContextPromptTests` failed
+  against stubs, then passed. `SummaryBackgroundTests` pins the system prompt's and schema's SHA-256 and shows the
+  request byte-identical with no block (nil, empty, blank) and the block between the header and `Transcript:` (a
+  retry carries it). `PersonalContextFilesTests`: template, slugs (Latin, Cyrillic, symbols → hash), people files
+  (marker merge keeps the user's notes, no rewrite without a change, a file without markers left alone, > 15 people
+  write nothing), the scan, series-first and overlap selection, `prepare`, `context.json` keys and its move with the
+  variant. `MeetingPipelineSummaryTests`: `context.json` written with a summary, not after a failed one, removed
+  after a summary without a block. `PersonalContextCLITests`: `--no-context`, the switch off, the preview writes
+  nothing. `MeetingContextTests`: the new keys round-trip, an old `meta.json` decodes.
+- `swift build && swift test`, `swift build --package-path app && swift test --package-path app`,
+  `KLEOTH_NO_INSTALL=1 bash app/make-app.sh release` (its smoke test renders every Settings page in a demo copy).
+- `kleoth context people` and `kleoth context preview` on two invented meetings of one series: the people files,
+  the block (an invite line trying to close its fence came out neutralised), the sources.
+
+Not verified:
+
+- Anything by eye: the popover's calendar card and Up next, onboarding's Calendar row, both Settings sections, the
+  Preview sheet, Edit Profile with no Markdown app (falls back to TextEdit).
+- A real calendar: the build Mac has never given Kleoth access. How stable `calendarItemExternalIdentifier` is across
+  Google, Exchange and iCloud edits, whether detached occurrences keep it, and EventKit's `participantStatus` per
+  account are unprobed.
+- A real summary with a block (any provider), and whether a model follows the framing (no background written as
+  today's decisions, the transcript's language kept against a profile in another language).
+
+Deviations from §1–§2 found while building:
+
+- Settings → Meetings orders the sections Summaries, Calendar, Personal context, Covers, Call detection, Check that.
+- `kleoth context preview` without a folder previews the newest meeting with a transcript (as Settings does).
+- `NSCalendarsUsageDescription` stays next to `NSCalendarsFullAccessUsageDescription` (same text): macOS 14+ reads
+  only the latter, and the demo scripts remove both by name.
+- A recording started before Up next's event: the lookup's window reaches the pinned start, so the event is found.
+- The person a calendar names only by an address without a separator ("anna@…") is sent as its local part.
 
 ## 6. Manual checklist
 
