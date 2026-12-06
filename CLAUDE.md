@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1046 + 10 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1067 + 10 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -122,9 +122,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
-  `context/people/<slug>.md` (Kleoth's part between `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the
-  user's); `context.json` in a meeting folder = the block its summary was sent + sources (moves with its summary's
-  variant, removed when a summary is written without one). Key `personal_context` (`"true"` opt-in; Keychain in the
+  `context/people/<slug>-<8 hex>.md` (hash = FNV-1a of `MeetingAttendee.identityKey`; Kleoth's part between the WHOLE
+  LINES `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the user's; no markers = no notes sent, the next
+  rewrite restores them; a file whose `- E-mail:` line names someone else is never touched); `context.json` in a meeting folder = the block its summary was sent + sources (moves with its summary's
+  variant, removed when a summary is written without one; `left_out: "transcript_too_long"` = built, not sent). Key `personal_context` (`"true"` opt-in; Keychain in the
   app, config.json for the CLI). UserDefaults `dev.kleoth.calendar.suggestionDismissed`.
 - Meeting covers: `cover.jpg` + `cover.json` (`CoverRecord`: `drawn`/`skipped`/`removed`; `skipped`/`removed`
   block automatic redraws) in the meeting folder; a dropped-in `cover.png` shows too; no key in `meta.json`.
@@ -356,14 +357,19 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - **Calendar deeper + personal context (2026-12-06, `feature/personal-context`, design
   `docs/plans/2026-12-06-personal-context.md`):** EventKit only. `calendar_event_id` = `calendarItemExternalIdentifier`
   (else `calendarItemIdentifier`); `calendar_series_key` = the same, only when the event recurs; the lookup fetches
-  [start − 12 h, start + 5 min], events > 12 h are out like all-day ones, an Up next start pins its event
-  (`CalendarEventKey` = id + occurrence start). Access is asked only on a click (Settings, the popover's one-time card,
+  [start − 12 h, start + 5 min] from ONE long-lived `EKEventStore` on its own queue (`CalendarStore`, never main), events
+  > 12 h are out like all-day ones, an Up next start pins its event (`CalendarEventKey` = id + occurrence start) only
+  while it overlaps the recording or starts ≤ 15 min after it. An event not the user's (not attendee/organizer, calendar
+  not modifiable = a colleague's shared calendar) loses to any own one, is no Up next row, and keeps no people/notes. Access is asked only on a click (Settings, the popover's one-time card,
   onboarding's optional row), never in demo mode. Up next: today, ≤ 3, meetings first; Record = `start(origin:
   .calendar, event:)`, consent unchanged, never an auto-start. Personal context is OPT-IN (`personal_context` =
   `"true"`): ONE block (≤ 6,000 chars: profile 2,000 > event notes 1,200 > ≤ 10 people > ≤ 3 earlier meetings, the
   lowest shrinking first) in the USER message between the header and `Transcript:`; system prompt and schema
   SHA-256-pinned; off or empty = byte-identical request. Every section LiveCheckPrompt-fenced (per-request code, `| `
-  lines); never an e-mail address; people files and earlier meetings are deterministic (`meta.json` + existing
+  lines) and scrubbed (`PersonalContextPrompt.scrubbed`: addresses, link `pwd=`-style values, passcode/PIN lines);
+  earlier meetings and a person's "last met" ONLY from meetings with EXACTLY the same people (`EarlierMeetings.samePeople`,
+  series included; identity = address when both have one, name only when neither has: `identityKey`); declined
+  attendees are nobody's people; near the token guard the block is dropped, never fatal; people files and earlier meetings are deterministic (`meta.json` + existing
   `summary.json`, no model-written memory); built off the main actor for all four app summary paths + the CLI;
   `localtranscribe` (the demo data) never builds one.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
@@ -591,6 +597,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   core + CLI + capture tests (matcher and prompt builder red first), both builds, the release build's smoke test, the
   CLI on invented folders. Not yet: anything by eye (popover card, Up next, onboarding row, Settings sections,
   Preview), a real calendar (no access on the build Mac: ids/series keys across Google/Exchange/iCloud unprobed), a
-  real summary with a block (design §6 checklist 1–12).
+  real summary with a block (design §6 checklist 1–15). Review round (design §7, same day): same-people-only earlier
+  meetings, scrubbing, whole-line markers, hashed people files, pin limit, shared-calendar events stripped, one
+  `EKEventStore` off main; items 1–6 red first.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
