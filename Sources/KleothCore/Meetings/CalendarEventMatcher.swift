@@ -12,25 +12,92 @@ public struct CalendarCandidate: Sendable, Equatable {
     public var otherAttendeeCount: Int
     /// URL + location + notes, for the service match.
     public var linkText: String
+    /// The event's id (`CalendarLookup`: the server's id, else EventKit's
+    /// local one); with `start` it names one occurrence (`key`).
+    public var eventId: String?
 
     public init(title: String, start: Date, end: Date, isAllDay: Bool, isCancelled: Bool, declinedByUser: Bool,
-                otherAttendeeCount: Int, linkText: String) {
+                otherAttendeeCount: Int, linkText: String, eventId: String? = nil) {
         self.title = title; self.start = start; self.end = end; self.isAllDay = isAllDay; self.isCancelled = isCancelled
         self.declinedByUser = declinedByUser; self.otherAttendeeCount = otherAttendeeCount; self.linkText = linkText
+        self.eventId = eventId
+    }
+
+    /// The occurrence this is: its id and its start. Nil without an id.
+    public var key: CalendarEventKey? {
+        guard let id = eventId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }
+        return CalendarEventKey(id: id, start: start)
+    }
+
+    /// Out of every choice whatever the time: all-day, cancelled, declined,
+    /// or a timed event longer than `CalendarEventMatcher.maximumSpan` (a
+    /// week-long "conference" block is no call).
+    var isOutright: Bool {
+        isAllDay || isCancelled || declinedByUser || end.timeIntervalSince(start) > CalendarEventMatcher.maximumSpan
+    }
+
+    /// Other people, or a link to a call in its URL, location or notes.
+    public var looksLikeAMeeting: Bool {
+        otherAttendeeCount > 0 || MeetingServiceMatcher.hasCallLink(linkText)
+    }
+}
+
+/// One occurrence of a calendar event: the id every occurrence of a series
+/// shares, and this occurrence's start. "Up next" pins a recording to one.
+public struct CalendarEventKey: Sendable, Equatable, Hashable {
+    public var id: String
+    public var start: Date
+    public init(id: String, start: Date) { self.id = id; self.start = start }
+
+    /// The same occurrence: the same id, and starts within a second (EventKit
+    /// dates round-trip through ISO strings and `Date` arithmetic).
+    public func matches(_ candidate: CalendarCandidate) -> Bool {
+        guard let key = candidate.key else { return false }
+        return key.id == id && abs(key.start.timeIntervalSince(start)) < 1
+    }
+}
+
+/// "Up next" in the popover (personal-context design §1): the events still
+/// to come today — running now or starting before `until` — with all-day,
+/// cancelled, declined and overlong ones out. Those with other people or a
+/// call link come first, then the rest; each group by start. At most `limit`.
+public enum UpcomingEvents {
+    public static func pick(_ candidates: [CalendarCandidate], now: Date, until: Date, limit: Int = 3) -> [CalendarCandidate] {
+        let open = candidates.filter { !$0.isOutright && $0.end > now && $0.start < until }
+        let meetings = open.filter(\.looksLikeAMeeting).sorted(by: earlier)
+        let rest = open.filter { !$0.looksLikeAMeeting }.sorted(by: earlier)
+        return Array((meetings + rest).prefix(max(0, limit)))
+    }
+
+    private static func earlier(_ a: CalendarCandidate, _ b: CalendarCandidate) -> Bool {
+        a.start != b.start ? a.start < b.start : a.title.localizedStandardCompare(b.title) == .orderedAscending
     }
 }
 
 /// Which calendar event a recording belongs to (design §3.2.6): among the
-/// events overlapping ±5 min of the start — all-day, cancelled and declined
-/// out — one whose URL/location/notes name the detected service beats one
-/// with other attendees, which beats a solo block; then the closest start;
-/// then the shorter event.
+/// events overlapping ±5 min of the start — so one already running when the
+/// recording starts too, however long ago it began — with all-day,
+/// cancelled, declined and overlong ones out, one whose URL/location/notes
+/// name the detected service beats one with other attendees, which beats a
+/// solo block; then the closest start; then the shorter event. A pinned
+/// occurrence ("Up next" started the recording for it) beats them all,
+/// wherever it sits in time (personal-context design §1).
 public enum CalendarEventMatcher {
     public static let window: TimeInterval = 300
+    /// A timed event longer than this is out, like an all-day one.
+    public static let maximumSpan: TimeInterval = 12 * 3600
+    /// How far before a recording's start the app asks EventKit for events,
+    /// so one that began long ago and still runs is fetched whatever
+    /// EventKit's overlap rule is (longer ones are out anyway).
+    public static let lookBack: TimeInterval = maximumSpan
 
     /// `serviceId` is the detected service as an id ("google-meet") or as the
     /// name the detector reports ("Google Meet"); nil or blank → no service tier.
-    public static func best(_ candidates: [CalendarCandidate], at start: Date, serviceId: String?) -> CalendarCandidate? {
+    public static func best(_ candidates: [CalendarCandidate], at start: Date, serviceId: String?,
+                            pinned: CalendarEventKey? = nil) -> CalendarCandidate? {
+        if let pinned, let event = candidates.first(where: { pinned.matches($0) && !$0.isOutright }) {
+            return event
+        }
         let service = serviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tokens = service.flatMap { $0.isEmpty ? nil : MeetingServiceMatcher.linkTokens(forService: $0) } ?? []
         func tier(_ c: CalendarCandidate) -> Int {
@@ -39,7 +106,7 @@ public enum CalendarEventMatcher {
             return c.otherAttendeeCount > 0 ? 1 : 2
         }
         return candidates
-            .filter { !$0.isAllDay && !$0.isCancelled && !$0.declinedByUser }
+            .filter { !$0.isOutright }
             .filter { $0.start <= start.addingTimeInterval(window) && $0.end >= start.addingTimeInterval(-window) }
             .min { a, b in
                 let ta = tier(a), tb = tier(b)
