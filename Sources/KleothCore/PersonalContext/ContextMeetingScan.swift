@@ -9,8 +9,9 @@ public struct ContextMeeting: Sendable {
     /// `yyyy-MM-dd`.
     public var day: String
     public var seriesKey: String?
-    /// The other people: the calendar's (`MeetingContext.otherPeople`), else
-    /// the stored participant names as name-only people.
+    /// The other people: the calendar's (`MeetingContext.otherPeople`:
+    /// declined ones out), else — the event lists nobody else, or there is no
+    /// event — the stored participant names as name-only people.
     public var people: [MeetingAttendee]
     public var hasSummary: Bool
 
@@ -24,7 +25,8 @@ public struct ContextMeeting: Sendable {
     public init(folder: URL, metadata: MeetingMetadata, hasSummary: Bool) {
         let started = ContextMeetingScan.date(metadata.startedAt) ?? ContextMeetingScan.folderDate(folder.lastPathComponent)
         var people = metadata.context?.otherPeople ?? []
-        if people.isEmpty {
+        // Everyone the event lists declined: nobody, not the names stored from it.
+        if people.isEmpty, !(metadata.context?.listsOtherPeople ?? false) {
             people = metadata.participants
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
@@ -106,35 +108,48 @@ public enum ContextMeetingScan {
     }
 }
 
-/// Which earlier meetings a summary is told about (design §2.3): the same
-/// calendar series first; with none, meetings whose people overlap strongly.
-/// Only meetings that started before this one and have a summary.
-public enum EarlierMeetings {
-    /// Shared people ÷ everyone in either meeting, at least.
-    public static let overlapRatio = 0.5
+extension URL {
+    /// The same folder whatever the spelling: `.`/`..` resolved, a trailing
+    /// slash or none (review round item 7).
+    func isSameFolder(as other: URL) -> Bool {
+        standardizedFileURL.path == other.standardizedFileURL.path
+    }
+}
 
+/// Which earlier meetings a summary is told about (design §2.3, review round
+/// §11): only meetings with EXACTLY this meeting's people — everyone in this
+/// meeting was in the earlier one, and everyone in the earlier one is in this
+/// one (`samePeople`) — so no earlier meeting's text reaches someone who was
+/// not in it. The same calendar series first, under the same rule; with none,
+/// any such meeting. Only meetings that started before this one and have a
+/// summary.
+public enum EarlierMeetings {
     public static func pick(for current: ContextMeeting, among all: [ContextMeeting],
                             limit: Int = PersonalContextPrompt.earlierLimit)
         -> [(meeting: ContextMeeting, relation: PersonalContextEarlierMeeting.Relation)] {
-        let cutoff = current.startedAt ?? .distantFuture
-        let candidates = ContextMeetingScan.sortedNewestFirst(all.filter { other in
-            other.folder.standardizedFileURL != current.folder.standardizedFileURL && other.hasSummary
-                && (other.startedAt.map { $0 < cutoff } ?? false)
-        })
+        let candidates = before(current, among: all).filter { $0.hasSummary && samePeople(current.people, $0.people) }
         if let key = current.seriesKey {
             let series = candidates.filter { $0.seriesKey == key }
             if !series.isEmpty { return series.prefix(limit).map { ($0, .series) } }
         }
+        // Outside a series, a meeting of nobody else says nothing about who this one is with.
         guard !current.people.isEmpty, !current.isLarge else { return [] }
-        return candidates.filter { !$0.isLarge && overlaps(current.people, $0.people) }
-            .prefix(limit).map { ($0, .people) }
+        return candidates.filter { !$0.isLarge }.prefix(limit).map { ($0, .people) }
     }
 
-    /// Shared ≥ 1 and shared ÷ union ≥ `overlapRatio`.
-    public static func overlaps(_ a: [MeetingAttendee], _ b: [MeetingAttendee]) -> Bool {
-        let shared = a.filter { person in b.contains { $0.isSamePerson(as: person) } }.count
-        guard shared > 0 else { return false }
-        let union = a.count + b.count - shared
-        return Double(shared) / Double(max(union, 1)) >= overlapRatio
+    /// The other meetings that started before `current`, newest first.
+    static func before(_ current: ContextMeeting, among all: [ContextMeeting]) -> [ContextMeeting] {
+        let cutoff = current.startedAt ?? .distantFuture
+        return ContextMeetingScan.sortedNewestFirst(all.filter { other in
+            !other.folder.isSameFolder(as: current.folder) && (other.startedAt.map { $0 < cutoff } ?? false)
+        })
+    }
+
+    /// The same people on both sides (`MeetingAttendee.isSamePerson`): each
+    /// of `a` is in `b` and each of `b` is in `a`. Two empty lists are the
+    /// same (a solo series); one empty list matches nothing else.
+    public static func samePeople(_ a: [MeetingAttendee], _ b: [MeetingAttendee]) -> Bool {
+        a.allSatisfy { person in b.contains { $0.isSamePerson(as: person) } }
+            && b.allSatisfy { person in a.contains { $0.isSamePerson(as: person) } }
     }
 }

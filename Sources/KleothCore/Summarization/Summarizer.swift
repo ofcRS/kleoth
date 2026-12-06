@@ -90,7 +90,29 @@ public struct Summarizer: Sendable {
 
     /// Approximate token-budget ceiling for the user content. Above this we
     /// refuse rather than attempt a doomed single-shot request.
-    private static let tokenLimit = 180_000
+    static let tokenLimit = 180_000
+
+    /// The request with `background` stays within the token guard (true
+    /// without one). Near the limit the block is what gives way: `summarize`
+    /// sends none rather than failing as too long, and callers ask this first
+    /// so `context.json` can say the block was left out (review round item 9).
+    public func backgroundFits(transcript: Transcript, metadata: MeetingMetadata) -> Bool {
+        guard let background, !background.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        let content = Self.buildUserContent(
+            transcript: transcript, metadata: metadata, preferredSpellings: preferredSpellings, background: background)
+        return content.count / 4 <= Self.tokenLimit
+    }
+
+    /// Sets `background` to `text`, or to none when it would not fit
+    /// (`backgroundFits`). Returns true when `text` was dropped, for
+    /// `context.json`'s `left_out`.
+    @discardableResult
+    public mutating func carry(background text: String?, transcript: Transcript, metadata: MeetingMetadata) -> Bool {
+        background = text
+        guard !backgroundFits(transcript: transcript, metadata: metadata) else { return false }
+        background = nil
+        return true
+    }
     /// The default ``maxOutputTokens``. Generous because the `overview` is
     /// deliberately detailed multi-paragraph prose (and non-Latin scripts
     /// tokenize heavier), and reasoning models spend part of it thinking.
@@ -209,8 +231,10 @@ public struct Summarizer: Sendable {
         transcript: Transcript,
         metadata: MeetingMetadata
     ) async throws -> (summary: MeetingSummary, costUSD: Double) {
+        // A background that would push the request over the guard is dropped, never a reason to fail.
         let userContent = Self.buildUserContent(
-            transcript: transcript, metadata: metadata, preferredSpellings: preferredSpellings, background: background)
+            transcript: transcript, metadata: metadata, preferredSpellings: preferredSpellings,
+            background: backgroundFits(transcript: transcript, metadata: metadata) ? background : nil)
 
         // Token guard: rough heuristic of ~4 characters per token.
         let approxTokens = userContent.count / 4
@@ -514,10 +538,24 @@ public struct Summarizer: Sendable {
         return nil
     }
 
+    /// A participant as the header's `Participants:` line names them: every
+    /// address in it becomes its local part, any `+tag` dropped
+    /// ("bob@example.com" → "bob"; an attendee with no display name was stored
+    /// as the bare address — review round item 2c). Anything without an `@`
+    /// is returned as is, so a list of names stays byte-identical.
+    static func participantName(_ name: String) -> String {
+        guard name.contains("@") else { return name }
+        return participantAddress.stringByReplacingMatches(
+            in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "$1")
+    }
+
+    private static let participantAddress = try! NSRegularExpression(
+        pattern: #"([\p{L}\p{N}._%'\-]+)(?:\+[^@\s]*)?@[\p{L}\p{N}\-]+(?:\.[\p{L}\p{N}\-]+)+"#)
+
     static func buildUserContent(
         transcript: Transcript, metadata: MeetingMetadata, preferredSpellings: [String], background: String? = nil
     ) -> String {
-        let participants = metadata.participants.joined(separator: ", ")
+        let participants = metadata.participants.map(participantName).joined(separator: ", ")
         let lines = transcript.utterances.map { utterance -> String in
             let speaker = utterance.speakerName ?? utterance.speakerId
             return "\(speaker): \(utterance.text)"

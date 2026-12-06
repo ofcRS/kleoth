@@ -118,6 +118,40 @@ import Foundation
         #expect(CalendarEventMatcher.best([pinned, other], at: t, serviceId: nil, pinned: key) == other)
     }
 
+    /// Review round (design §11, item 4): a misclick on an event hours away, or
+    /// one long over, pins nothing; the pin holds only for an event that
+    /// overlaps the recording or starts within 15 minutes of its start.
+    @Test func aPinHoldsOnlyNearTheRecording() {
+        let running = c("Vendor call", start: -300, end: 1800, others: 1)
+        let later = c("Evening review", start: 3 * 3600, end: 4 * 3600, others: 3, id: "evt-later")
+        #expect(CalendarEventMatcher.best([running, later], at: t, serviceId: nil, pinned: later.key) == running)
+        let ended = c("Morning sync", start: -7200, end: -3600, others: 3, id: "evt-ended")
+        #expect(CalendarEventMatcher.best([ended, running], at: t, serviceId: nil, pinned: ended.key) == running)
+        // Fifteen minutes early holds; sixteen does not.
+        let soon = c("Planning", start: 900, end: 2700, others: 2, id: "evt-soon")
+        #expect(CalendarEventMatcher.best([running, soon], at: t, serviceId: nil, pinned: soon.key) == soon)
+        let notSoon = c("Planning", start: 960, end: 2700, others: 2, id: "evt-soon")
+        #expect(CalendarEventMatcher.best([running, notSoon], at: t, serviceId: nil, pinned: notSoon.key) == running)
+        // A recording that runs into the event overlaps it: the pin holds.
+        #expect(CalendarEventMatcher.best([running, later], at: t, serviceId: nil, pinned: later.key,
+                                          recordingEnd: t.addingTimeInterval(3.5 * 3600)) == later)
+        // How far the app fetches for a pin: only as far as one could hold.
+        #expect(CalendarEventMatcher.fetchEnd(at: t, pinned: soon.key, recordingEnd: nil) == t.addingTimeInterval(960))
+        #expect(CalendarEventMatcher.fetchEnd(at: t, pinned: later.key, recordingEnd: nil) == t.addingTimeInterval(300))
+        #expect(CalendarEventMatcher.fetchEnd(at: t, pinned: nil, recordingEnd: nil) == t.addingTimeInterval(300))
+    }
+
+    /// Item 14: an event on a calendar shared with the user, which they are
+    /// not invited to, loses to one of their own wherever it sits.
+    @Test func theUsersOwnEventBeatsOneOnASharedCalendar() {
+        var colleagues = c("Colleague's 1:1", start: -60, end: 1800, others: 1, link: "https://zoom.us/j/1")
+        colleagues.belongsToUser = false
+        let own = c("Focus", start: -600, end: 3000)
+        #expect(CalendarEventMatcher.best([colleagues, own], at: t, serviceId: "zoom") == own)
+        #expect(CalendarEventMatcher.best([colleagues], at: t, serviceId: "zoom") == colleagues)
+        // A pin on a shared event still holds (the user chose it), but its facts are stripped (CalendarEventFacts).
+    }
+
     @Test func theKeyIsTheIdAndTheStart() {
         let event = c("Weekly sync", start: 600, end: 2400, id: "evt-weekly")
         #expect(event.key == CalendarEventKey(id: "evt-weekly", start: t.addingTimeInterval(600)))
@@ -164,6 +198,25 @@ import Foundation
             c("Conference", start: -3600, end: 86_400, others: 20),
         ]
         #expect(UpcomingEvents.pick(events, now: now, until: endOfDay).isEmpty)
+    }
+
+    /// Item 13: one invite on two accounts (the same id and start) is one row;
+    /// the copy on the user's own calendar is the one kept. Item 14: an event
+    /// only on a calendar shared with the user is no row.
+    @Test func theSameInviteOnTwoAccountsIsOneRow() {
+        func event(_ id: String, start: TimeInterval, users: Bool = true) -> CalendarCandidate {
+            var candidate = CalendarCandidate(title: "Sync", start: now.addingTimeInterval(start), end: now.addingTimeInterval(start + 1800),
+                                              isAllDay: false, isCancelled: false, declinedByUser: false, otherAttendeeCount: 3,
+                                              linkText: "", eventId: id)
+            candidate.belongsToUser = users
+            return candidate
+        }
+        let shared = event("evt-1", start: 600, users: false)
+        let own = event("evt-1", start: 600)
+        let picked = UpcomingEvents.pick([shared, own, event("evt-2", start: 1200)], now: now, until: endOfDay)
+        #expect(picked.count == 2)
+        #expect(picked.first?.belongsToUser == true)
+        #expect(UpcomingEvents.pick([event("evt-3", start: 600, users: false)], now: now, until: endOfDay).isEmpty)
     }
 
     @Test func callLinksAreRecognisedInTheEventText() {

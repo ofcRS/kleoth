@@ -19,7 +19,7 @@ public struct PersonalContext: Sendable {
         if let meetingDir {
             let current = ContextMeeting(folder: meetingDir, metadata: metadata, hasSummary: false)
             // The meeting's own entry with the metadata in hand (its meta.json may be older).
-            let others = scan.filter { $0.folder.standardizedFileURL != meetingDir.standardizedFileURL }
+            let others = scan.filter { !$0.folder.isSameFolder(as: meetingDir) }
             people.update(people: current.people, scan: others + [current])
         }
         return PersonalContextPrompt.block(inputs(meetingDir: meetingDir, metadata: metadata, scan: scan), code: code)
@@ -35,19 +35,18 @@ public struct PersonalContext: Sendable {
         guard let meetingDir else { return inputs }
         var current = ContextMeeting(folder: meetingDir, metadata: metadata, hasSummary: false)
         if current.startedAt == nil { current.startedAt = Date() }
-        let cutoff = current.startedAt ?? Date()
-        let before = scan.filter {
-            $0.folder.standardizedFileURL != meetingDir.standardizedFileURL && !$0.isLarge
-                && ($0.startedAt.map { $0 < cutoff } ?? false)
-        }
+        let before = EarlierMeetings.before(current, among: scan).filter { !$0.isLarge }
+        // The one earlier meeting a person's line may name: the newest with
+        // exactly this meeting's people (review round item 1).
+        let lastTogether = before.first { EarlierMeetings.samePeople(current.people, $0.people) }
 
         if !current.isLarge {
             inputs.people = current.people.compactMap { person in
                 guard let name = Self.blockName(person) else { return nil }
-                let met = ContextMeetingScan.sortedNewestFirst(before.filter { $0.has(person) })
                 let url = people.url(for: person)
                 return PersonalContextPerson(
-                    name: name, earlierMeetings: met.count, lastMet: met.first?.day, lastTitle: met.first?.title,
+                    name: name, earlierMeetings: before.filter { $0.has(person) }.count,
+                    lastMet: lastTogether?.day, lastTitle: lastTogether?.title,
                     notes: people.notes(for: person),
                     path: FileManager.default.fileExists(atPath: url.path) ? files.relativePath(url) : nil
                 )
@@ -96,8 +95,12 @@ public struct PersonalContext: Sendable {
 
     /// After a summary was written into `dir`: `context.json` for the block it
     /// was sent, or — sent none — no `context.json`, so the file never
-    /// describes another summary. Best effort: a failed write leaves the summary.
-    public static func recordSummary(_ block: PersonalContextBlock?, metadata: MeetingMetadata, in dir: URL, now: Date = Date()) {
+    /// describes another summary. `leftOut` (a block built but not sent,
+    /// `PersonalContextRecord.transcriptTooLong`): a record saying so, with no
+    /// block text and every source `left_out`. Best effort: a failed write
+    /// leaves the summary.
+    public static func recordSummary(_ block: PersonalContextBlock?, leftOut: String? = nil, metadata: MeetingMetadata,
+                                     in dir: URL, now: Date = Date()) {
         let url = dir.appendingPathComponent(PersonalContextFiles.recordFileName)
         guard let block else {
             try? FileManager.default.removeItem(at: url)
@@ -105,9 +108,17 @@ public struct PersonalContext: Sendable {
         }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
+        let sent = leftOut == nil
         let record = PersonalContextRecord(
             writtenAt: formatter.string(from: now), summaryProvider: metadata.summaryProvider, model: metadata.model,
-            characters: block.text.count, block: block.text, sources: block.sources
+            characters: sent ? block.text.count : 0, block: sent ? block.text : "",
+            sources: sent ? block.sources : block.sources.map { source in
+                var source = source
+                source.characters = 0
+                source.status = "left_out"
+                return source
+            },
+            leftOut: leftOut
         )
         guard let data = try? MeetingStore.makeEncoder().encode(record) else { return }
         try? data.write(to: url, options: .atomic)
@@ -120,14 +131,21 @@ public struct PersonalContextRecord: Codable, Sendable, Equatable {
     public var summaryProvider: String?
     public var model: String?
     public var characters: Int
-    /// The exact text sent.
+    /// The exact text sent ("" when `leftOut`).
     public var block: String
     public var sources: [PersonalContextSource]
+    /// Why the block was built but not sent; nil when it was sent.
+    public var leftOut: String?
+
+    /// `left_out`: the transcript and the block together were over the
+    /// summarizer's token guard, so the summary went without the block
+    /// (review round item 9) rather than failing as too long.
+    public static let transcriptTooLong = "transcript_too_long"
 
     public init(writtenAt: String, summaryProvider: String?, model: String?, characters: Int, block: String,
-                sources: [PersonalContextSource]) {
+                sources: [PersonalContextSource], leftOut: String? = nil) {
         self.writtenAt = writtenAt; self.summaryProvider = summaryProvider; self.model = model
-        self.characters = characters; self.block = block; self.sources = sources
+        self.characters = characters; self.block = block; self.sources = sources; self.leftOut = leftOut
     }
 
     public static func load(in dir: URL) -> PersonalContextRecord? {

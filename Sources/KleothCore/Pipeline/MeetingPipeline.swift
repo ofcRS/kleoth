@@ -58,8 +58,12 @@ public struct MeetingPipeline {
         var summary: MeetingSummary?
         var summaryUSD = 0.0
         var summaryError: String?
+        var contextLeftOut: String?
         if summarize, var summarizer {
-            summarizer.background = personalContext?.text
+            // Near the token guard the block gives way (and `context.json` says so).
+            if summarizer.carry(background: personalContext?.text, transcript: transcript, metadata: metadata) {
+                contextLeftOut = PersonalContextRecord.transcriptTooLong
+            }
             do {
                 let result = try await summarizer.summarize(transcript: transcript, metadata: metadata)
                 summary = result.summary
@@ -126,7 +130,7 @@ public struct MeetingPipeline {
             metadata: finalMetadata
         )
         if summary != nil {
-            PersonalContext.recordSummary(personalContext, metadata: finalMetadata, in: savedDir)
+            PersonalContext.recordSummary(personalContext, leftOut: contextLeftOut, metadata: finalMetadata, in: savedDir)
         }
 
         return (transcript, summary, savedDir, cost, summaryError)

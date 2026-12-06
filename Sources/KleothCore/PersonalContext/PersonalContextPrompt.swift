@@ -4,9 +4,11 @@ import Foundation
 /// §2.3): never their address.
 public struct PersonalContextPerson: Sendable {
     public var name: String
-    /// Meetings with the user before this one (the scan's count).
+    /// Meetings with the user before this one (the scan's count; a number only).
     public var earlierMeetings: Int
-    /// `yyyy-MM-dd` of the last of them, and its title.
+    /// `yyyy-MM-dd` and title of the last earlier meeting with exactly this
+    /// meeting's people (`EarlierMeetings.samePeople`); nil without one, so
+    /// no meeting someone else here was not in is ever named.
     public var lastMet: String?
     public var lastTitle: String?
     /// The user's own notes from the person's file (outside Kleoth's markers).
@@ -26,7 +28,7 @@ public struct PersonalContextEarlierMeeting: Sendable {
     public enum Relation: String, Sendable {
         /// The same recurring calendar event (`calendar_series_key`).
         case series
-        /// Strongly overlapping people.
+        /// Exactly the same people (`EarlierMeetings.samePeople`).
         case people
     }
 
@@ -120,17 +122,17 @@ public enum PersonalContextPrompt {
     /// the summary request stays byte-identical to one without the feature).
     /// `code` is drawn fresh per request (`LiveCheckPrompt.makeCode`); tests pass one.
     public static func block(_ inputs: PersonalContextInputs, code: String = LiveCheckPrompt.makeCode()) -> PersonalContextBlock? {
-        // 1. Each section on its own, capped.
-        var profile = Piece(text: clean(inputs.profile), limit: profileLimit)
-        var notes = Piece(text: clean(inputs.eventNotes), limit: notesLimit)
+        // 1. Each section on its own, scrubbed (`scrubbed`), then capped.
+        var profile = Piece(text: clean(inputs.profile).map(scrubbed), limit: profileLimit)
+        var notes = Piece(text: clean(inputs.eventNotes).map(scrubbed), limit: notesLimit)
 
         // People Kleoth knows something about: an earlier meeting, or the user's notes.
         let known = inputs.people.filter { $0.earlierMeetings > 0 || clean($0.notes) != nil }
-        var people = known.prefix(peopleLimit).map(personEntry)
+        var people = known.prefix(peopleLimit).map { scrubbed(personEntry($0)) }
         while people.count > 1, joinedLength(people) > peopleSectionLimit { people.removeLast() }
 
         // Newest first: the oldest go first.
-        var earlier = inputs.earlierMeetings.prefix(earlierLimit).map(earlierEntry)
+        var earlier = inputs.earlierMeetings.prefix(earlierLimit).map { scrubbed(earlierEntry($0)) }
         while earlier.count > 1, joinedLength(earlier) > earlierSectionLimit { earlier.removeLast() }
 
         // 2. The whole within `totalLimit`: the lowest priority shrinks first —
@@ -225,7 +227,7 @@ public enum PersonalContextPrompt {
         }
         if person.earlierMeetings > 0 {
             if let day = person.lastMet {
-                line += ", the last on \(day)"
+                line += "; the last with these same people on \(day)"
                 if let title = person.lastTitle.map(LiveCheckPrompt.singleLine), !title.isEmpty { line += " (“\(title)”)" }
             }
             line += "."
@@ -250,6 +252,46 @@ public enum PersonalContextPrompt {
         }
         if !items.isEmpty { lines.append("Action items: " + items.joined(separator: "; ")) }
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Scrubbing (review round item 2)
+
+    /// What never leaves in any section of the block, whoever wrote it (the
+    /// user's profile and notes, an invite, an earlier summary): every e-mail
+    /// address (`addressMark`); the value of a link's password-like query
+    /// parameter (`pwd=`, `passcode=`, `pin=`, `token=` … → `[removed]`); and
+    /// every line that gives a passcode, password or PIN — the word followed
+    /// by `:`/`=`/`#`, or by something with a digit in it (`passcodeMark`).
+    /// A line that only mentions a password ("password reset flow") stays.
+    public static func scrubbed(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n").map { line in
+            matches(passcodeLine, in: line) ? passcodeMark : line
+        }
+        var out = lines.joined(separator: "\n")
+        out = replacing(linePassword, in: out, with: "$1[removed]")
+        out = replacing(address, in: out, with: addressMark)
+        return out
+    }
+
+    public static let addressMark = "[e-mail removed]"
+    public static let passcodeMark = "[a passcode line was removed]"
+
+    // Fixed patterns (`try!`), checked by the tests.
+    private static let address = try! NSRegularExpression(
+        pattern: #"[\p{L}\p{N}._%+'\-]+@[\p{L}\p{N}\-]+(?:\.[\p{L}\p{N}\-]+)+"#)
+    private static let linePassword = try! NSRegularExpression(
+        pattern: #"([?&;#](?:pwd|password|passwd|pass|passcode|pin|pw|tk|token|access_token|auth|key|secret|sig|signature)=)[^&#\s]+"#,
+        options: [.caseInsensitive])
+    private static let passcodeLine = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}?&/=_\-])(?:passcode|pass code|password|passwort|passwd|pin|pin code|access code|security code|meeting password|пароль|код доступа|пин-код|пин)(?![\p{L}\p{N}])(?:\s*[:=：#]|\s+\S*\d)"#,
+        options: [.caseInsensitive])
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
     }
 
     // MARK: - Text

@@ -58,15 +58,22 @@ import Testing
     // MARK: - Slugs and people files
 
     @Test func slugsAreStableAndPlain() {
-        #expect(PeopleDirectory.slug(for: Self.anna) == "anna-example-com")
-        #expect(PeopleDirectory.slug(for: MeetingAttendee(name: "Zoë O'Example", email: nil)) == "zoe-o-example")
-        #expect(PeopleDirectory.slug(for: MeetingAttendee(name: "Анна Пример", email: nil)) == "anna-primer")
+        // The readable part, then `-` and eight hex digits of the person's identity (review round item 5).
+        func plain(_ slug: String) -> String {
+            #expect(slug.range(of: #"-[0-9a-f]{8}$"#, options: .regularExpression) != nil, "\(slug) ends in its hash")
+            return String(slug.dropLast(9))
+        }
+        #expect(plain(PeopleDirectory.slug(for: Self.anna)) == "anna-example-com")
+        #expect(plain(PeopleDirectory.slug(for: MeetingAttendee(name: "Zoë O'Example", email: nil))) == "zoe-o-example")
+        #expect(plain(PeopleDirectory.slug(for: MeetingAttendee(name: "Анна Пример", email: nil))) == "anna-primer")
         let long = MeetingAttendee(name: String(repeating: "a", count: 200), email: nil)
         #expect(PeopleDirectory.slug(for: long).count == PeopleDirectory.slugLimit)
         let symbols = MeetingAttendee(name: "★★★", email: nil)
         let slug = PeopleDirectory.slug(for: symbols)
-        #expect(slug.hasPrefix("person-"))
+        #expect(plain(slug) == "person")
         #expect(slug == PeopleDirectory.slug(for: symbols), "The same on every run.")
+        // The hash is the same on every Mac (FNV-1a of the identity key).
+        #expect(PeopleDirectory.slug(for: Self.anna) == "anna-example-com-" + PeopleDirectory.shortHash("email:anna@example.com"))
     }
 
     @Test func aPersonFileListsTheMeetingsAndKeepsTheUsersNotes() throws {
@@ -104,7 +111,9 @@ import Testing
         #expect(people.update(people: [Self.anna], scan: scan).isEmpty)
     }
 
-    @Test func aFileWithoutItsMarkersIsTheUsersAndLeftAlone() throws {
+    /// A file that does not give this person's address is not theirs (review
+    /// round item 5): never written to, never read for notes.
+    @Test func aFileWithoutThePersonsAddressIsLeftAlone() throws {
         try meeting("2026-11-20-100000", title: "Weekly sync", people: [Self.anna])
         let people = PeopleDirectory(files: PersonalContextFiles(outputDir: root))
         try FileManager.default.createDirectory(at: people.files.peopleDirectory, withIntermediateDirectories: true)
@@ -112,6 +121,20 @@ import Testing
         try Data(mine.utf8).write(to: people.url(for: Self.anna))
         #expect(people.update(people: [Self.anna], scan: ContextMeetingScan.scan(outputDir: root)).isEmpty)
         #expect(try String(contentsOf: people.url(for: Self.anna), encoding: .utf8) == mine)
+        #expect(people.notes(for: Self.anna) == nil)
+    }
+
+    /// A name-only person's file without markers (review round item 2): the
+    /// markers come back on top, the user's own heading and text stay below.
+    @Test func aNameOnlyFileWithoutMarkersGetsThemBackAndKeepsTheUsersText() throws {
+        let robin = MeetingAttendee(name: "Robin Example", email: nil)
+        try meeting("2026-11-20-100000", title: "Weekly sync", people: [robin])
+        let people = PeopleDirectory(files: PersonalContextFiles(outputDir: root))
+        try FileManager.default.createDirectory(at: people.files.peopleDirectory, withIntermediateDirectories: true)
+        try Data("# Robin\n\nMy own file.\n".utf8).write(to: people.url(for: robin))
+        #expect(people.notes(for: robin) == nil)
+        #expect(people.update(people: [robin], scan: ContextMeetingScan.scan(outputDir: root)).count == 1)
+        #expect(people.notes(for: robin) == "# Robin\n\nMy own file.")
     }
 
     @Test func aLargeMeetingWritesNoPeopleFiles() throws {
@@ -127,7 +150,7 @@ import Testing
         try meeting("2026-11-27-100000", title: "Planning", people: [Self.anna, Self.carla])
         let people = PeopleDirectory(files: PersonalContextFiles(outputDir: root))
         let written = people.rebuildAll(scan: ContextMeetingScan.scan(outputDir: root))
-        #expect(Set(written.map(\.lastPathComponent)) == ["anna-example-com.md", "boris-example-com.md", "carla-example-com.md"])
+        #expect(Set(written) == Set([Self.anna, Self.boris, Self.carla].map(people.url(for:))))
         #expect(people.rebuildAll(scan: ContextMeetingScan.scan(outputDir: root)).isEmpty, "Nothing new: no byte changes.")
     }
 
@@ -157,7 +180,7 @@ import Testing
         #expect(picked.allSatisfy { $0.relation == .series })
     }
 
-    @Test func withoutASeriesStrongOverlapCounts() throws {
+    @Test func withoutASeriesOnlyTheSamePeopleCount() throws {
         try meeting("2026-11-10-100000", title: "Pair", people: [Self.anna, Self.boris], tldr: "Pair.")
         try meeting("2026-11-12-100000", title: "Wide", people: [Self.anna, Self.carla, Self.boris,
                                                                   MeetingAttendee(name: "Dan Example", email: "dan@example.com"),
@@ -167,14 +190,21 @@ import Testing
         let current = try meeting("2026-11-27-100000", title: "Catch-up", people: [Self.anna, Self.boris])
         let this = ContextMeeting(folder: current, metadata: try metadata(in: current), hasSummary: false)
         let picked = EarlierMeetings.pick(for: this, among: ContextMeetingScan.scan(outputDir: root))
-        #expect(picked.map(\.meeting.title) == ["Pair"], "2 of 5 shared is under half; no one shared is nothing.")
+        #expect(picked.map(\.meeting.title) == ["Pair"], "Exactly the same two people; a wider meeting or another person is nothing.")
         #expect(picked.first?.relation == .people)
     }
 
-    @Test func overlapMatchesByNameWhenAnAddressIsMissing() {
-        let byName = [MeetingAttendee(name: "anna example", email: nil)]
-        #expect(EarlierMeetings.overlaps([Self.anna], byName))
-        #expect(!EarlierMeetings.overlaps([Self.anna], [Self.boris]))
+    /// Review round item 1: the same people both ways, one identity rule.
+    @Test func samePeopleMeansExactlyTheSamePeople() {
+        #expect(EarlierMeetings.samePeople([Self.anna, Self.boris], [Self.boris, Self.anna]))
+        #expect(!EarlierMeetings.samePeople([Self.anna], [Self.anna, Self.boris]))
+        #expect(!EarlierMeetings.samePeople([Self.anna, Self.boris], [Self.anna]))
+        #expect(!EarlierMeetings.samePeople([Self.anna], [MeetingAttendee(name: "anna example", email: nil)]),
+                "An address never matches a bare name.")
+        #expect(EarlierMeetings.samePeople([MeetingAttendee(name: "Robin Example", email: nil)],
+                                           [MeetingAttendee(name: "robin example", email: nil)]))
+        #expect(EarlierMeetings.samePeople([], []))
+        #expect(!EarlierMeetings.samePeople([], [Self.anna]))
     }
 
     // MARK: - prepare and context.json
@@ -193,7 +223,7 @@ import Testing
         let block = try #require(context.prepare(meetingDir: current, metadata: try metadata(in: current), code: "c0dec0dec0de"))
         #expect(block.text.contains("| I lead the billing team."))
         #expect(block.text.contains("| Agenda: the launch plan."))
-        #expect(block.text.contains("| Anna Example: 1 earlier meeting with the user, the last on 2026-11-20 (“Weekly sync”)."))
+        #expect(block.text.contains("| Anna Example: 1 earlier meeting with the user; the last with these same people on 2026-11-20 (“Weekly sync”)."))
         #expect(block.text.contains("| 2026-11-20 · Weekly sync (the same calendar series)"))
         #expect(block.text.contains("| Action items: Anna Example: Send the draft (due Friday)"))
         #expect(!block.text.contains("@"))

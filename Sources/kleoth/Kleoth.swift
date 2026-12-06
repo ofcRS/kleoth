@@ -372,7 +372,10 @@ struct Summarize: AsyncParsableCommand {
                                          meetingDir: dir, metadata: metadata)
         announcePersonalContext(background, provider: provider)
         var summarizer = summarizer
-        summarizer.background = background?.text
+        // Near the token guard the block gives way rather than failing the summary.
+        let leftOut = summarizer.carry(background: background?.text, transcript: transcript, metadata: metadata)
+            ? PersonalContextRecord.transcriptTooLong : nil
+        if leftOut != nil { printError("The transcript is too long to add personal context: the summary goes without it.") }
 
         let (summary, summaryUSD) = try await summarizer.summarize(
             transcript: transcript,
@@ -415,7 +418,7 @@ struct Summarize: AsyncParsableCommand {
             speakerMap: speakerMap,
             metadata: metadata
         )
-        PersonalContext.recordSummary(background, metadata: metadata, in: savedDir)
+        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: savedDir)
 
         let summaryPath = savedDir.appendingPathComponent("summary.md").path
         print("Summary written to: \(summaryPath)")

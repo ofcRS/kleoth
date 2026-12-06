@@ -60,25 +60,69 @@ public struct MeetingContext: Codable, Sendable, Equatable {
         self.calendarAttendees = calendarAttendees; self.calendarOrganizer = calendarOrganizer; self.calendarNotes = calendarNotes
     }
 
+    /// Any calendar field set: the meeting already names an event (or named
+    /// one before it was edited), so nothing recovers over it.
+    public var hasCalendarFields: Bool {
+        calendarTitle != nil || calendarStart != nil || calendarEnd != nil || calendarOtherAttendees != nil
+            || calendarEventId != nil || calendarSeriesKey != nil || calendarName != nil || calendarAttendees != nil
+            || calendarOrganizer != nil || calendarNotes != nil
+    }
+
+    /// The event's facts in the calendar fields (`stop()`'s lookup, and an old
+    /// meeting's recovered one): every one replaced, notes capped
+    /// (`storedNotes`), an empty attendee list stored as none.
+    public mutating func fill(from facts: CalendarEventFacts) {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        calendarTitle = facts.title
+        calendarStart = formatter.string(from: facts.start)
+        calendarEnd = formatter.string(from: facts.end)
+        calendarOtherAttendees = facts.otherAttendees
+        calendarEventId = facts.eventId
+        calendarSeriesKey = facts.seriesKey
+        calendarName = facts.calendarName
+        calendarAttendees = facts.attendees.isEmpty ? nil : facts.attendees
+        calendarOrganizer = facts.organizer
+        calendarNotes = Self.storedNotes(facts.notes)
+    }
+
+    /// An old meeting's context after a recovered calendar lookup
+    /// (`RecordingController.recoveredCalendarNaming`, review round item 6):
+    /// filled from `facts` when it has no calendar field yet (a meeting with
+    /// no context gets one); unchanged otherwise, and without facts.
+    public static func recovered(_ context: MeetingContext?, facts: CalendarEventFacts?) -> MeetingContext? {
+        guard let facts, !(context?.hasCalendarFields ?? false) else { return context }
+        var filled = context ?? MeetingContext()
+        filled.fill(from: facts)
+        return filled
+    }
+
     /// The event's notes as they are kept: trimmed, nil when blank, at most `notesLimit` characters.
     public static func storedNotes(_ notes: String?) -> String? {
         guard let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed.count > notesLimit ? String(trimmed.prefix(notesLimit)) : trimmed
     }
 
-    /// The other people of the meeting, the user out, the organizer added when
-    /// the attendee list lacks them, one entry per address (or per name for an
-    /// entry without one; the entry with a real name wins). Empty without attendees.
+    /// Everyone the event lists besides the user, declined or not: whether the
+    /// calendar named the meeting's people at all.
+    var listsOtherPeople: Bool {
+        ((calendarAttendees ?? []) + (calendarOrganizer.map { [$0] } ?? [])).contains { !$0.isUser }
+    }
+
+    /// The other people of the meeting: the user and everyone who declined
+    /// out, the organizer added when the attendee list lacks them, one entry
+    /// per person (`MeetingAttendee.isSamePerson`; the entry with a real name
+    /// wins). Empty without attendees.
     public var otherPeople: [MeetingAttendee] {
         var out: [MeetingAttendee] = []
-        for person in (calendarAttendees ?? []) + (calendarOrganizer.map { [$0] } ?? []) where !person.isUser {
+        for person in (calendarAttendees ?? []) + (calendarOrganizer.map { [$0] } ?? [])
+        where !person.isUser && !person.declined {
             guard person.displayName != nil else { continue }
             if let index = out.firstIndex(where: { $0.isSamePerson(as: person) }) {
                 let named = !(person.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                 if named, out[index].name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                     out[index].name = person.name
                 }
-                if out[index].email == nil { out[index].email = person.email }
                 continue
             }
             out.append(person)
@@ -113,11 +157,27 @@ public struct MeetingAttendee: Codable, Sendable, Equatable {
         CalendarParticipants.displayName(name: name, email: email)
     }
 
-    /// The same address; or, when either has none, the same name (case aside).
+    /// Declined the invite: not one of the meeting's people.
+    public var declined: Bool { status == "declined" }
+
+    /// Who this person is to personal context: `email:` + the address when
+    /// they have one, else `name:` + the name (case aside); nil with neither.
+    /// One key per person, so the same-person rule is an equivalence (review
+    /// round item 1): an address never matches a bare name, and two
+    /// addresses never match through a shared name.
+    public var identityKey: String? {
+        if let address = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !address.isEmpty {
+            return "email:" + address
+        }
+        guard let name = displayName?.lowercased() else { return nil }
+        return "name:" + name
+    }
+
+    /// The same address when both have one; the same name (case aside) when
+    /// neither has; never one with an address and one without.
     public func isSamePerson(as other: MeetingAttendee) -> Bool {
-        if let a = email?.lowercased(), let b = other.email?.lowercased() { return a == b }
-        guard let a = displayName?.lowercased(), let b = other.displayName?.lowercased() else { return false }
-        return a == b
+        guard let key = identityKey else { return false }
+        return key == other.identityKey
     }
 }
 

@@ -46,7 +46,7 @@ import Foundation
         #expect(text.contains("Quote code: \(Self.code)."))
         #expect(text.contains("| I lead the billing team at Example Co."))
         #expect(text.contains("| Agenda: the launch plan."))
-        #expect(text.contains("| Anna Example: 2 earlier meetings with the user, the last on 2026-11-27 (“Weekly sync”)."))
+        #expect(text.contains("| Anna Example: 2 earlier meetings with the user; the last with these same people on 2026-11-27 (“Weekly sync”)."))
         #expect(text.contains("| Notes: Owns the invoices service."))
         #expect(text.contains("| 2026-11-27 · Weekly sync (the same calendar series)"))
         #expect(text.contains("| TL;DR: The billing page moves on Friday."))

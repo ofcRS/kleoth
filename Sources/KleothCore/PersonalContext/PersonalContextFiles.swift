@@ -53,7 +53,7 @@ public struct PersonalContextFiles: Sendable {
 
     ## How I want summaries
 
-    <!-- For example: "Keep the TL;DR to two sentences." "In action items, call me Sasha." -->
+    <!-- For example: "Keep the TL;DR to two sentences." "In action items, call me <your first name>." -->
 
     """
 
