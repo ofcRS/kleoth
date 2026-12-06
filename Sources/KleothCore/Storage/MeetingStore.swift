@@ -90,20 +90,25 @@ public struct MeetingStore {
     /// `SpeakerMap` here is what keeps "You"/"Them" (and renamed) labels intact
     /// on re-summarize and redisplay — not just on first processing.
     public func loadTranscript(in dir: URL) throws -> Transcript {
-        let decoder = Self.makeDecoder()
         let rawURL = dir.appendingPathComponent("transcript.json")
         let data = try Data(contentsOf: rawURL)
-        let raw = try decoder.decode(ScribeResponse.self, from: data)
         // The tier decides how channels are split into turns (on-device vs Scribe).
         // A nil tier (no readable meta.json, or none recorded) deliberately means
         // "not local" here: the turn rule stays off, since a meeting from before
         // tiers were recorded may be Scribe. The variant helpers below default nil
         // to local instead, but only to name an archive folder.
         let tier = (try? loadMetadata(in: dir))?.transcriptTier
-        let transcript = TranscriptNormalizer.normalize(raw, tier: tier)
+        return try Self.decodeTranscript(data, tier: tier, speakerMap: loadSpeakerMap(in: dir))
+    }
 
-        if let map = loadSpeakerMap(in: dir) {
-            return SpeakerMapper.apply(map, to: transcript)
+    /// `transcript.json`'s bytes as a `Transcript`, normalized for `tier` and
+    /// with `speakerMap`'s names applied: `loadTranscript` without the file
+    /// reads (the meetings library reads its files itself, never through a link).
+    public static func decodeTranscript(_ data: Data, tier: String?, speakerMap: SpeakerMap?) throws -> Transcript {
+        let raw = try makeDecoder().decode(ScribeResponse.self, from: data)
+        let transcript = TranscriptNormalizer.normalize(raw, tier: tier)
+        if let speakerMap {
+            return SpeakerMapper.apply(speakerMap, to: transcript)
         }
         return transcript
     }
@@ -112,7 +117,11 @@ public struct MeetingStore {
     public func loadSpeakerMap(in dir: URL) -> SpeakerMap? {
         let url = dir.appendingPathComponent("speakers.json")
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? Self.makeDecoder().decode(SpeakerMap.self, from: data)
+        return Self.decodeSpeakerMap(data)
+    }
+
+    public static func decodeSpeakerMap(_ data: Data) -> SpeakerMap? {
+        try? makeDecoder().decode(SpeakerMap.self, from: data)
     }
 
     /// Loads the summary stored in `dir`, if any.
@@ -120,7 +129,11 @@ public struct MeetingStore {
         let url = dir.appendingPathComponent("summary.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url)
-        return try Self.makeDecoder().decode(MeetingSummary.self, from: data)
+        return try Self.decodeSummary(data)
+    }
+
+    public static func decodeSummary(_ data: Data) throws -> MeetingSummary {
+        try makeDecoder().decode(MeetingSummary.self, from: data)
     }
 
     /// Loads the metadata stored in `dir/meta.json`.

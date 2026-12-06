@@ -26,8 +26,97 @@ import Foundation
         #expect(older.title == "Older")
         #expect(older.hasTranscript && older.transcriptLabel == "cloud")
         #expect(!older.hasSummary)
-        #expect(older.durationSeconds == 1_800)
+        // No audio: no length (meta.json's cost.audio_duration_secs is Scribe's, often doubled).
+        #expect(older.durationSeconds == nil)
         #expect(listings.first?.transcriptLabel == nil) // no transcript.json: no tier shown
+    }
+
+    @Test func lengthComesFromTheAudioFileLikeHistory() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let dir = try fixture.meeting("meeting-2026-03-07-100000", duration: 9_999)
+        try LibraryFixture.writeAudio(seconds: 3, to: dir.appendingPathComponent("meeting.m4a"))
+        try fixture.meeting("meeting-2026-03-08-100000", duration: 9_999, audio: 4_096) // not decodable
+        let listings = fixture.library.listings()
+        let real = try #require(listings.first { $0.id == "meeting-2026-03-07-100000" })
+        let seconds = try #require(real.durationSeconds)
+        #expect(abs(seconds - 3) < 0.2)
+        #expect(listings.first { $0.id == "meeting-2026-03-08-100000" }?.durationSeconds == nil)
+        #expect(LibraryJSON.listing(real)["duration_seconds"]?.doubleValue == 3)
+    }
+
+    @Test func symlinkedFilesAndFoldersAreNeverRead() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let fm = FileManager.default
+        // Outside the meetings folder: a config-like file and another library's meeting.
+        let secret = fixture.root.deletingLastPathComponent().appendingPathComponent("secret.json")
+        try fixture.write([
+            "title": "Outside secret", "participants": ["Leaked Name"], "tldr": "leaked words",
+            "names": ["speaker_0": "Leaked Speaker"],
+        ], to: secret)
+        let outside = try LibraryFixture()
+        defer { outside.remove() }
+        let other = try outside.meeting("meeting-2026-01-01-100000", title: "Elsewhere", turns: [.init(speaker: "speaker_0", start: 0, text: "outside words")])
+        try LibraryFixture.writeAudio(seconds: 2, to: other.appendingPathComponent("meeting.m4a"))
+
+        // Every file a reader opens is a link out; the folder itself is real and holds audio.
+        let linked = try fixture.meeting("meeting-2026-08-01-100000", title: nil, audio: 4_096)
+        for name in ["meta.json", "summary.json", "speakers.json"] {
+            try fm.createSymbolicLink(at: linked.appendingPathComponent(name), withDestinationURL: secret)
+        }
+        try fm.createSymbolicLink(at: linked.appendingPathComponent("transcript.json"), withDestinationURL: other.appendingPathComponent("transcript.json"))
+        // A meeting folder that is a link, and a folder whose only audio is a link.
+        try fm.createSymbolicLink(at: fixture.root.appendingPathComponent("meeting-2026-08-02-100000"), withDestinationURL: other)
+        let audioOnly = fixture.root.appendingPathComponent("meeting-2026-08-03-100000")
+        try fm.createDirectory(at: audioOnly, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: audioOnly.appendingPathComponent("meeting.m4a"), withDestinationURL: other.appendingPathComponent("meeting.m4a"))
+
+        let library = fixture.library
+        let listings = library.listings()
+        #expect(listings.map(\.id) == ["meeting-2026-08-01-100000"])
+        let listing = try #require(listings.first)
+        #expect(!listing.hasMetadata && listing.title.hasPrefix("Recording · "))
+        #expect(listing.participants.isEmpty && listing.speakers.isEmpty)
+        #expect(!listing.hasTranscript && !listing.hasSummary)
+        #expect(library.summary(for: listing).summary == nil)
+        #expect(library.transcript(for: listing).transcript == nil)
+        #expect(throws: MeetingLibraryError.self) { try library.resolve("meeting-2026-08-02-100000") }
+        #expect(throws: MeetingLibraryError.self) { try library.resolve(fixture.root.appendingPathComponent("meeting-2026-08-02-100000").path) }
+
+        let index = fixture.index()
+        for word in ["secret", "leaked", "outside", "elsewhere"] {
+            #expect(index.search(word).results.isEmpty, "\(word)")
+        }
+    }
+
+    @Test func anOverLongTurnContinuesWhereItWasCut() throws {
+        let text = (0..<400).map { "w\($0)" }.joined(separator: " ")
+        let transcript = Transcript(utterances: [
+            Utterance(speakerId: "speaker_0", speakerName: "You", start: 0, end: 60, text: text),
+            Utterance(speakerId: "speaker_1", speakerName: "Them", start: 61, end: 62, text: "ok"),
+        ], languageCode: "en", durationSecs: 62)
+
+        var offset = 0
+        var characterOffset = 0
+        var words: [Substring] = []
+        var rounds = 0
+        while rounds < 50 {
+            rounds += 1
+            let window = TranscriptText.window(transcript, offset: offset, characterOffset: characterOffset, limit: 100, maxCharacters: 300)
+            #expect(window.text.count <= 300)
+            for line in window.lines {
+                let body = line.text.split(separator: ":", maxSplits: 1).last ?? ""
+                words += body.split(whereSeparator: { $0 == " " || $0 == "…" }).filter { $0.hasPrefix("w") }
+            }
+            guard let next = window.nextOffset else { break }
+            offset = next
+            characterOffset = window.nextCharacterOffset ?? 0
+            if window.nextCharacterOffset != nil { #expect(next == 0 && window.cutTurn) }
+        }
+        #expect(words.count == 400)
+        #expect(words.first == "w0" && words.last == "w399")
+        #expect(Set(words).count == 400)
     }
 
     @Test func readsAnOldFolderWithoutMetaJSON() throws {
@@ -192,12 +281,16 @@ import Foundation
         #expect(small.lines.count == 2)
         #expect(small.cutByCharacters)
         #expect(small.nextOffset == 2)
-        // One line longer than the cap still comes back, cut.
-        let tiny = TranscriptText.window(transcript, limit: 100, maxCharacters: 10)
+        // One line longer than the cap still comes back, cut, and the rest of it can be read next.
+        let tiny = TranscriptText.window(transcript, limit: 100, maxCharacters: 20)
         #expect(tiny.lines.count == 1)
-        #expect(tiny.lines[0].text.count == 10)
+        #expect(tiny.lines[0].text == "[00:00:00] You: tur…")
         #expect(tiny.lines[0].text.hasSuffix("…"))
-        #expect(tiny.nextOffset == 1)
+        #expect(tiny.nextOffset == 0)
+        #expect(tiny.nextCharacterOffset != nil)
+        let tail = TranscriptText.window(transcript, offset: 0, characterOffset: tiny.nextCharacterOffset ?? 0, limit: 1, maxCharacters: 30)
+        #expect(tail.lines.first?.text.contains("…") == true)
+        #expect(tail.nextOffset == 1 && tail.nextCharacterOffset == nil)
         #expect(TranscriptText.timestamp(3_725) == "01:02:05")
         #expect(TranscriptText.timestamp(nil) == "--:--:--")
     }

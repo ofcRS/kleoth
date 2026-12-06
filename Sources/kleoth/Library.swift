@@ -128,6 +128,7 @@ struct List: ParsableCommand {
         let filter = try dates.filter(titleText: text)
         var listings = library.library.listings().filter(filter.matches)
         if limit > 0 { listings = Array(listings.prefix(limit)) }
+        library.library.prefetchDurations(of: listings)
         if json {
             print(JSONValue.array(listings.map { LibraryJSON.listing($0) }).prettyString())
             return
@@ -181,7 +182,7 @@ struct Show: ParsableCommand {
         } catch {
             throw ValidationError(error.localizedDescription)
         }
-        let metaObject: JSONValue? = meta ? Self.rawMeta(listing) : nil
+        let metaObject: JSONValue? = meta ? lib.rawMeta(for: listing) : nil
         var transcriptWindow: TranscriptWindow?
         var transcriptError: String?
         if transcript {
@@ -243,11 +244,6 @@ struct Show: ParsableCommand {
         if listing.hasTranscript {
             print("\nTranscript: kleoth show \(listing.id) --transcript")
         }
-    }
-
-    static func rawMeta(_ listing: MeetingListing) -> JSONValue? {
-        guard let data = try? Data(contentsOf: listing.directory.appendingPathComponent("meta.json")) else { return nil }
-        return try? JSONValue.parse(data)
     }
 }
 

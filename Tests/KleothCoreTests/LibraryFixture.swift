@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Testing
 @testable import KleothCore
 
 /// A meetings folder in a fresh temp directory, filled with invented meetings
@@ -106,6 +108,21 @@ final class LibraryFixture {
             }
         }
         return ["text": turns.map(\.text).joined(separator: " "), "language_code": "en", "words": words]
+    }
+
+    /// A real AAC `.m4a` of `seconds` of a quiet tone (decodable, unlike `audio:`'s filler bytes).
+    static func writeAudio(seconds: Double, to url: URL) throws {
+        let rate = 16_000.0
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let frames = AVAudioFrameCount(seconds * rate)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        buffer.frameLength = frames
+        let samples = try #require(buffer.floatChannelData?[0])
+        for index in 0..<Int(frames) { samples[index] = 0.1 * sinf(Float(index) * 0.05) }
+        try file.write(from: buffer)
     }
 
     func write(_ object: Any, to url: URL) throws {

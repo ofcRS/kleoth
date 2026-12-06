@@ -48,21 +48,26 @@ public struct MeetingLibrary: Sendable {
             }
     }
 
-    /// The meeting in `dir`, or nil when `dir` is not a meeting folder.
+    /// Finds the audio length of each of `listings` at once, on every core,
+    /// before they are printed one by one (`durationSeconds` is then known).
+    public func prefetchDurations(of listings: [MeetingListing]) {
+        AudioDurations.prefetch(listings.compactMap(\.audioURL))
+    }
+
+    /// The meeting in `dir`, or nil when `dir` is not a meeting folder. A
+    /// folder that is a link, and files that are links, never count
+    /// (`MeetingFiles`): nothing outside the meeting folder is read.
     public func listing(at dir: URL) -> MeetingListing? {
         let dir = dir.standardizedFileURL
         let name = dir.lastPathComponent
-        guard !name.hasPrefix("."), !Self.reservedFolderNames.contains(name) else { return nil }
-        let values = try? dir.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
-        guard values?.isDirectory == true else { return nil }
-        let fm = FileManager.default
-        let hasMetaFile = fm.fileExists(atPath: dir.appendingPathComponent("meta.json").path)
-        let hasTranscript = fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+        guard !name.hasPrefix("."), !Self.reservedFolderNames.contains(name),
+              let modified = MeetingFiles.directoryModified(dir) else { return nil }
+        let hasMetaFile = MeetingFiles.isRegularFile(dir.appendingPathComponent("meta.json"))
+        let hasTranscript = MeetingFiles.isRegularFile(dir.appendingPathComponent("transcript.json"))
         let audio = Self.audioURL(in: dir)
         guard hasMetaFile || hasTranscript || audio != nil else { return nil }
 
         let meta = hasMetaFile ? LenientMeta.read(dir.appendingPathComponent("meta.json")) : nil
-        let modified = values?.contentModificationDate ?? .distantPast
         let folderDate = Self.folderDate(name)
         let started = meta?.startedAt
         let sortDate = meta != nil ? (started ?? modified) : (folderDate ?? modified)
@@ -79,15 +84,14 @@ public struct MeetingLibrary: Sendable {
             title: title,
             date: day,
             startedAt: started ?? (meta == nil ? folderDate : nil),
-            durationSeconds: meta?.durationSeconds,
             participants: meta?.participants ?? [],
             speakers: Self.speakerNames(in: dir),
             transcriptTier: hasTranscript ? meta?.transcriptTier : nil,
             languageCode: meta?.languageCode,
             hasTranscript: hasTranscript,
-            hasSummary: fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path),
+            hasSummary: MeetingFiles.isRegularFile(dir.appendingPathComponent("summary.json")),
             hasMetadata: meta != nil,
-            hasAudio: audio != nil,
+            audioURL: audio,
             context: meta?.context,
             sortDate: sortDate
         )
@@ -127,18 +131,16 @@ public struct MeetingLibrary: Sendable {
     // MARK: - Helpers
 
     static func audioURL(in dir: URL) -> URL? {
-        let fm = FileManager.default
         for name in audioFileNames {
             let url = dir.appendingPathComponent(name)
-            guard let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { continue }
-            if size.intValue > headerOnlyAudioBytes { return url }
+            if let info = MeetingFiles.regularFile(url), info.size > headerOnlyAudioBytes { return url }
         }
         return nil
     }
 
     /// The names in `speakers.json` that are names (not `speaker_N`), in id order.
     static func speakerNames(in dir: URL) -> [String] {
-        guard let data = try? Data(contentsOf: dir.appendingPathComponent("speakers.json")),
+        guard let data = MeetingFiles.read(dir.appendingPathComponent("speakers.json"), maxBytes: 1 << 20),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let names = object["names"] as? [String: Any] else { return [] }
         var seen = Set<String>()
@@ -185,8 +187,6 @@ public struct MeetingListing: Sendable, Equatable {
     /// `yyyy-MM-dd`: `meta.json`'s day, else the start's.
     public var date: String
     public var startedAt: Date?
-    /// The stored audio length (`meta.json` `cost.audio_duration_secs`), when known.
-    public var durationSeconds: Double?
     /// `meta.json` `participants` (the calendar's names).
     public var participants: [String]
     /// Names given to speakers (`speakers.json`), generic ids left out.
@@ -198,11 +198,17 @@ public struct MeetingListing: Sendable, Equatable {
     public var hasSummary: Bool
     /// Whether `meta.json` was there and readable.
     public var hasMetadata: Bool
-    public var hasAudio: Bool
+    /// The best audio file (`meeting.m4a`, else …), when one holds audio.
+    public var audioURL: URL?
+    public var hasAudio: Bool { audioURL != nil }
     /// `meta.json` `context`, as stored: every key, including ones newer than this reader.
     public var context: JSONValue?
     /// What the list is ordered by (newest first).
     public var sortDate: Date
+
+    /// The recording's length from its audio file (History's source), probed
+    /// on first use and remembered per file version; nil without readable audio.
+    public var durationSeconds: Double? { AudioDurations.seconds(of: audioURL) }
 
     /// "on-device", "cloud", or nil without a transcript.
     public var transcriptLabel: String? {
@@ -259,11 +265,10 @@ struct LenientMeta {
     var participants: [String]
     var transcriptTier: String?
     var languageCode: String?
-    var durationSeconds: Double?
     var context: JSONValue?
 
     static func read(_ url: URL) -> LenientMeta? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = MeetingFiles.read(url, maxBytes: 16 << 20),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return LenientMeta(object)
     }
@@ -286,11 +291,6 @@ struct LenientMeta {
         }.filter { !$0.isEmpty }
         transcriptTier = string("transcript_tier")
         languageCode = string("language_code")
-        if let cost = object["cost"] as? [String: Any], let seconds = cost["audio_duration_secs"] as? NSNumber {
-            durationSeconds = seconds.doubleValue
-        } else {
-            durationSeconds = nil
-        }
         context = (object["context"] as? [String: Any]).map { JSONValue(any: $0) }
     }
 

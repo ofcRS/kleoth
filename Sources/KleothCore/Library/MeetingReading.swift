@@ -7,22 +7,40 @@ extension MeetingLibrary {
     /// `summary.json`, or why it could not be read (nil, nil = none yet).
     public func summary(for listing: MeetingListing) -> (summary: MeetingSummary?, error: String?) {
         guard listing.hasSummary else { return (nil, nil) }
+        guard let data = MeetingFiles.read(listing.directory.appendingPathComponent("summary.json")) else {
+            return (nil, "summary.json could not be read.")
+        }
         do {
-            return (try MeetingStore(baseDir: root).loadSummary(in: listing.directory), nil)
+            return (try MeetingStore.decodeSummary(data), nil)
         } catch {
             return (nil, "summary.json could not be read (\(Self.describe(error))).")
         }
     }
 
-    /// The transcript with speaker names applied (`MeetingStore.loadTranscript`,
-    /// the one reader every Kleoth surface uses), or why it could not be read.
+    /// The transcript with speaker names applied (`MeetingStore`'s decoding,
+    /// the one every Kleoth surface uses), or why it could not be read. The
+    /// files are read here, never through a link (`MeetingFiles`).
     public func transcript(for listing: MeetingListing) -> (transcript: Transcript?, error: String?) {
         guard listing.hasTranscript else { return (nil, nil) }
+        let dir = listing.directory
+        guard let data = MeetingFiles.read(dir.appendingPathComponent("transcript.json")) else {
+            return (nil, "transcript.json could not be read.")
+        }
+        let speakers = MeetingFiles.read(dir.appendingPathComponent("speakers.json"), maxBytes: 1 << 20)
+            .flatMap(MeetingStore.decodeSpeakerMap)
         do {
-            return (try MeetingStore(baseDir: root).loadTranscript(in: listing.directory), nil)
+            return (try MeetingStore.decodeTranscript(data, tier: listing.transcriptTier, speakerMap: speakers), nil)
         } catch {
             return (nil, "transcript.json could not be read (\(Self.describe(error))).")
         }
+    }
+
+    /// `meta.json` as stored (never through a link), or nil.
+    public func rawMeta(for listing: MeetingListing) -> JSONValue? {
+        guard let data = MeetingFiles.read(listing.directory.appendingPathComponent("meta.json"), maxBytes: 16 << 20) else {
+            return nil
+        }
+        return try? JSONValue.parse(data)
     }
 
     /// Every action item in the summaries of `listings`, newest meeting first,
@@ -128,17 +146,31 @@ public enum TranscriptText {
     }
 
     public static func line(_ utterance: Utterance) -> String {
-        "[\(timestamp(utterance.start))] \(utterance.speakerName ?? utterance.speakerId): \(utterance.text)"
+        head(utterance) + utterance.text
+    }
+
+    /// `[hh:mm:ss] Speaker: ` (a name longer than 200 characters is cut).
+    static func head(_ utterance: Utterance) -> String {
+        let name = utterance.speakerName ?? utterance.speakerId
+        let shown = name.count > 200 ? String(name.prefix(199)) + "…" : name
+        return "[\(timestamp(utterance.start))] \(shown): "
     }
 
     /// The utterances from `offset` on (in transcript order) that start inside
     /// `[startSeconds, endSeconds)` and match `speaker`, at most `limit` of them
     /// and at most `maxCharacters` of lines; `nextOffset` continues after the
-    /// last one returned when more match. The first line is always returned,
-    /// cut to `maxCharacters` if it alone is longer.
+    /// last one returned when more match.
+    ///
+    /// A turn longer than the whole window is sent a piece at a time: the
+    /// piece ends in `…` (at a space when one is near), `nextOffset` stays on
+    /// that turn and `nextCharacterOffset` says where in its text the next
+    /// piece starts; passing both back (`offset`, `characterOffset`) reads on,
+    /// the piece opening with `…`. `characterOffset` applies to the turn at
+    /// `offset` only.
     public static func window(
         _ transcript: Transcript,
         offset: Int = 0,
+        characterOffset: Int = 0,
         limit: Int,
         startSeconds: Double? = nil,
         endSeconds: Double? = nil,
@@ -161,29 +193,52 @@ public enum TranscriptText {
         var used = 0
         var position = firstPosition
         var cutByCharacters = false
+        var nextCharacterOffset: Int?
         while position < matching.count, lines.count < max(1, limit) {
             let index = matching[position]
-            var text = line(all[index])
-            if used + text.count + 1 > maxCharacters {
-                if lines.isEmpty {
-                    text = String(text.prefix(max(0, maxCharacters - 1))) + "…"
-                    lines.append(.init(index: index, start: all[index].start, speaker: all[index].speakerName ?? all[index].speakerId, text: text))
-                    position += 1
-                }
-                cutByCharacters = true
-                break
+            let utterance = all[index]
+            let speakerName = utterance.speakerName ?? utterance.speakerId
+            let skip = lines.isEmpty && index == offset ? max(0, characterOffset) : 0
+            let head = head(utterance) + (skip > 0 ? "…" : "")
+            let body = Substring(utterance.text).dropFirst(skip)
+            let separator = lines.isEmpty ? 0 : 1
+            let bodyCount = body.count
+            if used + separator + head.count + bodyCount <= maxCharacters {
+                let text = head + body
+                used += separator + text.count
+                lines.append(.init(index: index, start: utterance.start, speaker: speakerName, text: text))
+                position += 1
+                continue
             }
-            used += text.count + 1
-            lines.append(.init(index: index, start: all[index].start, speaker: all[index].speakerName ?? all[index].speakerId, text: text))
-            position += 1
+            cutByCharacters = true
+            if lines.isEmpty {
+                // This turn alone is longer than the window: what fits, and where to read on.
+                let room = max(1, maxCharacters - head.count - 1)
+                var piece = body.prefix(room)
+                var consumed = piece.count
+                if let space = piece.lastIndex(where: \.isWhitespace),
+                   piece.distance(from: piece.startIndex, to: space) >= room / 2 {
+                    consumed = piece.distance(from: piece.startIndex, to: space) + 1
+                    piece = piece[..<space]
+                }
+                lines.append(.init(index: index, start: utterance.start, speaker: speakerName, text: head + piece + "…"))
+                nextCharacterOffset = skip + consumed
+            }
+            break
         }
-        let next = position < matching.count ? matching[position] : nil
+        let next: Int?
+        if nextCharacterOffset != nil {
+            next = matching[position] // the same turn, read on
+        } else {
+            next = position < matching.count ? matching[position] : nil
+        }
         return TranscriptWindow(
             lines: lines,
             totalUtterances: all.count,
             matchingUtterances: matching.count,
             nextOffset: next,
-            cutByCharacters: cutByCharacters
+            cutByCharacters: cutByCharacters,
+            nextCharacterOffset: nextCharacterOffset
         )
     }
 }
@@ -205,6 +260,11 @@ public struct TranscriptWindow: Sendable, Equatable {
     public var nextOffset: Int?
     /// Whether the character cap, not `limit`, ended the window.
     public var cutByCharacters: Bool
+    /// Set when the last line is a piece of a longer turn: pass it back as
+    /// `characterOffset` (with `nextOffset`) for the rest of that turn.
+    public var nextCharacterOffset: Int?
+    /// Whether the last line is a piece of a longer turn.
+    public var cutTurn: Bool { nextCharacterOffset != nil }
 
     public var text: String { lines.map(\.text).joined(separator: "\n") }
 }
