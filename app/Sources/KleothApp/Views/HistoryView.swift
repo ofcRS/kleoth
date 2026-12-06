@@ -69,6 +69,10 @@ struct HistoryView: View {
     @State private var scope: HistoryScope = .meetings
     @State private var selection = Set<RecentMeeting.ID>()
     @State private var search = ""
+    /// The words of `search` found in summaries and transcripts
+    /// (`HistoryFullTextSearch`); nil until the first answer for the query.
+    @State private var fullText: HistoryFullTextSearch.Results?
+    @State private var isSearchingFullText = false
 
     // Inline rename (Finder-style): which row is editing, and the draft title.
     @State private var renamingID: RecentMeeting.ID?
@@ -147,6 +151,9 @@ struct HistoryView: View {
         } detail: {
             detail
         }
+        // Full-text search, a beat after typing stops, off the main actor.
+        .task(id: search) { await searchFullText(search) }
+        .task { HistoryFullTextSearch.warm(root: controller.settings.outputDir) }
         .onChange(of: controller.recentMeetings) { _, meetings in
             // Keep selection valid as the list reloads (e.g. after a delete or a
             // background scan): drop vanished ids, fall back to the newest meeting.
@@ -182,6 +189,7 @@ struct HistoryView: View {
                             isSummarizing: controller.isSummarizingMeeting(meeting.directory),
                             showsCover: covers.showsCovers,
                             isDrawingCover: covers.isBusy(meeting.directory),
+                            searchHit: searchHit(for: meeting),
                             isRenaming: renamingID == meeting.id,
                             renameDraft: $renameDraft,
                             renameFocus: $renameFocus,
@@ -238,11 +246,14 @@ struct HistoryView: View {
                     message: "Record a call from the menu bar, or run `kleoth transcribe`. Meetings appear here automatically.",
                     illustration: .noMeetings
                 )
+            } else if filtered.isEmpty, isSearchingFullText {
+                ProgressView("Searching transcripts…")
+                    .controlSize(.small)
             } else if filtered.isEmpty {
                 ContentUnavailableCompat(
                     title: "No matches",
                     systemImage: "magnifyingglass",
-                    message: "No meetings match “\(search)”."
+                    message: "No meeting title, summary or transcript has “\(search)”."
                 )
             }
         }
@@ -422,12 +433,43 @@ struct HistoryView: View {
 
     // MARK: - Filtering / grouping
 
+    /// Title or date containing the text (at once), plus every meeting whose
+    /// title, people, summary or transcript has all its words in any form
+    /// (`HistoryFullTextSearch`, when its answer lands). Day order is kept.
     private var filtered: [RecentMeeting] {
         guard !search.isEmpty else { return controller.recentMeetings }
         let query = search.lowercased()
+        let hits = currentHits
         return controller.recentMeetings.filter {
             $0.title.lowercased().contains(query) || $0.date.contains(query)
+                || hits[$0.directory.lastPathComponent] != nil
         }
+    }
+
+    /// The full-text answer for what the field holds now (none for an older query).
+    private var currentHits: [String: MeetingSearchHit] {
+        guard let fullText, fullText.query == search else { return [:] }
+        return fullText.hits
+    }
+
+    private func searchHit(for meeting: RecentMeeting) -> MeetingSearchHit? {
+        search.isEmpty ? nil : currentHits[meeting.directory.lastPathComponent]
+    }
+
+    private func searchFullText(_ query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            fullText = nil
+            isSearchingFullText = false
+            return
+        }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        isSearchingFullText = true
+        let results = await HistoryFullTextSearch.search(query, root: controller.settings.outputDir)
+        guard !Task.isCancelled, query == search else { return }
+        fullText = results
+        isSearchingFullText = false
     }
 
     /// Filtered meetings grouped into day sections, preserving the existing
@@ -468,6 +510,8 @@ private struct MeetingSidebarRow: View {
     /// Whether a cover job is queued or running for this meeting: the row
     /// then shows the tile with its spinner even before there is a picture.
     let isDrawingCover: Bool
+    /// Where the History search found its words in this meeting, if it did.
+    let searchHit: MeetingSearchHit?
     let isRenaming: Bool
     @Binding var renameDraft: String
     var renameFocus: FocusState<RecentMeeting.ID?>.Binding
@@ -499,6 +543,11 @@ private struct MeetingSidebarRow: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                }
+
+                // While searching: the words that matched, where and who said them.
+                if let searchHit, searchHit.kind != .title {
+                    HistorySearchSnippet(hit: searchHit)
                 }
 
                 // Status / quality: an "Untranscribed" chip for audio-only folders,
