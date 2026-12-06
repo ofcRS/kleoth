@@ -7,6 +7,11 @@ public enum AfterMeetingScan {
     public struct Item: Sendable {
         public var directory: URL
         public var record: AfterMeetingRecord
+
+        public init(directory: URL, record: AfterMeetingRecord) {
+            self.directory = directory
+            self.record = record
+        }
     }
 
     /// One action's most recent entry anywhere, and its meeting.

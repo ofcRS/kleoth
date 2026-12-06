@@ -147,7 +147,7 @@ public struct AfterMeetingStore: Sendable {
         actions[action.rawValue] = try JSONSerialization.jsonObject(with: data)
         object["actions"] = actions
         object["version"] = Self.formatVersion
-        let out = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        let out = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try out.write(to: url(in: dir), options: .atomic)
     }
 
@@ -159,7 +159,8 @@ public struct AfterMeetingStore: Sendable {
         return object
     }
 
-    static var encoder: JSONEncoder {
+    /// The stored form: snake_case keys, ISO 8601 dates (`kleoth actions status --json` prints it).
+    public static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.dateEncodingStrategy = .iso8601
@@ -167,7 +168,7 @@ public struct AfterMeetingStore: Sendable {
         return encoder
     }
 
-    static var decoder: JSONDecoder {
+    public static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601

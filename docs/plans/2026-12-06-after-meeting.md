@@ -215,9 +215,11 @@ Keys: `after_meeting_notes` (`"true"` opt-in), `after_meeting_notes_folder`, `af
   ```
 
   YAML strings are double-quoted with `\` and `"` escaped and control characters dropped.
-- **File name**: the pattern filled in, then made one safe path component: `/`, `\` and `:` become `-`,
-  control characters go, whitespace collapses, leading dots and spaces go, at most 150 characters; empty → the
-  meeting id; `.md` added. The result is checked to sit directly in the folder. A title can never reach
+- **File name**: the pattern filled in, then made one safe path component: a run of `/ \ : * ? " < > | # ^ [ ]`
+  (separators, what Windows and cloud sync refuse, what breaks an Obsidian link) becomes `-`, or ` - ` when a
+  space touches it ("Roadmap: Q1 / Q2" → "Roadmap - Q1 - Q2"), and nothing at either end; control characters
+  go, whitespace collapses, leading dots and spaces go, at most 150 characters; empty → the meeting id; `.md`
+  added. The result is checked to sit directly in the folder. A title can never reach
   another folder.
 - **Never over a file Kleoth did not write unchanged**: the record keeps the note's file name and the SHA-256
   of what was written. A rerun rewrites that file only while its bytes still hash the same (the name stays,

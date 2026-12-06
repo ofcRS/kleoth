@@ -82,26 +82,45 @@ public enum AfterMeetingNote {
         return name + ".md"
     }
 
-    /// One path component: `/`, `\` and `:` become `-`, control characters go,
-    /// whitespace collapses, leading dots and spaces and trailing dots and
-    /// spaces go, at most ``nameLimit`` characters.
+    /// Characters a note's name never holds: path separators, what Windows and
+    /// cloud sync refuse, and what breaks an Obsidian link (`# ^ [ ] |`).
+    static let unsafeCharacters = CharacterSet(charactersIn: "/\\:*?\"<>|#^[]")
+
+    /// One path component: a run of ``unsafeCharacters`` becomes `-` (` - `
+    /// when a space touches it: "Plan: Q1 / Q2" → "Plan - Q1 - Q2"), control
+    /// characters go, whitespace collapses, leading dots and spaces and
+    /// trailing dots and spaces go, at most ``nameLimit`` characters.
     static func safeComponent(_ text: String) -> String {
         var out = ""
-        var lastWasSpace = false
-        for scalar in text.unicodeScalars {
-            if scalar == "/" || scalar == "\\" || scalar == ":" {
-                out.unicodeScalars.append("-")
-                lastWasSpace = false
-                continue
-            }
-            if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                if !lastWasSpace { out.append(" ") }
-                lastWasSpace = true
-                continue
-            }
-            out.unicodeScalars.append(scalar)
-            lastWasSpace = false
+        var pendingSpace = false
+        var inUnsafeRun = false
+        var unsafeRunTouchesSpace = false
+        func closeUnsafeRun(spaceAfter: Bool) {
+            // Nothing at the very start; at the end the run is dropped (never closed).
+            if !out.isEmpty { out += (unsafeRunTouchesSpace || spaceAfter) ? " - " : "-" }
+            inUnsafeRun = false
+            unsafeRunTouchesSpace = false
         }
+        for scalar in text.unicodeScalars {
+            let isSpace = CharacterSet.controlCharacters.contains(scalar) || CharacterSet.whitespacesAndNewlines.contains(scalar)
+            if unsafeCharacters.contains(scalar) {
+                if !inUnsafeRun {
+                    inUnsafeRun = true
+                    unsafeRunTouchesSpace = pendingSpace
+                    pendingSpace = false
+                }
+                continue
+            }
+            if isSpace {
+                if inUnsafeRun { unsafeRunTouchesSpace = true } else { pendingSpace = true }
+                continue
+            }
+            if inUnsafeRun { closeUnsafeRun(spaceAfter: false) }
+            if pendingSpace, !out.isEmpty, !out.hasSuffix(" ") { out += " " }
+            pendingSpace = false
+            out.unicodeScalars.append(scalar)
+        }
+        out = out.replacingOccurrences(of: "  ", with: " ")
         var trimmed = Substring(out)
         while let first = trimmed.first, first == "." || first == " " { trimmed.removeFirst() }
         while let last = trimmed.last, last == "." || last == " " { trimmed.removeLast() }
