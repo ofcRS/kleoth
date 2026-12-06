@@ -6,6 +6,12 @@ import Foundation
 /// `~/Library/Caches`, rebuilt when the meeting's files change, scanned on
 /// every query.
 ///
+/// The cache holds every meeting's words, so it is kept like the meetings
+/// themselves (design §8, §10): its folders are the user's alone (0700), a
+/// meeting's file goes when the meeting does (`forget`, or the next refresh),
+/// and the cache of a meetings folder no longer in use is deleted after
+/// `unusedCacheDays`.
+///
 /// Thread-safe: refreshes are serialized; searches read files only.
 public final class MeetingSearchIndex: @unchecked Sendable {
     public let library: MeetingLibrary
@@ -14,6 +20,14 @@ public final class MeetingSearchIndex: @unchecked Sendable {
 
     /// Folder names checked and found not to be meetings, with the stamp they were checked at.
     private var notMeetings: [String: String] = [:]
+    /// Whether this index has looked for other folders' caches to delete.
+    private var prunedOthers = false
+
+    /// Names which meetings folder a cache belongs to, and when it was last used (its date).
+    public static let markerFileName = "library.json"
+    /// A cache unused this long, or whose meetings folder is gone, is deleted.
+    public static let unusedCacheDays = 14.0
+    static let cacheParentName = "search-v1"
 
     public init(library: MeetingLibrary, cacheDirectory: URL? = nil) {
         self.library = library
@@ -29,7 +43,7 @@ public final class MeetingSearchIndex: @unchecked Sendable {
         let digest = SHA256.hash(data: Data(path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         return caches
             .appendingPathComponent("dev.kleoth.app", isDirectory: true)
-            .appendingPathComponent("search-v1", isDirectory: true)
+            .appendingPathComponent(cacheParentName, isDirectory: true)
             .appendingPathComponent(digest, isDirectory: true)
     }
 
@@ -42,6 +56,8 @@ public final class MeetingSearchIndex: @unchecked Sendable {
         /// Cache files removed (meetings gone).
         public var removed: Int
         public var seconds: Double
+        /// Stopped by `shouldStop` before it was done (what was written stays valid).
+        public var stopped = false
     }
 
     /// Brings every cache file up to date with the library and returns the
@@ -54,7 +70,19 @@ public final class MeetingSearchIndex: @unchecked Sendable {
         refreshEntries(progress: progress).report
     }
 
-    func refreshEntries(progress: (@Sendable (Int, Int) -> Void)? = nil) -> (entries: [SearchEntry], report: RefreshReport) {
+    /// Deletes one meeting's cache file now (the app calls it when a meeting
+    /// goes to the Trash). `folder` is a folder name, never a path.
+    public func forget(folder: String) {
+        guard !folder.isEmpty, !folder.contains("/"), folder != ".", folder != ".." else { return }
+        refreshLock.lock()
+        defer { refreshLock.unlock() }
+        try? FileManager.default.removeItem(at: cacheFile(for: folder))
+    }
+
+    func refreshEntries(
+        progress: (@Sendable (Int, Int) -> Void)? = nil,
+        shouldStop: @escaping @Sendable () -> Bool = { false }
+    ) -> (entries: [SearchEntry], report: RefreshReport) {
         refreshLock.lock()
         defer { refreshLock.unlock() }
         let began = Date()
@@ -94,15 +122,19 @@ public final class MeetingSearchIndex: @unchecked Sendable {
 
         // Rebuild what changed, on every core.
         let work = BuildWork(items: stale)
-        if !stale.isEmpty {
+        if !stale.isEmpty, !shouldStop() {
             // Made only when there is something to write: a folder with no meetings leaves no trace.
-            try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            Self.makePrivateDirectory(cacheDirectory)
             let total = stale.count
             let workers = max(1, min(total, ProcessInfo.processInfo.activeProcessorCount))
             DispatchQueue.concurrentPerform(iterations: workers) { _ in
                 let lemmatizer = Lemmatizer()
-                while let (index, item) = work.next() {
-                    let result = build(dir: item.dir, fingerprint: item.fingerprint, os: os, lemmatizer: lemmatizer)
+                while !shouldStop(), let (index, item) = work.next() {
+                    // NaturalLanguage and Foundation hand back autoreleased objects; this thread's
+                    // pool would otherwise drain only when the whole rebuild ends (1.4 GB at 1,000).
+                    let result = autoreleasepool {
+                        build(dir: item.dir, fingerprint: item.fingerprint, os: os, lemmatizer: lemmatizer)
+                    }
                     let done = work.finish(index, result)
                     progress?(done, total)
                 }
@@ -119,22 +151,29 @@ public final class MeetingSearchIndex: @unchecked Sendable {
             case .notAMeeting:
                 notMeetings[name] = item.fingerprint
             case .none:
-                break
+                // Not reached (stopped): its old cache file, if any, stays for next time.
+                liveNames.insert(name)
             }
         }
+        let stopped = shouldStop() || work.results.contains { $0 == nil }
 
         // Cache files of meetings that are gone.
         var removed = 0
-        let cached = (try? fm.contentsOfDirectory(atPath: cacheDirectory.path)) ?? []
-        for file in cached where file.hasSuffix(".idx") {
-            let name = String(file.dropLast(4))
-            if !liveNames.contains(name) {
-                try? fm.removeItem(at: cacheDirectory.appendingPathComponent(file))
-                removed += 1
+        if !stopped {
+            let cached = (try? fm.contentsOfDirectory(atPath: cacheDirectory.path)) ?? []
+            for file in cached where file.hasSuffix(".idx") {
+                let name = String(file.dropLast(4))
+                if !liveNames.contains(name) {
+                    try? fm.removeItem(at: cacheDirectory.appendingPathComponent(file))
+                    removed += 1
+                }
             }
+            markInUse()
+            pruneOtherCachesOnce()
         }
         let report = RefreshReport(
-            meetings: entries.count, rebuilt: rebuilt, removed: removed, seconds: Date().timeIntervalSince(began))
+            meetings: entries.count, rebuilt: rebuilt, removed: removed,
+            seconds: Date().timeIntervalSince(began), stopped: stopped)
         return (entries, report)
     }
 
@@ -160,15 +199,77 @@ public final class MeetingSearchIndex: @unchecked Sendable {
     /// Size and modification time of the four files a meeting's search entry
     /// is made from (`-` for a missing one), or nil for a non-folder.
     static func fingerprint(of dir: URL) -> String? {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return nil
-        }
+        // A link (to a folder or a file) is never read, so it reads as absent here too.
+        guard MeetingFiles.directoryModified(dir) != nil else { return nil }
         return ["meta.json", "summary.json", "transcript.json", "speakers.json"].map { name -> String in
-            var info = stat()
-            guard stat(dir.appendingPathComponent(name).path, &info) == 0 else { return "-" }
-            return "\(info.st_size):\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
+            MeetingFiles.regularFile(dir.appendingPathComponent(name))?.stamp ?? "-"
         }.joined(separator: "|")
+    }
+
+    // MARK: Keeping the cache tidy
+
+    /// Creates `dir` (and, in the standard layout, `search-v1`) readable by
+    /// this user only, and narrows one made before that.
+    static func makePrivateDirectory(_ dir: URL) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        chmod(dir.path, 0o700)
+        let parent = dir.deletingLastPathComponent()
+        if parent.lastPathComponent == cacheParentName { chmod(parent.path, 0o700) }
+    }
+
+    /// Writes (at most hourly) which meetings folder this cache is for: its
+    /// date is when the cache was last used, for `pruneOtherCaches`.
+    private func markInUse() {
+        let marker = cacheDirectory.appendingPathComponent(Self.markerFileName)
+        guard MeetingFiles.directoryModified(cacheDirectory) != nil else { return }
+        if let info = MeetingFiles.regularFile(marker), Date().timeIntervalSince1970 - Double(info.modified.tv_sec) < 3_600 {
+            return
+        }
+        let body = JSONValue.object(["root": .string(library.root.path)])
+        try? body.compactData().write(to: marker, options: .atomic)
+    }
+
+    /// Once per index, in the standard layout: delete the caches of other
+    /// meetings folders that are gone or unused.
+    private func pruneOtherCachesOnce() {
+        guard !prunedOthers else { return }
+        prunedOthers = true
+        let parent = cacheDirectory.deletingLastPathComponent()
+        guard parent.lastPathComponent == Self.cacheParentName else { return }
+        Self.pruneOtherCaches(in: parent, keeping: cacheDirectory)
+    }
+
+    /// Deletes, under `caches`, every other folder's cache (a 16-hex-digit
+    /// folder) whose meetings folder no longer exists, or that has not been
+    /// used for `maxAge` (its marker's date; a cache without one, its own
+    /// date). Returns how many went. Nothing else under `caches` is touched.
+    @discardableResult
+    public static func pruneOtherCaches(
+        in caches: URL, keeping: URL, now: Date = Date(), maxAge: TimeInterval = unusedCacheDays * 86_400
+    ) -> Int {
+        let fm = FileManager.default
+        let keep = keeping.standardizedFileURL.path
+        var removed = 0
+        for name in (try? fm.contentsOfDirectory(atPath: caches.path)) ?? [] {
+            guard name.count == 16, name.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { continue }
+            let dir = caches.appendingPathComponent(name, isDirectory: true)
+            guard dir.standardizedFileURL.path != keep, let folderDate = MeetingFiles.directoryModified(dir) else { continue }
+            let marker = dir.appendingPathComponent(markerFileName)
+            var lastUsed = folderDate
+            var rootGone = false
+            if let info = MeetingFiles.regularFile(marker),
+               let data = MeetingFiles.read(marker, maxBytes: 64 << 10),
+               let root = (try? JSONValue.parse(data))?["root"]?.stringValue {
+                lastUsed = Date(timeIntervalSince1970: Double(info.modified.tv_sec))
+                var isDirectory: ObjCBool = false
+                rootGone = !fm.fileExists(atPath: root, isDirectory: &isDirectory) || !isDirectory.boolValue
+            }
+            if rootGone || now.timeIntervalSince(lastUsed) > maxAge {
+                if (try? fm.removeItem(at: dir)) != nil { removed += 1 }
+            }
+        }
+        return removed
     }
 }
 

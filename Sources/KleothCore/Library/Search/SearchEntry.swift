@@ -6,7 +6,7 @@ import Foundation
 ///
 /// Plain UTF-8 lines:
 ///
-///     KLEOTH-SEARCH 1
+///     KLEOTH-SEARCH 2
 ///     {"fingerprint": …, "os": …, "title": …, …}   header (JSON)
 ///      base1 base2 base3 …                         every base form in the meeting, once
 ///     <kind>\t base1 base2 …                       base-form section: one line per row
@@ -16,11 +16,18 @@ import Foundation
 ///
 /// A row's base forms line up one to one with `SearchText.tokens(text)`, and
 /// every list is space-delimited with a space at both ends, so ` form ` finds
-/// exactly one whole token. A query looks for its forms in each meeting's
-/// vocabulary line, counts them in the base-form section of the meetings that
-/// have one, and reads the text section only for the snippets it shows.
+/// exactly one whole token. A token with a second base form (a capital at the
+/// start of a sentence: `Стали` = сталь, `стали` = стать) carries it right
+/// after its own as ` \u{1F} second`: the marker is a token of its own, so
+/// ` second ` still finds it, and readers count the pair as one position. A
+/// query looks for its forms in each meeting's vocabulary line, counts them in
+/// the base-form section of the meetings that have one, and reads the text
+/// section only for the snippets it shows.
 enum SearchEntryFormat {
-    static let magic = "KLEOTH-SEARCH 1"
+    static let magic = "KLEOTH-SEARCH 2"
+    /// Marks the next form as a second base form of the token before it.
+    static let alternate: UInt8 = 0x1F
+    static let alternateToken = "\u{1F}"
 }
 
 /// What a row is: where in the meeting the words come from.
@@ -132,10 +139,11 @@ enum SearchEntryBuilder {
         var tokenCount = 0
         for row in rows {
             let text = clean(row.text)
-            let lemmas = SearchText.tokens(text).map { lemmatizer.lemma($0) }
-            tokenCount += lemmas.count
-            vocabulary.formUnion(lemmas)
-            forms += "\(row.kind.rawValue)\t \(lemmas.joined(separator: " ")) \n"
+            let positions = SearchText.tokens(text).map { lemmatizer.indexForms($0) }
+            tokenCount += positions.count
+            for formsHere in positions { vocabulary.formUnion(formsHere) }
+            let line = positions.map { $0.joined(separator: " \(SearchEntryFormat.alternateToken) ") }.joined(separator: " ")
+            forms += "\(row.kind.rawValue)\t \(line) \n"
             let start = row.start.map { String(format: "%.2f", $0) } ?? "-"
             texts += "\(start)\t\(clean(row.speaker ?? ""))\t\(text)\n"
         }
@@ -157,7 +165,10 @@ enum SearchEntryBuilder {
     }
 }
 
-/// A cache file, read: its header and where its sections sit.
+/// A cache file, read: its header and where its sections sit. Every number
+/// in the header is checked against the file before it is used (without
+/// arithmetic that can overflow): a file that does not add up is no entry,
+/// and the meeting is rebuilt.
 struct SearchEntry {
     let folder: String
     let data: Data
@@ -182,14 +193,23 @@ struct SearchEntry {
             guard let header = try? JSONDecoder().decode(SearchEntryHeader.self, from: headerBytes) else { return nil }
             return (header, (headerEnd + 1)..<vocabEnd, vocabEnd + 1)
         }
-        guard let (header, vocabulary, formsStart) = parsed,
-              header.formBytes >= 0, formsStart + header.formBytes <= data.count else { return nil }
+        guard let (header, vocabulary, formsStart) = parsed, formsStart <= data.count else { return nil }
+        let available = data.count - formsStart
+        // A token takes two bytes at least (a form and its space), a row a kind, a tab and a newline.
+        guard header.formBytes >= 0, header.formBytes <= available,
+              header.tokens >= 0, header.tokens <= header.formBytes / 2,
+              header.rows >= 0, header.rows <= header.formBytes / 3,
+              header.started?.isFinite ?? true else { return nil }
+        let formsEnd = formsStart + header.formBytes // ≤ data.count, checked above
+        if header.formBytes > 0 {
+            guard data[data.startIndex + formsEnd - 1] == 0x0A else { return nil }
+        }
         self.folder = folder
         self.data = data
         self.header = header
         self.vocabulary = vocabulary
-        self.forms = formsStart..<(formsStart + header.formBytes)
-        self.texts = (formsStart + header.formBytes)..<data.count
+        self.forms = formsStart..<formsEnd
+        self.texts = formsEnd..<data.count
     }
 }
 

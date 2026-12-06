@@ -206,4 +206,153 @@ import Foundation
         #expect(one != two)
         #expect(one.path.contains("/Library/Caches/dev.kleoth.app/search-v1/"))
     }
+
+    // MARK: Review round (design §10)
+
+    /// A cache file whose header lies about its sizes is rebuilt; it never
+    /// crashes the search (an overflowing `formBytes` used to).
+    @Test func aCacheHeaderThatLiesIsRebuiltNeverTrusted() throws {
+        let fixture = try library()
+        defer { fixture.remove() }
+        let index = fixture.index()
+        #expect(index.refresh().rebuilt == 3)
+        let file = fixture.cache.appendingPathComponent("meeting-2026-04-01-100000.idx")
+        let lies: [[String: Any]] = [
+            ["formBytes": Int.max], ["formBytes": Int.max - 3], ["formBytes": -1],
+            ["tokens": Int.max], ["rows": Int.max], ["tokens": -5],
+        ]
+        for lie in lies {
+            var lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            var header = try #require(try JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
+            header.merge(lie) { _, new in new }
+            lines[1] = String(decoding: try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys]), as: UTF8.self)
+            try Data(lines.joined(separator: "\n").utf8).write(to: file)
+            #expect(index.refresh().rebuilt == 1, "\(lie)")
+            #expect(ids(index.search("database")) == ["meeting-2026-04-01-100000"], "\(lie)")
+        }
+    }
+
+    @Test(.enabled(if: MeetingSearchTests.englishLemmas)) func pluralAndSingularFindEachOther() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        try fixture.meeting("meeting-2026-07-01-100000", title: "One", turns: [.init(speaker: "speaker_0", start: 0, text: "the meeting ran long")])
+        try fixture.meeting("meeting-2026-07-02-100000", title: "Two", turns: [.init(speaker: "speaker_0", start: 0, text: "two meetings were moved")])
+        let index = fixture.index()
+        let both: Set = ["meeting-2026-07-01-100000", "meeting-2026-07-02-100000"]
+        // NaturalLanguage reads "meeting" as the verb (meet) and "meetings" as the noun (meeting).
+        #expect(Set(ids(index.search("meetings"))) == both)
+        #expect(Set(ids(index.search("meeting"))) == both)
+        #expect(Set(ids(index.search("Meetings"))) == both)
+    }
+
+    @Test(.enabled(if: MeetingSearchTests.russianLemmas)) func aCapitalAtTheStartOfASentenceKeepsItsWord() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        // "Стали" alone reads as сталь (steel); in lower case it is стать (to become).
+        try fixture.meeting("meeting-2026-07-03-100000", title: "Сроки", turns: [.init(speaker: "speaker_0", start: 0, text: "Стали обсуждать сроки")])
+        let index = fixture.index()
+        for query in ["стать", "стали", "Стали", "сталь"] {
+            #expect(ids(index.search(query)) == ["meeting-2026-07-03-100000"], "\(query)")
+        }
+        // The snippet still marks the one word, counted once.
+        let hit = try #require(index.search("стали").results.first?.hits.first)
+        #expect(hit.matches.map { String(Array(hit.snippet)[$0]) } == ["Стали"])
+        #expect(index.search("\"стали обсуждать\"").results.count == 1)
+    }
+
+    @Test(.enabled(if: MeetingSearchTests.russianLemmas)) func eAndYoFindEachOther() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        try fixture.meeting("meeting-2026-07-04-100000", title: "Один", turns: [.init(speaker: "speaker_0", start: 0, text: "купили две ёлки")])
+        try fixture.meeting("meeting-2026-07-05-100000", title: "Два", turns: [.init(speaker: "speaker_0", start: 0, text: "купили две елки")])
+        let index = fixture.index()
+        let both: Set = ["meeting-2026-07-04-100000", "meeting-2026-07-05-100000"]
+        for query in ["елки", "ёлки", "елка", "ёлка", "елок", "ЁЛКУ"] {
+            #expect(Set(ids(index.search(query))) == both, "\(query)")
+        }
+    }
+
+    @Test func aWordWithAHyphenOrSlashIsAPhrase() throws {
+        let lemmatizer = Lemmatizer()
+        let query = SearchQuery.parse("e-mail CI/CD из-за 5.14 deplo*", lemmatizer: lemmatizer)
+        #expect(query.terms.map(\.display) == ["e-mail", "CI/CD", "из-за", "5.14", "deplo*"])
+        for term in query.terms.prefix(4) {
+            guard case .phrase(_, let words) = term else { Issue.record("\(term.display) is not a phrase"); continue }
+            #expect(words.count == 2)
+        }
+
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        try fixture.meeting("meeting-2026-07-06-100000", title: "Joined", turns: [
+            .init(speaker: "speaker_0", start: 0, text: "send the e-mail today, CI/CD is green, release 5.14 ships"),
+        ])
+        try fixture.meeting("meeting-2026-07-07-100000", title: "Apart", turns: [
+            .init(speaker: "speaker_0", start: 0, text: "mail it to e and CD before CI, 14 of 5"),
+        ])
+        let index = fixture.index()
+        for text in ["e-mail", "CI/CD", "5.14"] {
+            #expect(ids(index.search(text)) == ["meeting-2026-07-06-100000"], "\(text)")
+        }
+    }
+
+    @Test func cacheFolderIsPrivateAndForgetsWhatIsGone() throws {
+        let fixture = try library()
+        defer { fixture.remove() }
+        let index = fixture.index()
+        index.refresh()
+        let mode = try FileManager.default.attributesOfItem(atPath: fixture.cache.path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o700)
+
+        // A meeting sent to the Trash leaves the cache at once, not at the next search.
+        let file = fixture.cache.appendingPathComponent("meeting-2026-04-03-100000.idx")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        index.forget(folder: "meeting-2026-04-03-100000")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        index.forget(folder: "../../etc") // never a path
+    }
+
+    @Test func cachesOfOtherFoldersArePrunedWhenGoneOrUnused() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-prune-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let caches = base.appendingPathComponent("search-v1")
+        let fm = FileManager.default
+        let liveRoot = base.appendingPathComponent("live-meetings")
+        try fm.createDirectory(at: liveRoot, withIntermediateDirectories: true)
+        let now = Date()
+        func cache(_ name: String, root: URL?, age: TimeInterval) throws -> URL {
+            let dir = caches.appendingPathComponent(name)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("KLEOTH-SEARCH".utf8).write(to: dir.appendingPathComponent("meeting-x.idx"))
+            if let root {
+                let marker = dir.appendingPathComponent(MeetingSearchIndex.markerFileName)
+                try JSONSerialization.data(withJSONObject: ["root": root.path]).write(to: marker)
+                try fm.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: marker.path)
+            }
+            try fm.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: dir.path)
+            return dir
+        }
+        let current = try cache("00000000000000aa", root: liveRoot, age: 90 * 86_400)
+        let gone = try cache("00000000000000bb", root: base.appendingPathComponent("deleted"), age: 60)
+        let fresh = try cache("00000000000000cc", root: liveRoot, age: 3_600)
+        let stale = try cache("00000000000000dd", root: liveRoot, age: 30 * 86_400)
+        let unmarkedOld = try cache("00000000000000ee", root: nil, age: 30 * 86_400)
+        let notOurs = try cache("notes", root: nil, age: 90 * 86_400)
+
+        let removed = MeetingSearchIndex.pruneOtherCaches(in: caches, keeping: current, now: now)
+        #expect(removed == 3)
+        for kept in [current, fresh, notOurs] { #expect(fm.fileExists(atPath: kept.path), "\(kept.lastPathComponent)") }
+        for dropped in [gone, stale, unmarkedOld] { #expect(!fm.fileExists(atPath: dropped.path), "\(dropped.lastPathComponent)") }
+    }
+
+    @Test func aSearchThatIsToldToStopStops() throws {
+        let fixture = try library()
+        defer { fixture.remove() }
+        let index = fixture.index()
+        let stopped = index.search("database", shouldStop: { true })
+        #expect(stopped.cancelled)
+        #expect(stopped.results.isEmpty)
+        #expect(stopped.refresh.rebuilt == 0)
+        // Nothing half-written stays behind: the next search builds and finds.
+        #expect(ids(index.search("database")) == ["meeting-2026-04-01-100000"])
+    }
 }

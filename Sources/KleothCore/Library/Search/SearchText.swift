@@ -89,13 +89,21 @@ public enum SearchText {
 /// One instance per thread (`NLTagger` is not thread-safe). A Mac without
 /// base forms for a language gets no tag back and keeps spellings; asking
 /// `availableTagSchemes` first would cost ~90 ms per language per process.
+///
+/// Russian written without ё (`елки`, `легкий`, `шел`) is unknown to
+/// NaturalLanguage: when a Russian word gets no base form, each `е` in turn is
+/// tried as `ё` and the first spelling that has one is used, so `елки`,
+/// `ёлки` and `ёлка` all read as `елка` (design §10).
 public final class Lemmatizer {
     private let tagger = NLTagger(tagSchemes: [.lemma])
     private var memo: [Substring: String] = [:]
 
+    /// At most this many `е` are tried as `ё` in one word.
+    static let maxYoTries = 4
+
     public init() {}
 
-    /// The folded base form of one token.
+    /// The folded base form of one token, as written.
     public func lemma(_ token: Substring) -> String {
         if let known = memo[token] { return known }
         let result = SearchText.fold(baseForm(token) ?? String(token))
@@ -105,6 +113,16 @@ public final class Lemmatizer {
     }
 
     public func lemma(_ token: String) -> String { lemma(Substring(token)) }
+
+    /// The base forms a token in a meeting is indexed under: its own, and for
+    /// a word with a capital (the start of a sentence), the lower-case word's
+    /// when that differs (`Стали` alone is сталь, steel; `стали` is стать).
+    func indexForms(_ token: Substring) -> [String] {
+        let primary = lemma(token)
+        guard token.contains(where: \.isUppercase) else { return [primary] }
+        let lowered = lemma(Substring(token.lowercased()))
+        return lowered == primary ? [primary] : [primary, lowered]
+    }
 
     private func baseForm(_ token: Substring) -> String? {
         let language: NLLanguage
@@ -116,6 +134,24 @@ public final class Lemmatizer {
             return nil
         }
         let word = String(token)
+        if let value = tag(word, language) { return value }
+        guard language == .russian else { return nil }
+        // Written without ё? Try each е as ё.
+        let scalars = Array(word.unicodeScalars)
+        var tries = 0
+        for (index, scalar) in scalars.enumerated() where scalar == "е" || scalar == "Е" {
+            guard tries < Self.maxYoTries else { break }
+            tries += 1
+            var variant = scalars
+            variant[index] = scalar == "е" ? "ё" : "Ё"
+            var view = String.UnicodeScalarView()
+            view.append(contentsOf: variant)
+            if let value = tag(String(view), language) { return value }
+        }
+        return nil
+    }
+
+    private func tag(_ word: String, _ language: NLLanguage) -> String? {
         tagger.string = word
         tagger.setLanguage(language, range: word.startIndex..<word.endIndex)
         let (tag, _) = tagger.tag(at: word.startIndex, unit: .word, scheme: .lemma)

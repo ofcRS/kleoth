@@ -56,6 +56,7 @@ public struct MeetingSearchResponse: Sendable {
     public var searchedMeetings: Int
     public var refresh: MeetingSearchIndex.RefreshReport
     public var seconds: Double
+    public var cancelled = false
 }
 
 extension MeetingSearchIndex {
@@ -63,18 +64,31 @@ extension MeetingSearchIndex {
     /// `text`, refreshing the cache first. Ranked by how many of the query's
     /// terms a meeting has, then BM25 (a match in the title, the people or the
     /// summary counts more than one in the transcript), then recency.
+    ///
+    /// `shouldStop` is asked between meetings while the cache is rebuilt and
+    /// between passes: once it says yes the search ends with `cancelled` set
+    /// and no results (what was rebuilt so far stays in the cache).
     public func search(
         _ text: String,
         options: MeetingSearchOptions = MeetingSearchOptions(),
-        progress: (@Sendable (Int, Int) -> Void)? = nil
+        progress: (@Sendable (Int, Int) -> Void)? = nil,
+        shouldStop: @escaping @Sendable () -> Bool = { false }
     ) -> MeetingSearchResponse {
         let began = Date()
-        let (entries, report) = refreshEntries(progress: progress)
+        let (entries, report) = refreshEntries(progress: progress, shouldStop: shouldStop)
         let query = SearchQuery.parse(text, lemmatizer: Lemmatizer())
         let plans = query.terms.map(TermPlan.init)
         var response = MeetingSearchResponse(
             terms: query.terms.map(\.display), results: [], matchingMeetings: 0,
             searchedMeetings: 0, refresh: report, seconds: 0)
+        func stopped() -> MeetingSearchResponse {
+            response.results = []
+            response.matchingMeetings = 0
+            response.cancelled = true
+            response.seconds = Date().timeIntervalSince(began)
+            return response
+        }
+        if report.stopped || shouldStop() { return stopped() }
         guard !plans.isEmpty else {
             response.seconds = Date().timeIntervalSince(began)
             return response
@@ -102,6 +116,8 @@ extension MeetingSearchIndex {
         let totalTokens = searched.reduce(0) { $0 + $1.header.tokens }
         let averageLength = max(1, Double(totalTokens) / count)
 
+        if shouldStop() { return stopped() }
+
         // Pass 2: count the terms in those meetings' base-form sections.
         var scored = Parallel.map(candidates) {
             Self.score($0.entry, needles: $0.needles, plans: plans, idf: idf, averageLength: averageLength)
@@ -112,6 +128,8 @@ extension MeetingSearchIndex {
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             return (lhs.entry.header.started ?? 0) > (rhs.entry.header.started ?? 0)
         }
+
+        if shouldStop() { return stopped() }
 
         // Pass 3: snippets, for the meetings returned only.
         response.results = scored.prefix(max(0, options.limit)).map { meeting in
@@ -164,6 +182,11 @@ extension MeetingSearchIndex {
                 for needleIndex in needles[termIndex] {
                     let needle = plan.rowNeedles[needleIndex]
                     ByteSearch.forEachOccurrence(of: needle, in: raw, range: entry.forms) { offset in
+                        // A second base form counts only when the token's own did not match (one match per word).
+                        if let primary = TermPlan.primary(before: offset, in: raw, lowerBound: entry.forms.lowerBound),
+                           plan.firstWordMatches(primary) {
+                            return
+                        }
                         // A phrase: its other words must follow (the needle's closing space opens the next token).
                         if plan.isPhrase, !plan.followsFirstWord(raw, at: offset + needle.count - 1, limit: entry.forms.upperBound) {
                             return
@@ -240,10 +263,25 @@ extension MeetingSearchIndex {
         }
     }
 
-    /// The base forms of a base-form line (`<kind>\t a b c `).
-    private static func lemmas(of line: Substring) -> [Substring] {
+    /// The base forms of a base-form line (`<kind>\t a b c `), one group per
+    /// token: its own form, then any second one.
+    private static func lemmas(of line: Substring) -> [[Substring]] {
         guard let tab = line.firstIndex(of: "\t") else { return [] }
-        return line[line.index(after: tab)...].split(separator: " ")
+        var groups: [[Substring]] = []
+        var joinNext = false
+        for form in line[line.index(after: tab)...].split(separator: " ") {
+            if form == SearchEntryFormat.alternateToken {
+                joinNext = !groups.isEmpty
+                continue
+            }
+            if joinNext {
+                groups[groups.count - 1].append(form)
+                joinNext = false
+            } else {
+                groups.append([form])
+            }
+        }
+        return groups
     }
 }
 
@@ -279,17 +317,84 @@ struct TermPlan {
     }
 
     /// Whether the phrase's other words come one after another from the
-    /// space at `position` on, in the same base-form line.
+    /// space at `position` on, in the same base-form line. A token's second
+    /// base form is stepped over, and matches as well as its own.
     func followsFirstWord(_ raw: UnsafeRawBufferPointer, at position: Int, limit: Int) -> Bool {
         guard let base = raw.baseAddress else { return false }
-        var cursor = position
+        func matches(_ needle: [UInt8], at cursor: Int) -> Bool {
+            cursor >= 0 && cursor + needle.count <= limit
+                && needle.withUnsafeBytes { memcmp(base + cursor, $0.baseAddress!, needle.count) == 0 }
+        }
+        var cursor = Self.skipAlternates(raw, from: position, limit: limit)
         for anyOf in otherWords {
-            guard let next = anyOf.first(where: { needle in
-                cursor + needle.count <= limit && needle.withUnsafeBytes { memcmp(base + cursor, $0.baseAddress!, needle.count) == 0 }
-            }) else { return false }
-            cursor += next.count - 1
+            // The next token's own form, then its second one.
+            var candidate = cursor
+            var matchedEnd: Int?
+            while true {
+                if let needle = anyOf.first(where: { matches($0, at: candidate) }) {
+                    matchedEnd = candidate + needle.count - 1
+                    break
+                }
+                guard let tokenEnd = Self.nextSpace(raw, after: candidate, limit: limit),
+                      Self.isAlternateMarker(raw, at: tokenEnd, limit: limit) else { break }
+                candidate = tokenEnd + 2
+            }
+            guard let end = matchedEnd else { return false }
+            cursor = Self.skipAlternates(raw, from: end, limit: limit)
         }
         return true
+    }
+
+    /// Whether ` \u{1F} ` starts at the space `position`.
+    static func isAlternateMarker(_ raw: UnsafeRawBufferPointer, at position: Int, limit: Int) -> Bool {
+        position + 2 < limit && raw[position + 1] == SearchEntryFormat.alternate && raw[position + 2] == 0x20
+    }
+
+    /// The next space after `position` (the end of the token after it), or nil at the line's end.
+    static func nextSpace(_ raw: UnsafeRawBufferPointer, after position: Int, limit: Int) -> Int? {
+        var index = position + 1
+        while index < limit {
+            let byte = raw[index]
+            if byte == 0x20 { return index }
+            if byte == 0x0A { return nil }
+            index += 1
+        }
+        return nil
+    }
+
+    /// From the space ending a token, past any second base forms of it: the space ending the last one.
+    static func skipAlternates(_ raw: UnsafeRawBufferPointer, from position: Int, limit: Int) -> Int {
+        var cursor = position
+        while isAlternateMarker(raw, at: cursor, limit: limit),
+              let end = nextSpace(raw, after: cursor + 2, limit: limit) {
+            cursor = end
+        }
+        return cursor
+    }
+
+    /// For a match at `offset` (its opening space) that is a token's second
+    /// base form, the token's own form as ` form `; nil when the match is a
+    /// token's own form.
+    static func primary(before offset: Int, in raw: UnsafeRawBufferPointer, lowerBound: Int) -> ArraySlice<UInt8>? {
+        // ` own \u{1F} second `: the marker sits right before the match's space.
+        guard offset - 2 > lowerBound, raw[offset - 1] == SearchEntryFormat.alternate, raw[offset - 2] == 0x20 else {
+            return nil
+        }
+        let end = offset - 2
+        var start = end - 1
+        while start > lowerBound, raw[start] != 0x20 { start -= 1 }
+        guard raw[start] == 0x20, start < end - 1 else { return nil }
+        return ArraySlice(UnsafeRawBufferPointer(rebasing: raw[start...end]))
+    }
+
+    /// Whether `token` (` form `) matches this term's (first) word.
+    func firstWordMatches(_ token: ArraySlice<UInt8>) -> Bool {
+        switch term {
+        case .prefix:
+            return rowNeedles.contains { token.starts(with: $0) }
+        case .word, .phrase:
+            return rowNeedles.contains { $0.elementsEqual(token) }
+        }
     }
 
     /// The indices of `rowNeedles` a meeting's vocabulary line has; empty =
@@ -303,16 +408,20 @@ struct TermPlan {
         return present
     }
 
-    /// The number of tokens matched at `position`, or nil.
-    func match(_ lemmas: [Substring], at position: Int) -> Int? {
+    /// The number of tokens matched at `position`, or nil. Each token is its
+    /// base forms (its own, then any second one).
+    func match(_ lemmas: [[Substring]], at position: Int) -> Int? {
+        func any(_ group: [Substring], in forms: Set<String>) -> Bool {
+            group.contains { forms.contains(String($0)) }
+        }
         switch term {
         case .word(_, let forms):
-            return forms.contains(String(lemmas[position])) ? 1 : nil
+            return any(lemmas[position], in: forms) ? 1 : nil
         case .prefix(_, let folded):
-            return lemmas[position].hasPrefix(folded) ? 1 : nil
+            return lemmas[position].contains { $0.hasPrefix(folded) } ? 1 : nil
         case .phrase(_, let words):
             guard position + words.count <= lemmas.count else { return nil }
-            for (offset, forms) in words.enumerated() where !forms.contains(String(lemmas[position + offset])) {
+            for (offset, forms) in words.enumerated() where !any(lemmas[position + offset], in: forms) {
                 return nil
             }
             return words.count

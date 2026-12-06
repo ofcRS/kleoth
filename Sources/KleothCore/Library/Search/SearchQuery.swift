@@ -50,31 +50,41 @@ public struct SearchQuery: Sendable, Equatable {
                 continue
             }
             let words = SearchText.tokens(chunk.text)
-            for (index, word) in words.enumerated() {
-                let isLast = index == words.count - 1
-                if isLast, chunk.text.hasSuffix("*") {
-                    let folded = SearchText.fold(word)
-                    if folded.count >= minPrefixLength {
-                        add(.prefix(display: "\(word)*", folded: folded))
-                        continue
-                    }
-                }
-                add(.word(display: String(word), forms: forms(word, lemmatizer)))
+            // A chunk with no space in it that is several tokens (e-mail, CI/CD, из-за, 5.14) is one
+            // phrase: its parts must stand together.
+            if words.count > 1 {
+                let display = chunk.text.hasSuffix("*") ? String(chunk.text.dropLast()) : chunk.text
+                add(.phrase(display: display.trimmingCharacters(in: .punctuationCharacters), words: words.map { forms($0, lemmatizer) }))
+                continue
             }
+            guard let word = words.first else { continue }
+            if chunk.text.hasSuffix("*") {
+                let folded = SearchText.fold(word)
+                if folded.count >= minPrefixLength {
+                    add(.prefix(display: "\(word)*", folded: folded))
+                    continue
+                }
+            }
+            add(.word(display: String(word), forms: forms(word, lemmatizer)))
         }
         return SearchQuery(terms: terms)
     }
 
     /// Every base form a typed word can stand for: as typed, capitalized
-    /// (names), lower case, and its own folded spelling. A form is one token.
+    /// (names), lower case, its own folded spelling, and the base form of its
+    /// base form (NaturalLanguage reads `meetings` as the noun `meeting` but
+    /// `meeting` alone as the verb `meet`, which is how a meeting's own
+    /// "meeting" is indexed). A form is one token.
     static func forms(_ word: Substring, _ lemmatizer: Lemmatizer) -> Set<String> {
         let lower = word.lowercased()
         let capitalized = lower.prefix(1).uppercased() + lower.dropFirst()
+        let lowerLemma = lemmatizer.lemma(Substring(lower))
         return [
             SearchText.fold(word),
             lemmatizer.lemma(word),
-            lemmatizer.lemma(Substring(lower)),
+            lowerLemma,
             lemmatizer.lemma(Substring(capitalized)),
+            lemmatizer.lemma(Substring(lowerLemma)),
         ]
     }
 
