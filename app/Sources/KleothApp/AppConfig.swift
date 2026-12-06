@@ -141,6 +141,10 @@ enum AppConfig {
             if let value = Keychain.get(key) { liveCheck[key] = value }
         }
         if !liveCheck.isEmpty { merged.liveCheck = merged.liveCheck.overlaid(with: liveCheck) }
+        // Personal context in summaries: the same strict "true" opt-in.
+        if let personal = Keychain.get(Keychain.Account.personalContext), !personal.isEmpty {
+            merged.personalContext = (personal == "true")
+        }
         merged.defaultModel = ModelCatalog.migrating(merged.defaultModel)
         // Chains `ModelCatalog.migrating` and the retired polish defaults
         // (`DictationDefaults.retiredPolishModels`).
@@ -156,8 +160,24 @@ enum AppConfig {
             merged.coverSettings = CoverSettings()
             merged.meetingDetection = false      // no controller runs on a demo launch anyway
             merged.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
+            merged.personalContext = false           // no summary runs on a demo launch either
         }
         return merged
+    }
+
+    // MARK: - Personal context
+
+    /// The personal-context block for a summary of the meeting in `meetingDir`
+    /// (design 2026-12-06), or nil: the switch off (then nothing is read at
+    /// all), a demo launch, or nothing to send. Runs off the main actor: it
+    /// scans the meetings' `meta.json` and rewrites this meeting's people files.
+    static func personalContextBlock(meetingDir: URL, metadata: MeetingMetadata) async -> PersonalContextBlock? {
+        let settings = settings()
+        guard settings.personalContext, !DemoMode.isOn else { return nil }
+        let outputDir = settings.outputDir
+        return await Task.detached(priority: .userInitiated) {
+            PersonalContext(outputDir: outputDir).prepare(meetingDir: meetingDir, metadata: metadata)
+        }.value
     }
 
     // MARK: - Personal dictionary

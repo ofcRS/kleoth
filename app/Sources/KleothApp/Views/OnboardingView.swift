@@ -221,6 +221,32 @@ struct OnboardingView: View {
                 consentRow
                 microphoneRow
                 systemAudioRow
+                calendarRow
+            }
+        }
+    }
+
+    /// Calendar access, optional (personal-context design §1): the same
+    /// request as Settings and the popover's suggestion, only on a click.
+    private var calendarRow: some View {
+        permissionRow(
+            symbol: "calendar",
+            title: "Calendar (optional)",
+            caption: "Names each meeting from its event and lists today's next calls in the menu."
+        ) {
+            if controller.calendarAuthorized {
+                grantedCheck
+            } else if controller.calendarAccessUndetermined {
+                Button("Allow") {
+                    UserDefaults.standard.set(true, forKey: MenuView.calendarSuggestionKey)
+                    Task { await controller.requestCalendarAccess() }
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Open System Settings") {
+                    Self.openSettings(Self.calendarSettingsURL)
+                }
+                .buttonStyle(.bordered)
             }
         }
     }
@@ -627,6 +653,9 @@ struct OnboardingView: View {
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
     private static let screenCaptureSettingsURL =
         "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    /// Privacy → Calendars (Settings → Meetings → Calendar opens it too).
+    static let calendarSettingsURL =
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
 
     private static func openSettings(_ urlString: String) {
         guard let url = URL(string: urlString) else { return }

@@ -185,8 +185,10 @@ public struct MeetingStore {
     /// The root artifacts that belong to one transcript variant. Everything else
     /// in a meeting folder — audio, `speakers.json`, `meta.json` — is shared
     /// across tiers and never moves.
+    /// `context.json` (personal context, design 2026-12-06) describes its
+    /// summary, so it moves, comes back and is removed with it.
     private static let variantArtifacts = [
-        "transcript.json", "transcript.md", "summary.json", "summary.md",
+        "transcript.json", "transcript.md", "summary.json", "summary.md", PersonalContextFiles.recordFileName,
     ]
 
     private func variantsDir(in dir: URL) -> URL {
@@ -303,8 +305,11 @@ public struct MeetingStore {
 
         // 3. Promote the variant's JSON to root. The archived `.md` files are
         //    deliberately left behind (and removed with the emptied dir below):
-        //    they are re-rendered fresh in step 4.
-        for name in ["transcript.json", "summary.json"] {
+        //    they are re-rendered fresh in step 4. A root `context.json` still
+        //    here belongs to no transcript (the archive moves the active one):
+        //    it never describes the promoted summary.
+        try? fm.removeItem(at: dir.appendingPathComponent(PersonalContextFiles.recordFileName))
+        for name in ["transcript.json", "summary.json", PersonalContextFiles.recordFileName] {
             let promoted = source.appendingPathComponent(name)
             guard fm.fileExists(atPath: promoted.path) else { continue }
             let destination = dir.appendingPathComponent(name)
@@ -317,7 +322,7 @@ public struct MeetingStore {
         // summary (possible when a crashed switch left the root without a
         // transcript, so the archive above no-oped): drop the stale artifacts.
         if !variantHasSummary {
-            for name in ["summary.json", "summary.md"] {
+            for name in ["summary.json", "summary.md", PersonalContextFiles.recordFileName] {
                 let stale = dir.appendingPathComponent(name)
                 if fm.fileExists(atPath: stale.path) {
                     try fm.removeItem(at: stale)

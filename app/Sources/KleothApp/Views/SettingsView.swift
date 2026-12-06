@@ -262,13 +262,14 @@ struct SettingsView: View {
         case .meetings:
             localModelSection
             summarizationSection
+            calendarSection
+            SettingsPersonalContextSection(provider: resolvedProvider(.summary))
             SettingsCoversSection(
                 coverEngine: $coverEngine,
                 coverAutomatic: $coverAutomatic,
                 coverStyle: $coverStyle,
                 coverModel: $coverModel
             )
-            calendarSection
             SettingsMeetingDetectionSection()
             SettingsLiveCheckSection()
             SettingsMeetingsMCPSection()
@@ -754,6 +755,10 @@ struct SettingsView: View {
         }
     }
 
+    /// Calendar access in its three states (personal-context design §1):
+    /// given, never asked (Enable: the one request, as the popover's
+    /// suggestion and onboarding make it), or refused (only System Settings
+    /// can change it then).
     private var calendarSection: some View {
         Section {
             if controller.calendarAuthorized {
@@ -762,18 +767,31 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .labelStyle(.titleAndIcon)
                     .tint(KleothPalette.successTint)
+            } else if controller.calendarAccessRefused {
+                HStack {
+                    Text("Calendar access is off for Kleoth")
+                    Spacer(minLength: KleothMetrics.spacingM)
+                    Button("Open System Settings") {
+                        if let url = URL(string: OnboardingView.calendarSettingsURL) { NSWorkspace.shared.open(url) }
+                    }
+                }
             } else {
                 HStack {
                     Text("Name meetings from your calendar")
                     Spacer(minLength: KleothMetrics.spacingM)
-                    Button("Enable") { Task { await controller.requestCalendarAccess() } }
+                    Button("Enable") {
+                        UserDefaults.standard.set(true, forKey: MenuView.calendarSuggestionKey)
+                        Task { await controller.requestCalendarAccess() }
+                    }
+                    .disabled(DemoMode.isOn)
                 }
             }
         } header: {
             Text("Calendar")
         } footer: {
-            captionFooter("When enabled, a recording started during a calendar event takes that event's title.")
+            captionFooter("A recording started during a calendar event — or from Up next in the menu — takes the event's title, and its meta.json keeps the event's people (names, e-mail addresses, replies), organizer, calendar and notes, on this Mac. Up next lists today's next calls. The calendar is read only on this Mac. Every summary request names the meeting and its people (the Participants line, as names); with personal context on, the event's notes and what Kleoth knows about those people go too. An event only on a calendar shared with you keeps its title, never its people or notes.")
         }
+        .onAppear { controller.refreshCalendarStatus() }
     }
 
     /// The running version, Sparkle's daily check, and a check now. Inert in demo mode (no updater).

@@ -235,7 +235,7 @@ final class LiveCheckController: ObservableObject {
         guard let recording = RecordingController.shared,
               let facts = await recording.liveMeetingFactsLookingUpCalendar(),
               !Task.isCancelled, settings.enabled, facts.directory == directory,
-              recording.liveMeetingFacts(calendar: false)?.directory == directory,
+              recording.liveMeetingFacts()?.directory == directory,
               let tail = facts.tail
         else { return }
         let session = session(for: facts)
