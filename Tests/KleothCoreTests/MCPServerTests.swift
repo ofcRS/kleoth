@@ -295,6 +295,51 @@ import Foundation
         #expect(meeting?["meta"] == .null)
     }
 
+    @Test func personalContextStaysOnThisMac() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        // The calendar facts personal context keeps in meta.json, its per-meeting record and its folder: all invented.
+        let dir = try fixture.meeting(
+            "meeting-2026-02-04-100000", title: "Planning", startedAt: "2026-02-04T12:00:00Z", participants: ["Alice Example"],
+            turns: [.init(speaker: "speaker_0", start: 0, text: "an invented turn")],
+            context: [
+                "app": "us.zoom.xos",
+                "calendar_title": "Planning",
+                "calendar_event_id": "invented-event-id",
+                "calendar_series_key": "invented-series-key",
+                "calendar_name": "Invented calendar",
+                "calendar_attendees": [["name": "Alice Example", "email": "alice@example.invalid", "is_user": false, "status": "accepted"]],
+                "calendar_organizer": ["name": "Bob Sample", "email": "bob@example.invalid", "is_user": false],
+                "calendar_notes": "Invented notes: passcode 123456",
+                "calendar_future_key": 1,
+            ])
+        try fixture.write(["block": "invented recorded block zebra"], to: dir.appendingPathComponent("context.json"))
+        let context = fixture.root.appendingPathComponent("context", isDirectory: true)
+        try FileManager.default.createDirectory(at: context.appendingPathComponent("people"), withIntermediateDirectories: true)
+        try Data("# Me\ninvented profile giraffe".utf8).write(to: context.appendingPathComponent("me.md"))
+        try fixture.write(["title": "Not a meeting"], to: context.appendingPathComponent("meta.json"))
+        let server = server(fixture)
+
+        let (meeting, isError, text) = call(server, "get_meeting", ["meeting": "2026-02-04"])
+        #expect(!isError)
+        for secret in ["alice@example.invalid", "bob@example.invalid", "Invented notes", "invented-event-id", "invented-series-key",
+                       "Invented calendar", "zebra", "giraffe"] {
+            #expect(!text.contains(secret), "\(secret)")
+        }
+        // What was there before personal context stays; a calendar key added later stays local.
+        #expect(meeting?["meta"]?["context"]?["app"] == "us.zoom.xos")
+        #expect(meeting?["meta"]?["context"]?["calendar_title"] == "Planning")
+        #expect(meeting?["meta"]?["context"]?["calendar_future_key"] == nil)
+        #expect(meeting?["participants"]?.arrayValue == ["Alice Example"])
+
+        let (list, _, _) = call(server, "list_meetings", [:])
+        #expect(list?["meetings"]?.arrayValue?.compactMap { $0["id"]?.stringValue } == ["meeting-2026-02-04-100000"])
+        for word in ["zebra", "giraffe"] {
+            let (found, _, _) = call(server, "search_meetings", ["query": .string(word)])
+            #expect(found?["matching_meetings"]?.intValue == 0, "\(word)")
+        }
+    }
+
     @Test func stdioRefusesAnOverlongLineAndCarriesOn() throws {
         let fixture = try fixture()
         defer { fixture.remove() }

@@ -374,13 +374,30 @@ public enum MeetingsMCP {
     }
 
     /// `meta.json` as stored (never through a link), without its cost (money
-    /// stays in the app's Usage page). `context.json` and the other files of
-    /// the personal context are never sent.
+    /// stays in the app's Usage page) and without the calendar facts personal
+    /// context keeps (event and series ids, calendar name, attendees with their
+    /// addresses, organizer, notes: they "stay on this Mac unless you turn
+    /// personal context on", and then go only to the summary provider). Only
+    /// the calendar keys from before it pass, so a `calendar_` key added later
+    /// stays local too. `context.json` and the other files of the personal
+    /// context are never read.
     static func rawMeta(_ library: MeetingLibrary, _ listing: MeetingListing) -> JSONValue? {
         guard var object = library.rawMeta(for: listing)?.objectValue else { return nil }
         object["cost"] = nil
+        if var context = object["context"]?.objectValue {
+            for key in context.keys where key.hasPrefix("calendar_") && !sharedCalendarKeys.contains(key) {
+                context[key] = nil
+            }
+            object["context"] = .object(context)
+        }
         return .object(object)
     }
+
+    /// The `meta.json` `context` calendar keys an AI app may read: the event's
+    /// title, times and how many others were invited (meetings-in-the-pill).
+    static let sharedCalendarKeys: Set<String> = [
+        "calendar_title", "calendar_start", "calendar_end", "calendar_other_attendees",
+    ]
 
     /// `value`, or a note when its JSON is longer than `limit` characters.
     static func bounded(_ value: JSONValue, _ limit: Int) -> JSONValue {

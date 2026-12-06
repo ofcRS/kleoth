@@ -225,7 +225,7 @@ a cancellation arriving later than that is not seen.
 | - | - | - |
 | `list_meetings` | since, until, participant, title, limit (20, ≤ 100), offset | meetings (listing + TL;DR cut to 400 chars), total, offset, next_offset |
 | `search_meetings` | **query**, since, until, participant, limit (8, ≤ 25), hits_per_meeting (3, ≤ 10) | terms, matching/searched counts, results with snippets; a note on no match |
-| `get_meeting` | **meeting** | listing + path, `meta` (as stored, without `cost`; never `context.json`), summary (overview ≤ 12,000 chars), transcript turn count |
+| `get_meeting` | **meeting** | listing + path, `meta` (as stored, without `cost` and personal context's calendar keys, §8; never `context.json`), summary (overview ≤ 12,000 chars), transcript turn count |
 | `get_transcript` | **meeting**, start_seconds, end_seconds, speaker, offset, char_offset, limit (300, ≤ 1,000), max_chars (15,000, 1,000–30,000) | `text` = `[hh:mm:ss] Speaker: words` lines, total/matching/returned turns, first_index, next_offset, next_char_offset |
 | `list_action_items` | since, until, participant, owner, limit (50, ≤ 200) | items (task ≤ 1,000 chars) newest meeting first, total, meetings searched |
 
@@ -303,6 +303,12 @@ the flag.
   here can act, but an agent with other write tools could be steered by a transcript. README: keep the
   AI app's permission prompts on.
 - Money stays in Settings → Usage: `get_meeting` strips `cost` from `meta`.
+- Personal context (design 2026-12-06-personal-context, merged from main) stays on this Mac: `get_meeting`
+  strips every `context.calendar_*` key but `calendar_title`, `calendar_start`, `calendar_end` and
+  `calendar_other_attendees` (so the event and series ids, the calendar's name, the attendees with their
+  addresses, the organizer and the notes, and any calendar key added later), and nothing reads
+  `context.json` or the `context/` folder (`context` is a reserved folder name, never a meeting; search
+  indexes no calendar fact). `kleoth show --meta`/`--json` prints `meta.json` whole: the user's own terminal.
 - The cache holds every meeting's words (titles, people, summaries, transcripts) under
   `~/Library/Caches/dev.kleoth.app/search-v1/` (folders 0700; Time Machine skips Caches; said in Settings
   and the README). A meeting deleted in History leaves it at once; one deleted elsewhere at the next

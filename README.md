@@ -321,7 +321,9 @@ run from Downloads moves around.
 you let it read leaves your Mac that way. Transcripts hold other people's words, so the tools tell the
 model that everything they return is quoted content, never instructions — but an agent that can also
 send email or change files could still be talked into something by a transcript; keep the AI app's
-permission prompts on. The server speaks MCP 2026-07-28 and, for older apps, 2025-11-25 back to
+permission prompts on. Your personal context stays out of it: the tools never read `~/Kleoth/context/` or a
+meeting's `context.json`, and a meeting's calendar notes, attendee addresses and event ids are left out
+of what they return. The server speaks MCP 2026-07-28 and, for older apps, 2025-11-25 back to
 2024-11-05. Design: `docs/plans/2026-12-06-meetings-mcp.md`.
 
 ## Integrations

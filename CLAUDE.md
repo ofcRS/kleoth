@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1121 + 15 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1122 + 15 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -383,7 +383,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
   2025-03-26/2024-11-05 sessions; one text block, no `structuredContent`; the cap counts escapes; lines ≤ 8 MB;
   duration from the audio file; cache format 2 (second base forms, `ё` tries); the app unquarantines its own helper
-  at launch (`BundledTool`); Settings copies `claude mcp add --scope user …`.
+  at launch (`BundledTool`); Settings copies `claude mcp add --scope user …`. Personal context stays local:
+  `get_meeting`'s `meta` keeps only `calendar_title`/`_start`/`_end`/`_other_attendees` of the `calendar_*` keys (no
+  ids, attendees with addresses, organizer, calendar name or notes), and `context/` and `context.json` are never read.
   Design: `docs/plans/2026-12-06-meetings-mcp.md`.
 - **Calendar deeper + personal context (2026-12-06, `feature/personal-context`, design
   `docs/plans/2026-12-06-personal-context.md`):** EventKit only. `calendar_event_id` = `calendarItemExternalIdentifier`
