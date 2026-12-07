@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1204 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1235 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -135,8 +135,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `calendar_attendees`/`calendar_organizer` (`{name, email, is_user, status}`)/`calendar_notes` ≤ 4,000); no
   `transcript.json` = "Untranscribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
   While it records (since `fix/quit-during-meeting`): `mic.recording.aac`/`system.recording.aac` (ADTS) and a hidden
-  `.recording` marker, flock'd by the recording process; the stop turns them into the usual files and removes the
-  marker. A folder still holding either is finished by the launch pass (`UnfinishedMeetingRecovery`).
+  `.recording` marker (`{"host": 16 hex of SHA-256 of the hardware UUID}`), flock'd by the recording process; the stop
+  turns them into the usual files and removes the marker. A folder still holding either is finished by the launch pass
+  (`UnfinishedMeetingRecovery`); another Mac's marker is never touched. A lane with damage skipped keeps its source as
+  `<lane>.recording.damaged.aac`. UserDefaults `dev.kleoth.unfinishedMeetingHandOff` = folders the pass handed to
+  transcription (once each).
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
@@ -489,7 +492,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   opens (`'dta?'`), and rebuilding it means walking the AAC bitstream (libfaad, GPL: never in this repo). So never
   write a meeting lane straight to `.m4a`: it records as ADTS (`CaptureLaneFile`, the `.aac` extension) and is
   packet-copied to `.m4a` at stop (lossless, ~0.3 s for 30 min). A quit's stop is synchronous up to closed lanes +
-  `meta.json` (`beginTerminationStop`); the `.recording` marker's lock is what keeps the launch pass off a live folder.
+  `meta.json` (`beginTerminationStop`); the `.recording` marker's lock is what keeps the launch pass off a live folder
+  — on THIS Mac only (`flock` is per Mac): a synced folder is kept safe by the host id in the marker. Packets are
+  found by our own scan (`ADTSFrames`: a header counts only if the next one sits where its length says), never by
+  `AudioFileReadPacketData`, which stops at the first damaged frame.
 - Off-main audio work: `Recorder.combine`, `ChannelAudio.mixToMono` take seconds — `Task.detached`.
 - `LiveTail` lanes sit on HOST time (`LaneClock`): a lane fed more than 1 s after the clock gets silence first. Feed
   synthetic or file audio to both lanes in turn (`LiveTailReplay`, the tests' filler); one whole file before the other
@@ -722,5 +728,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   finishes quit/crash/kill leftovers (auto-transcribe then queues them). Verified: tests (core, CLI, capture: finished
   lane == direct write, cut ADTS vs cut `.m4a`, recovery plans), both builds, kill probes on synthetic lanes. Not
   yet: a real quit/logout or `kill -9` of the app, a real mic, a power cut, the quit dialog by eye (design §8).
+  Review round (design §9, same day): host-owned markers, damage resync + kept source, a lane finished later rebuilds
+  `meeting.m4a`, the hand-off once, no marker left without a lock, decided under the lock, a raised capture stop
+  left to the launch, quit waits for a stop in flight, empty leftovers removed, Transcribe finishes a leftover, the
+  0.7.0 message, explicit close + F_FULLFSYNC at stop (no periodic fsync). Red first by mutation (core 7, capture 6);
+  the `RecordingController` parts by build and code read only (no app test target).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
