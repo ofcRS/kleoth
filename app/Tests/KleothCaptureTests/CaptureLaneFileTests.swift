@@ -258,6 +258,174 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: inFlight.path))
     }
 
+    // MARK: - Silence (0.7.1: real lanes that opened with silence never finished)
+
+    /// Writes `frames` of digital silence (every sample 0.0) in tap-sized
+    /// buffers. The encoder turns each packet of it into a 4–6 byte AAC
+    /// packet: 11–13 byte ADTS frames.
+    private func writeSilence(_ file: AVAudioFile, _ shape: Shape, frames total: Int) throws {
+        let format = file.processingFormat
+        var written = 0
+        while written < total {
+            let count = min(4096, total - written)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
+            buffer.frameLength = AVAudioFrameCount(count)
+            let planes = try #require(buffer.floatChannelData)
+            let planeCount = shape.interleaved ? 1 : shape.channels
+            let perPlane = shape.interleaved ? count * shape.channels : count
+            for plane in 0..<planeCount { planes[plane].update(repeating: 0, count: perPlane) }
+            try file.write(from: buffer)
+            written += count
+        }
+    }
+
+    /// Apple's ADTS parser's answer for the whole file: what the finish used
+    /// until 0.7.1, fed only the first eight frames.
+    private func parsed(_ data: Data) throws -> (AudioStreamBasicDescription, [UInt8]) {
+        var streamID: AudioFileStreamID?
+        #expect(AudioFileStreamOpen(nil, { _, _, _, _ in }, { _, _, _, _, _ in }, kAudioFileAAC_ADTSType, &streamID) == noErr)
+        let stream = try #require(streamID)
+        defer { AudioFileStreamClose(stream) }
+        let parsed = data.withUnsafeBytes { AudioFileStreamParseBytes(stream, UInt32($0.count), $0.baseAddress!, []) }
+        #expect(parsed == noErr)
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        #expect(AudioFileStreamGetProperty(stream, kAudioFileStreamProperty_DataFormat, &size, &format) == noErr)
+        var cookieSize: UInt32 = 0
+        var writable: DarwinBoolean = false
+        #expect(AudioFileStreamGetPropertyInfo(stream, kAudioFileStreamProperty_MagicCookieData, &cookieSize, &writable) == noErr)
+        var cookie = [UInt8](repeating: 0, count: Int(cookieSize))
+        #expect(AudioFileStreamGetProperty(stream, kAudioFileStreamProperty_MagicCookieData, &cookieSize, &cookie) == noErr)
+        return (format, cookie)
+    }
+
+    @Test(arguments: shapes)
+    func theFormatAndCookieFromTheHeaderAreThoseApplesParserGives(_ shape: Shape) throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for silent in [false, true] {
+            let url = dir.appendingPathComponent("lane-\(silent).aac")
+            do {
+                let file = try openLane(url, shape)
+                if silent {
+                    try writeSilence(file, shape, frames: Int(shape.rate * 3))
+                } else {
+                    try writeTone(file, shape, frames: Int(shape.rate * 3))
+                }
+            }
+            let data = try Data(contentsOf: url)
+            let header = try #require(data.withUnsafeBytes { ADTSFrames.scan($0) }.first)
+            let (format, cookie) = try CaptureLaneFile.streamDescription(of: header)
+            let (apple, appleCookie) = try parsed(data)
+
+            #expect(cookie == appleCookie)
+            #expect(cookie.count == 39)
+            #expect(format.mSampleRate == apple.mSampleRate && format.mSampleRate == shape.rate)
+            #expect(format.mFormatID == apple.mFormatID)
+            #expect(format.mFormatFlags == apple.mFormatFlags)
+            #expect(format.mBytesPerPacket == apple.mBytesPerPacket)
+            #expect(format.mFramesPerPacket == apple.mFramesPerPacket)
+            #expect(format.mBytesPerFrame == apple.mBytesPerFrame)
+            #expect(format.mChannelsPerFrame == apple.mChannelsPerFrame && Int(format.mChannelsPerFrame) == shape.channels)
+            #expect(format.mBitsPerChannel == apple.mBitsPerChannel)
+        }
+    }
+
+    @Test(arguments: shapes)
+    func aLaneThatOpensWithSilenceIsFinishedLikeADirectWrite(_ shape: Shape) throws {
+        // What a real meeting looks like: nobody speaks in its first seconds,
+        // and the system lane hears nothing until the call starts. The tests
+        // before only ever wrote a tone from the first sample, so every lane
+        // they finished opened with big frames.
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let silent = Int(shape.rate * 5)
+        let sound = Int(shape.rate * 2) + 333
+        let direct = dir.appendingPathComponent("direct.m4a")
+        do {
+            let file = try openLane(direct, shape)
+            try writeSilence(file, shape, frames: silent)
+            try writeTone(file, shape, frames: sound, from: silent)
+        }
+        let final = dir.appendingPathComponent("system.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        do {
+            let file = try openLane(inFlight, shape)
+            try writeSilence(file, shape, frames: silent)
+            try writeTone(file, shape, frames: sound, from: silent)
+        }
+        let opening = try Data(contentsOf: inFlight).withUnsafeBytes { ADTSFrames.scan($0) }.frames.prefix(32)
+        #expect(opening.allSatisfy { $0.frameLength <= 16 }, "the lane must open with tiny frames")
+
+        let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: Int64(silent + sound))
+
+        guard case .finished(_, let frames) = outcome else {
+            Issue.record("expected the lane finished, got \(outcome)")
+            return
+        }
+        #expect(frames == Int64(silent + sound))
+        #expect(try samples(final) == samples(direct))
+        #expect(!FileManager.default.fileExists(atPath: inFlight.path))
+    }
+
+    @Test(arguments: shapes)
+    func aLaneOfNothingButSilenceIsFinished(_ shape: Shape) throws {
+        // A microphone muted for the whole meeting, a call with no sound; cut
+        // by a kill (no frame count).
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let frames = Int(shape.rate * 30)
+        let file = try openLane(dir.appendingPathComponent("open.aac"), shape)
+        let cut = try withExtendedLifetime(file) {
+            try writeSilence(file, shape, frames: frames)
+            return try Data(contentsOf: dir.appendingPathComponent("open.aac"))
+        }
+        let final = dir.appendingPathComponent("mic.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        try cut.write(to: inFlight)
+
+        let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil)
+
+        guard case .finished(_, let kept) = outcome else {
+            Issue.record("expected the lane finished, got \(outcome)")
+            return
+        }
+        // Every frame on the disk but the last (a cut lane's), priming trimmed.
+        // (The writer still held some: tiny frames fill its buffer slowly.)
+        let onDisk = Int64(cut.withUnsafeBytes { ADTSFrames.scan($0) }.frames.count)
+        #expect(kept == (onDisk - 1) * 1024 - CaptureLaneFile.encoderPrimingFrames)
+        #expect(kept > 0 && kept <= Int64(frames))
+        let decoded = try samples(final)
+        #expect(decoded.count == Int(kept))
+        #expect(decoded.allSatisfy { $0 == 0 })
+    }
+
+    @Test(arguments: [1, 2, 3])
+    func aLaneOfOnlyAFewFramesIsFinished(_ count: Int) throws {
+        // A recording stopped (or killed) a moment after it started. The
+        // encoder's priming (2,112 frames) fills the first two packets: one or
+        // two frames finish to a file with no audible frame, three to 960.
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shape = Self.shapes[0]
+        let whole = try cutWhileOpen(shape, url: dir.appendingPathComponent("open.aac"), frames: 48_000)
+        let frames = whole.withUnsafeBytes { ADTSFrames.scan($0) }.frames
+        let final = dir.appendingPathComponent("mic.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        try whole.prefix(frames[count - 1].offset + frames[count - 1].frameLength).write(to: inFlight)
+
+        let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil)
+
+        guard case .finished(let packets, let kept) = outcome else {
+            Issue.record("expected the lane finished, got \(outcome)")
+            return
+        }
+        #expect(packets == Int64(count))
+        #expect(kept == max(0, Int64(count) * 1024 - CaptureLaneFile.encoderPrimingFrames))
+        #expect(try AVAudioFile(forReading: final).length == kept)
+        #expect(!FileManager.default.fileExists(atPath: inFlight.path))
+    }
+
     // MARK: - Damage in the middle
 
     /// A minute-long lane with `zeros` bytes overwritten by zeros at its

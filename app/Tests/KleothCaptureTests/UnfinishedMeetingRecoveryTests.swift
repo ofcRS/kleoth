@@ -291,11 +291,149 @@ import Testing
         #expect(try Data(contentsOf: folder.url("meeting.m4a")) == combined)
     }
 
-    private func handOff(_ report: UnfinishedMeetingRecovery.Report, hasTranscript: Bool) -> UnfinishedMeeting.HandOff {
+    private func handOff(
+        _ report: UnfinishedMeetingRecovery.Report, hasTranscript: Bool, before: Set<UnfinishedMeeting.HandOff> = []
+    ) -> UnfinishedMeeting.HandOff {
         UnfinishedMeeting.handOff(
             markerFound: report.markerFound, wroteMetadata: report.wroteMetadata, finishedLanes: report.finishedLanes,
-            autoTranscribe: true, handedOffBefore: false, hasTranscript: hasTranscript
+            lanesLeftUnfinished: !report.lanesLeftUnfinished.isEmpty, autoTranscribe: true,
+            alreadyHandedOff: { before.contains($0) }, hasTranscript: hasTranscript
         )
+    }
+
+    // MARK: - 0.7.1 (design §10)
+
+    /// A lane as a real meeting's starts: `silent` seconds of digital
+    /// silence (11–13 byte frames), then sound; closed (a normal stop).
+    private func laneOpeningWithSilence(at url: URL, rate: Double, channels: Int, silent: Double, sound: Double) throws {
+        let file = channels == 1
+            ? try openMic(url)
+            : try openSystem(url)
+        let format = file.processingFormat
+        let silentFrames = Int(rate * silent)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        var written = 0
+        let total = silentFrames + Int(rate * sound)
+        while written < total {
+            let count = min(4096, total - written)
+            buffer.frameLength = AVAudioFrameCount(count)
+            let planes = try #require(buffer.floatChannelData)
+            for frame in 0..<count {
+                let index = written + frame
+                let sample = index < silentFrames ? 0 : Float(0.3 * sin(2 * .pi * 250 * Double(index) / rate))
+                if format.isInterleaved {
+                    for channel in 0..<channels { planes[0][frame * channels + channel] = sample }
+                } else {
+                    for channel in 0..<channels { planes[channel][frame] = sample }
+                }
+            }
+            try file.write(from: buffer)
+            written += count
+        }
+    }
+
+    @Test func aFolderThe071PassLeftIsFinishedAndTranscribedAgain() throws {
+        // What 0.7.1 left on a real meeting: the microphone's lane finished,
+        // the system lane (silent at first) not, `meeting.m4a` combined from
+        // the microphone alone, the marker gone, and a transcript of the
+        // microphone alone. The next launch finishes the lane, combines both,
+        // and hands the meeting on again — once.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try laneOpeningWithSilence(at: folder.url("mic.recording.aac"), rate: 16_000, channels: 1, silent: 0, sound: 4)
+        _ = CaptureLaneFile.finish(inFlight: folder.url("mic.recording.aac"), final: folder.url("mic.m4a"), validFrames: nil)
+        try laneOpeningWithSilence(at: folder.url("system.recording.aac"), rate: 48_000, channels: 2, silent: 2, sound: 2)
+        try age(folder.url("system.recording.aac"), by: 3_600)
+        try MeetingAudioRepair.writeCombinedFile(in: folder.dir)
+        let micOnly = try Data(contentsOf: folder.url("meeting.m4a"))
+        try Data(#"{"title": "Weekly sync", "date": "2026-12-07", "participants": [], "consent_acknowledged": true}"#.utf8)
+            .write(to: folder.url("meta.json"))
+        try Data("{}".utf8).write(to: folder.url("transcript.json"))
+        #expect(UnfinishedMeetingRecovery.isCandidate(folder.dir))
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.lanes["system.m4a"]?.isFinished == true)
+        #expect(report.lanesLeftUnfinished.isEmpty)
+        guard case .rebuilt = report.combined else {
+            Issue.record("expected meeting.m4a rebuilt, got \(report.combined)")
+            return
+        }
+        #expect(try Data(contentsOf: folder.url("meeting.m4a")) != micOnly)
+        #expect(abs(try seconds(folder.url("system.m4a")) - 4) < 0.1)
+        // 0.7.1 recorded its (one-lane) hand-off under `.transcribe`.
+        #expect(handOff(report, hasTranscript: true, before: [.transcribe]) == .transcribeAgain)
+        #expect(!UnfinishedMeetingRecovery.isCandidate(folder.dir))
+    }
+
+    @Test func aLaneLeftUnfinishedHoldsTheMeetingBack() throws {
+        // A lane this version cannot finish either: the meeting is not handed
+        // on from the other lane alone; the lane stays for the next launch.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        try Data(repeating: 0, count: 2_048).write(to: folder.url("system.recording.aac"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.lanes["mic.m4a"]?.isFinished == true)
+        #expect(report.lanesLeftUnfinished == ["system.m4a"])
+        #expect(handOff(report, hasTranscript: false) == .none)
+        #expect(UnfinishedMeetingRecovery.isCandidate(folder.dir))
+        #expect(FileManager.default.fileExists(atPath: folder.url("system.recording.aac").path))
+    }
+
+    @Test func aShorterFinishedFileIsKeptAsideNotWrittenOver() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder, micSeconds: 6, systemSeconds: 6)
+        // A `mic.m4a` made from the first part of the lane (a copy taken early).
+        let whole = try Data(contentsOf: folder.url("mic.recording.aac"))
+        let scratch = folder.base.appendingPathComponent("early", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try whole.prefix(whole.count / 3).write(to: scratch.appendingPathComponent("mic.recording.aac"))
+        _ = CaptureLaneFile.finish(
+            inFlight: scratch.appendingPathComponent("mic.recording.aac"), final: folder.url("mic.m4a"), validFrames: nil
+        )
+        let early = try Data(contentsOf: folder.url("mic.m4a"))
+        let earlySeconds = try seconds(folder.url("mic.m4a"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.setAside == ["mic.m4a": "mic.before-recovery.m4a"])
+        #expect(try Data(contentsOf: folder.url("mic.before-recovery.m4a")) == early)
+        #expect(try seconds(folder.url("mic.m4a")) > earlySeconds + 2)
+        #expect(!FileManager.default.fileExists(atPath: folder.url("mic.recording.aac").path))
+    }
+
+    @Test func aFinishedFileThatHoldsTheWholeLaneIsKept() throws {
+        // A finish cut between its rename and its removal of the in-flight
+        // file: both hold the same frames. The `.m4a` stays as it is.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        let copy = try Data(contentsOf: folder.url("mic.recording.aac"))
+        _ = CaptureLaneFile.finish(inFlight: folder.url("mic.recording.aac"), final: folder.url("mic.m4a"), validFrames: nil)
+        try copy.write(to: folder.url("mic.recording.aac"))
+        let finished = try Data(contentsOf: folder.url("mic.m4a"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.discarded == ["mic.m4a"])
+        #expect(report.setAside.isEmpty)
+        #expect(try Data(contentsOf: folder.url("mic.m4a")) == finished)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.m4a", "system.m4a"])
     }
 
     @Test func aKillReportsTheStopItFinished() throws {

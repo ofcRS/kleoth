@@ -2924,10 +2924,22 @@ public final class RecordingController: ObservableObject {
                 guard !report.removedFolder else { return }
                 refreshRepairedRow(dir)
                 let transcribed = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+                if !report.lanesLeftUnfinished.isEmpty {
+                    // Never transcribed from the other lane alone (0.7.1 did):
+                    // the meeting waits, and says why on its row.
+                    log.error("unfinished meetings: \(name, privacy: .public) \(report.lanesLeftUnfinished.joined(separator: ", "), privacy: .public) still unfinished; held until a later launch finishes it")
+                    meetingErrors[key] = Self.audioNotFinishedYetMessage
+                } else if report.finishedLanes, transcribed, meetingErrors[key] == nil {
+                    // Its transcript lacks the lane finished here: said on the
+                    // meeting unless it is transcribed again below.
+                    meetingErrors[key] = Self.transcriptLacksLaneMessage
+                }
                 let handOff = UnfinishedMeeting.handOff(
                     markerFound: report.markerFound, wroteMetadata: report.wroteMetadata,
-                    finishedLanes: report.finishedLanes, autoTranscribe: settings.autoTranscribe,
-                    handedOffBefore: Self.wasHandedOff(key), hasTranscript: transcribed
+                    finishedLanes: report.finishedLanes, lanesLeftUnfinished: !report.lanesLeftUnfinished.isEmpty,
+                    autoTranscribe: settings.autoTranscribe,
+                    alreadyHandedOff: { Self.wasHandedOff(UnfinishedMeeting.handOffRecord(path: key, kind: $0)) },
+                    hasTranscript: transcribed
                 )
                 guard handOff != .none, Self.meetingAudioURL(in: dir) != nil else { return }
                 guard let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }) else {
@@ -2936,7 +2948,7 @@ public final class RecordingController: ObservableObject {
                 }
                 // Recorded BEFORE the hand-off: a quit or a crash in it never
                 // hands the meeting over again at the next launch.
-                Self.recordHandOff(key)
+                Self.recordHandOff(UnfinishedMeeting.handOffRecord(path: key, kind: handOff))
                 if handOff == .transcribeAgain {
                     // Its transcript was made without the lane finished here.
                     log.notice("unfinished meetings: \(name, privacy: .public) transcribed again on device (a lane was finished after its transcript)")
@@ -2985,12 +2997,36 @@ public final class RecordingController: ObservableObject {
 
     /// Remembers the hand-off of the folder at `path`, and forgets folders
     /// that are gone.
-    private static func recordHandOff(_ path: String) {
+    private static func recordHandOff(_ entry: String) {
         let fm = FileManager.default
-        var paths = (UserDefaults.standard.stringArray(forKey: unfinishedHandOffKey) ?? []).filter { fm.fileExists(atPath: $0) }
-        if !paths.contains(path) { paths.append(path) }
-        UserDefaults.standard.set(paths, forKey: unfinishedHandOffKey)
+        // An entry is a folder path, or one with a kind after `#` (`handOffRecord`).
+        var entries = (UserDefaults.standard.stringArray(forKey: unfinishedHandOffKey) ?? []).filter {
+            fm.fileExists(atPath: String($0.split(separator: "#", maxSplits: 1).first ?? ""))
+        }
+        if !entries.contains(entry) { entries.append(entry) }
+        UserDefaults.standard.set(entries, forKey: unfinishedHandOffKey)
     }
+
+    /// A lane's in-flight file is still in the meeting folder (it could not
+    /// be finished, or the pass has not reached it): its audio is not in
+    /// `mic.m4a`/`system.m4a` yet.
+    nonisolated static func hasUnfinishedLane(_ dir: URL) -> Bool {
+        UnfinishedMeeting.laneFileNames.contains { name in
+            let url = CaptureLaneFile.inFlightURL(forLane: dir.appendingPathComponent(name))
+            let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            return size > 0
+        }
+    }
+
+    /// The meeting's message while a lane is left unfinished: never "No audio
+    /// found" (0.7.1 said that), never a transcript of the other lane alone.
+    static let audioNotFinishedYetMessage =
+        "This meeting's audio could not be finished yet. It is kept in the meeting folder, and Kleoth tries again the next time it opens."
+
+    /// The meeting's note when a lane was finished after its transcript was
+    /// made (0.7.1 transcribed such meetings from one lane).
+    static let transcriptLacksLaneMessage =
+        "Part of this meeting's audio was finished after its transcript was made. Transcribe it again to include it."
 
     /// Before a Transcribe on `meeting`: a leftover of a stop that never
     /// finished (a quit, a crash) which the launch pass has not reached gets
@@ -3033,9 +3069,15 @@ public final class RecordingController: ObservableObject {
                 loadRecentMeetings()
                 return false
             }
+            refreshRepairedRow(dir)
+            guard report.lanesLeftUnfinished.isEmpty else {
+                // Not from the other lane alone: the meeting waits for it.
+                reportMeetingError(Self.audioNotFinishedYetMessage, in: dir)
+                return false
+            }
             // Transcribed now, by hand: the pass never hands it on again.
             Self.recordHandOff(key)
-            refreshRepairedRow(dir)
+            Self.recordHandOff(UnfinishedMeeting.handOffRecord(path: key, kind: .transcribeAgain))
             return true
         }
     }
@@ -3055,7 +3097,14 @@ public final class RecordingController: ObservableObject {
     /// returns false.
     private func checkAudioToTranscribe(_ meeting: RecentMeeting) async -> Bool {
         let dir = meeting.directory
-        let interrupted = await Task.detached(priority: .userInitiated) { Self.isInterruptedBefore071(dir) }.value
+        let (unfinished, interrupted) = await Task.detached(priority: .userInitiated) {
+            (Self.hasUnfinishedLane(dir), Self.isInterruptedBefore071(dir))
+        }.value
+        if unfinished {
+            // Held: a transcript of the other lane alone would miss a side.
+            reportMeetingError(Self.audioNotFinishedYetMessage, in: dir)
+            return false
+        }
         if interrupted {
             reportMeetingError(UnfinishedMeeting.interruptedBefore071Message, in: dir)
             return false

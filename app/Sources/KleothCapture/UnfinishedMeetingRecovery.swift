@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import KleothCore
 
@@ -45,9 +46,22 @@ public enum UnfinishedMeetingRecovery {
         public var markerRemoved: Bool
         /// The folder held nothing but the marker and empty lanes: removed.
         public var removedFolder: Bool
+        /// A shorter `.m4a` kept aside before a longer in-flight lane was
+        /// finished over its name: lane → the name it is kept under.
+        public var setAside: [String: String] = [:]
 
         /// A lane's `.m4a` was written here.
         public var finishedLanes: Bool { lanes.values.contains(where: \.isFinished) }
+
+        /// Lanes whose in-flight file is still there, unfinished: the meeting
+        /// waits for them (no hand-off; Transcribe says so), and the next
+        /// launch tries again.
+        public var lanesLeftUnfinished: [String] {
+            lanes.compactMap { name, outcome in
+                if case .unreadable = outcome { return name }
+                return nil
+            }.sorted()
+        }
     }
 
     public enum Result: Sendable, Equatable {
@@ -133,9 +147,32 @@ public enum UnfinishedMeetingRecovery {
         }
         for name in plan.finish {
             let final = dir.appendingPathComponent(name)
-            report.lanes[name] = CaptureLaneFile.finish(
+            // A shorter `.m4a` under the lane's name is kept aside first (a
+            // hard link, else a copy: the finish then renames over the name),
+            // and the aside name goes again if the finish fails.
+            var aside: URL?
+            if plan.setAsideFinal.contains(name) {
+                let taken = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+                let url = dir.appendingPathComponent(UnfinishedMeeting.setAsideFileName(forLane: name, taken: taken))
+                if link(final.path, url.path) == 0 || (try? fm.copyItem(at: final, to: url)) != nil {
+                    aside = url
+                } else {
+                    // Not kept: not written over either. The next launch tries again.
+                    report.lanes[name] = .unreadable("the shorter \(name) could not be kept aside")
+                    continue
+                }
+            }
+            let outcome = CaptureLaneFile.finish(
                 inFlight: CaptureLaneFile.inFlightURL(forLane: final), final: final, validFrames: nil
             )
+            report.lanes[name] = outcome
+            if let aside {
+                if outcome.isFinished {
+                    report.setAside[name] = aside.lastPathComponent
+                } else {
+                    try? fm.removeItem(at: aside)
+                }
+            }
         }
         if plan.writeMetadata {
             let metadata = UnfinishedMeeting.metadata(folderName: dir.lastPathComponent, fallback: now)
@@ -179,12 +216,22 @@ public enum UnfinishedMeetingRecovery {
         let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
         let attributes = try? FileManager.default.attributesOfItem(atPath: inFlight.path)
         let finalAttributes = try? FileManager.default.attributesOfItem(atPath: final.path)
+        let finalReadable = Recorder.holdsAudio(final)
+        // Both there: which holds more decides (`UnfinishedMeeting.Lane.finalHoldsInFlight`).
+        var finalFrames: Int64?
+        var inFlightFrames: Int64?
+        if finalReadable, attributes != nil {
+            finalFrames = (try? AVAudioFile(forReading: final))?.length
+            inFlightFrames = CaptureLaneFile.audioFrames(inFlight: inFlight)
+        }
         return UnfinishedMeeting.Lane(
             fileName: name,
             inFlightBytes: (attributes?[.size] as? NSNumber)?.int64Value,
             inFlightModified: attributes?[.modificationDate] as? Date,
             finalBytes: (finalAttributes?[.size] as? NSNumber)?.int64Value,
-            finalReadable: Recorder.holdsAudio(final)
+            finalReadable: finalReadable,
+            finalFrames: finalFrames,
+            inFlightFrames: inFlightFrames
         )
     }
 
