@@ -1369,7 +1369,7 @@ public final class RecordingController: ObservableObject {
                     context.fill(from: calendar)
                     self.writeMetadata(
                         MeetingMetadata(
-                            title: calendar.title ?? placeholder,
+                            title: calendar.title,
                             date: Self.dayString(ending.startedAt),
                             startedAt: Self.isoDateTime(ending.startedAt),
                             participants: calendar.participants,
@@ -2802,10 +2802,13 @@ public final class RecordingController: ObservableObject {
                 log.notice("unfinished meetings: \(name, privacy: .public) finished (meta.json written: \(report.wroteMetadata, privacy: .public))")
                 refreshRepairedRow(dir)
                 let transcribed = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
-                if report.finishedAStop, settings.autoTranscribe, !transcribed,
-                   let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }) {
-                    log.notice("unfinished meetings: \(name, privacy: .public) queued for transcription (auto-transcribe)")
-                    await transcribeSaved(meeting)
+                if report.finishedAStop, settings.autoTranscribe, !transcribed {
+                    if let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }) {
+                        log.notice("unfinished meetings: \(name, privacy: .public) queued for transcription (auto-transcribe)")
+                        await transcribeSaved(meeting)
+                    } else {
+                        log.error("unfinished meetings: \(name, privacy: .public) not in the list; left Untranscribed")
+                    }
                 }
                 return
             }
