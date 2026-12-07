@@ -50,9 +50,17 @@ public enum CaptureLaneFile {
         /// removed, and no `.m4a` written — every reader treats a missing
         /// lane as the header-only one a failed capture used to leave.
         case empty
-        /// The in-flight file could not be read as AAC: KEPT, never deleted
-        /// (a later version may read what this one cannot); no `.m4a`.
+        /// The finish failed in a way a later try may not (a read or write
+        /// error, no space, the shorter `.m4a` could not be kept aside): the
+        /// in-flight file is KEPT under its name, no `.m4a`, and the meeting
+        /// waits for it (the next launch tries again).
         case unreadable(String)
+        /// The in-flight file can never be read as this lane's AAC (no whole
+        /// frame in it, or not AAC-LC): no retry would change that. Renamed to
+        /// `keptAs` (`mic.recording.damaged.aac`), a name the pass never comes
+        /// back to and no Transcribe waits for; no `.m4a`. The meeting goes on
+        /// with the other lane and says which side is missing.
+        case unusable(String, keptAs: String)
         /// No in-flight file.
         case missing
 
@@ -60,7 +68,7 @@ public enum CaptureLaneFile {
         public var isFinished: Bool {
             switch self {
             case .finished, .finishedWithLoss: return true
-            case .empty, .unreadable, .missing: return false
+            case .empty, .unreadable, .unusable, .missing: return false
             }
         }
     }
@@ -83,6 +91,16 @@ public enum CaptureLaneFile {
             case let .status(call, status): return "\(call) failed (\(status))"
             case .notAAC: return "not an AAC stream"
             case .noPackets: return "no AAC frame in the file"
+            }
+        }
+
+        /// What the file's own bytes decide (no whole frame, not AAC-LC): no
+        /// later try reads it. A Core Audio status (a write, no space, a
+        /// folder it cannot write in) may pass.
+        var isPermanent: Bool {
+            switch self {
+            case .notAAC, .noPackets: return true
+            case .status: return false
             }
         }
     }
@@ -149,8 +167,31 @@ public enum CaptureLaneFile {
             return .finished(packets: copied.packets, frames: copied.frames)
         } catch {
             try? fm.removeItem(at: temporary)
-            return .unreadable(error.localizedDescription)
+            // What the bytes themselves decide is never retried: the file is
+            // renamed to a name nothing waits for (kept, never deleted), so a
+            // meeting is not held by it at every launch. Anything else may
+            // pass: the lane keeps its name for the next try.
+            guard (error as? LaneFileError)?.isPermanent == true else { return .unreadable(error.localizedDescription) }
+            let taken = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            let name = UnfinishedMeeting.damagedFileName(forLane: final.lastPathComponent, taken: taken)
+            guard rename(inFlight.path, dir.appendingPathComponent(name).path) == 0 else {
+                return .unreadable(error.localizedDescription)
+            }
+            return .unusable(error.localizedDescription, keptAs: name)
         }
+    }
+
+    /// The seconds of audio the in-flight file at `url` holds: its whole
+    /// frames less the encoder's priming, at its header's rate
+    /// (``ADTSFrames``, no decoder). Nil when it cannot be read or holds no
+    /// frame.
+    static func audioSeconds(inFlight url: URL) -> Double? {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        let scan = data.withUnsafeBytes { ADTSFrames.scan($0) }
+        guard let header = scan.first, !scan.frames.isEmpty,
+              Int(header.sampleRateIndex) < adtsSampleRates.count else { return nil }
+        let frames = max(0, Int64(scan.frames.count) * framesPerPacket - encoderPrimingFrames)
+        return Double(frames) / adtsSampleRates[Int(header.sampleRateIndex)]
     }
 
     /// Removes finishes a crash or a kill left behind for the lane `stem`
@@ -176,17 +217,20 @@ public enum CaptureLaneFile {
             let scan = ADTSFrames.scan(bytes)
             var frames = scan.frames
             // A lane cut by a kill may end in a frame whose bytes never all
-            // reached the disk: drop the last one (21–64 ms), unless it is the
-            // only one.
-            if validFrames == nil, frames.count > 1 { frames.removeLast() }
-            guard !frames.isEmpty else { throw LaneFileError.noPackets }
-            var (format, cookie) = try streamFormat(of: bytes, frames: frames)
-            guard format.mFormatID == kAudioFormatMPEG4AAC, Int64(format.mFramesPerPacket) == framesPerPacket,
-                  format.mSampleRate > 0, format.mChannelsPerFrame > 0, !cookie.isEmpty else { throw LaneFileError.notAAC }
+            // reached the disk: drop the last one (21–64 ms), unless the
+            // frames left would hold nothing past the encoder's priming (a
+            // lane of one to three frames keeps them all).
+            if validFrames == nil, Int64(frames.count - 1) * framesPerPacket > encoderPrimingFrames { frames.removeLast() }
+            guard !frames.isEmpty, let header = scan.first else { throw LaneFileError.noPackets }
+            // From the stream's own header, never from Apple's ADTS parser:
+            // that one answers only once it has read enough bytes, and a lane
+            // that opens with silence (11–13 byte frames: every real meeting's
+            // system lane) gave it too few (0.7.1, design §10).
+            var (format, cookie) = try streamDescription(of: header)
 
             var outputID: AudioFileID?
             try check(AudioFileCreateWithURL(destination as CFURL, kAudioFileM4AType, &format, .eraseFile, &outputID), "AudioFileCreateWithURL")
-            guard let output = outputID else { throw LaneFileError.notAAC }
+            guard let output = outputID else { throw LaneFileError.status("AudioFileCreateWithURL", kAudioFileUnspecifiedError) }
             var closed = false
             defer { if !closed { AudioFileClose(output) } }
             try check(AudioFileSetProperty(output, kAudioFilePropertyMagicCookieData, UInt32(cookie.count), cookie), "set cookie")
@@ -217,8 +261,11 @@ public enum CaptureLaneFile {
                 index += batch.count
             }
 
-            let room = copied * framesPerPacket - encoderPrimingFrames
-            guard room > 0 else { throw LaneFileError.noPackets }
+            // A lane of one or two packets is all priming: it finishes to a
+            // file with no audible frame (its length 0), like the lane of a
+            // recording stopped the instant it started.
+            let priming = min(encoderPrimingFrames, copied * framesPerPacket)
+            let room = copied * framesPerPacket - priming
             var total = room
             // The encoder pads only the last packet: a count within it is
             // exact. Never after skipped damage (the count includes what was lost).
@@ -228,7 +275,7 @@ public enum CaptureLaneFile {
             }
             var table = AudioFilePacketTableInfo(
                 mNumberValidFrames: total,
-                mPrimingFrames: Int32(encoderPrimingFrames),
+                mPrimingFrames: Int32(priming),
                 mRemainderFrames: Int32(room - total)
             )
             try check(AudioFileSetProperty(
@@ -241,37 +288,53 @@ public enum CaptureLaneFile {
         }
     }
 
-    /// The stream's format and decoder cookie, from Apple's ADTS parser fed
-    /// the run of whole frames that starts with the first one read (never the
-    /// file's first bytes, which may be the damage).
-    private static func streamFormat(
-        of bytes: UnsafeRawBufferPointer, frames: [ADTSFrames.Frame]
-    ) throws -> (AudioStreamBasicDescription, [UInt8]) {
-        var end = frames[0].offset + frames[0].frameLength
-        for frame in frames.dropFirst().prefix(7) where frame.offset == end {
-            end = frame.offset + frame.frameLength
-        }
-        var streamID: AudioFileStreamID?
-        try check(
-            AudioFileStreamOpen(nil, { _, _, _, _ in }, { _, _, _, _, _ in }, kAudioFileAAC_ADTSType, &streamID),
-            "AudioFileStreamOpen"
+    /// ADTS's sampling frequency index (ISO/IEC 14496-3, 1.6.3.4).
+    static let adtsSampleRates: [Double] = [
+        96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350,
+    ]
+
+    /// The stream's format and decoder cookie, built from an ADTS header's
+    /// fields alone: AAC-LC, its rate and channels, 1,024 frames a packet,
+    /// and the 39-byte MPEG-4 `esds` cookie around its two-byte
+    /// AudioSpecificConfig. Byte for byte what Apple's ADTS parser
+    /// (`AudioFileStream`) gives once it has read enough of the stream (a
+    /// test compares the two at every lane shape): it fills no bit rates and
+    /// a 6,144-byte buffer size, and so does this. Only AAC-LC, the only
+    /// profile the lanes are written in.
+    static func streamDescription(of header: ADTSFrames.Header) throws -> (AudioStreamBasicDescription, [UInt8]) {
+        // ADTS profile 1 = MPEG-4 audio object type 2, AAC-LC.
+        guard header.profile == 1, Int(header.sampleRateIndex) < adtsSampleRates.count,
+              (1...7).contains(header.channelConfiguration) else { throw LaneFileError.notAAC }
+        let channels = header.channelConfiguration == 7 ? 8 : UInt32(header.channelConfiguration)
+        let format = AudioStreamBasicDescription(
+            mSampleRate: adtsSampleRates[Int(header.sampleRateIndex)],
+            mFormatID: kAudioFormatMPEG4AAC,
+            mFormatFlags: 0,
+            mBytesPerPacket: 0,
+            mFramesPerPacket: UInt32(framesPerPacket),
+            mBytesPerFrame: 0,
+            mChannelsPerFrame: channels,
+            mBitsPerChannel: 0,
+            mReserved: 0
         )
-        guard let stream = streamID else { throw LaneFileError.notAAC }
-        defer { AudioFileStreamClose(stream) }
-        let start = frames[0].offset
-        try check(AudioFileStreamParseBytes(
-            stream, UInt32(end - start), bytes.baseAddress!.advanced(by: start), []
-        ), "AudioFileStreamParseBytes")
-        var format = AudioStreamBasicDescription()
-        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        try check(AudioFileStreamGetProperty(stream, kAudioFileStreamProperty_DataFormat, &size, &format), "data format")
-        var cookieSize: UInt32 = 0
-        var writable: DarwinBoolean = false
-        guard AudioFileStreamGetPropertyInfo(stream, kAudioFileStreamProperty_MagicCookieData, &cookieSize, &writable) == noErr,
-              cookieSize > 0 else { throw LaneFileError.notAAC }
-        var cookie = [UInt8](repeating: 0, count: Int(cookieSize))
-        try check(AudioFileStreamGetProperty(stream, kAudioFileStreamProperty_MagicCookieData, &cookieSize, &cookie), "cookie")
-        return (format, Array(cookie.prefix(Int(cookieSize))))
+        // AudioSpecificConfig: object type (5 bits), frequency index (4),
+        // channel configuration (4), three zero bits.
+        let config = (UInt16(header.profile + 1) << 11) | (UInt16(header.sampleRateIndex) << 7)
+            | (UInt16(header.channelConfiguration) << 3)
+        let cookie: [UInt8] = [
+            0x03, 0x80, 0x80, 0x80, 0x22,       // ES_Descriptor, 34 bytes
+            0x00, 0x00, 0x00,                   // ES_ID 0, no flags
+            0x04, 0x80, 0x80, 0x80, 0x14,       // DecoderConfigDescriptor, 20 bytes
+            0x40,                               // MPEG-4 audio
+            0x14,                               // audio stream
+            0x00, 0x18, 0x00,                   // buffer size 6,144
+            0x00, 0x00, 0x00, 0x00,             // max bit rate (not given)
+            0x00, 0x00, 0x00, 0x00,             // average bit rate (not given)
+            0x05, 0x80, 0x80, 0x80, 0x02,       // DecoderSpecificInfo, 2 bytes
+            UInt8(config >> 8), UInt8(config & 0xFF),
+            0x06, 0x80, 0x80, 0x80, 0x01, 0x02, // SLConfigDescriptor, predefined 2
+        ]
+        return (format, cookie)
     }
 
     private static func check(_ status: OSStatus, _ call: String) throws {

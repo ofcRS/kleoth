@@ -8,13 +8,14 @@ import Testing
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func lane(
-        _ name: String, inFlightBytes: Int64? = nil, modifiedAgo: TimeInterval = 3_600, finalReadable: Bool = false
+        _ name: String, inFlightBytes: Int64? = nil, modifiedAgo: TimeInterval = 3_600, finalReadable: Bool = false,
+        finalSeconds: Double? = nil, inFlightSeconds: Double? = nil
     ) -> UnfinishedMeeting.Lane {
         UnfinishedMeeting.Lane(
             fileName: name,
             inFlightBytes: inFlightBytes,
             inFlightModified: inFlightBytes == nil ? nil : now.addingTimeInterval(-modifiedAgo),
-            finalReadable: finalReadable
+            finalReadable: finalReadable, finalSeconds: finalSeconds, inFlightSeconds: inFlightSeconds
         )
     }
 
@@ -179,7 +180,7 @@ import Testing
         // Killed between the rename of `mic.m4a` and the removal of its
         // in-flight file: the finished lane is kept as it is.
         let verdict = UnfinishedMeeting.assess(
-            snapshot(lanes: [lane("mic.m4a", inFlightBytes: 12_000, finalReadable: true),
+            snapshot(lanes: [lane("mic.m4a", inFlightBytes: 12_000, finalReadable: true, finalSeconds: 3.0, inFlightSeconds: 3.0),
                              lane("system.m4a", inFlightBytes: 40_000)]),
             now: now
         )
@@ -393,30 +394,106 @@ import Testing
 
     // MARK: - The hand-off
 
+    private func handOff(
+        marker: Bool = false, meta: Bool = false, finished: Bool = false, leftUnfinished: Bool = false,
+        auto: Bool = true, before: Set<UnfinishedMeeting.HandOff> = [], transcript: Bool = false
+    ) -> UnfinishedMeeting.HandOff {
+        UnfinishedMeeting.handOff(
+            markerFound: marker, wroteMetadata: meta, finishedLanes: finished, lanesLeftUnfinished: leftUnfinished,
+            autoTranscribe: auto, alreadyHandedOff: { before.contains($0) }, hasTranscript: transcript
+        )
+    }
+
     @Test func aRecoveredMeetingIsHandedToTranscriptionAtMostOnce() {
-        typealias U = UnfinishedMeeting
         // What a stop never got to, with auto-transcribe on: queued.
-        #expect(U.handOff(markerFound: true, wroteMetadata: false, finishedLanes: false, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: false) == .transcribe)
-        #expect(U.handOff(markerFound: false, wroteMetadata: true, finishedLanes: false, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: false) == .transcribe)
-        #expect(U.handOff(markerFound: false, wroteMetadata: false, finishedLanes: true, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: false) == .transcribe)
+        #expect(handOff(marker: true) == .transcribe)
+        #expect(handOff(meta: true) == .transcribe)
+        #expect(handOff(finished: true) == .transcribe)
         // Never twice, whatever the folder still looks like.
-        #expect(U.handOff(markerFound: true, wroteMetadata: true, finishedLanes: true, autoTranscribe: true,
-                          handedOffBefore: true, hasTranscript: false) == .none)
+        #expect(handOff(marker: true, meta: true, finished: true, before: [.transcribe, .transcribeAgain]) == .none)
         // Auto-transcribe off: it lists as Untranscribed.
-        #expect(U.handOff(markerFound: true, wroteMetadata: true, finishedLanes: true, autoTranscribe: false,
-                          handedOffBefore: false, hasTranscript: false) == .none)
+        #expect(handOff(marker: true, meta: true, finished: true, auto: false) == .none)
         // A transcript made before a lane was finished here: again, once.
-        #expect(U.handOff(markerFound: false, wroteMetadata: false, finishedLanes: true, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: true) == .transcribeAgain)
+        #expect(handOff(finished: true, transcript: true) == .transcribeAgain)
+        #expect(handOff(finished: true, before: [.transcribeAgain], transcript: true) == .none)
         // A transcript and nothing finished here: left alone.
-        #expect(U.handOff(markerFound: true, wroteMetadata: false, finishedLanes: false, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: true) == .none)
+        #expect(handOff(marker: true, transcript: true) == .none)
         // Nothing done here (a lane already finished, a stray in-flight copy).
-        #expect(U.handOff(markerFound: false, wroteMetadata: false, finishedLanes: false, autoTranscribe: true,
-                          handedOffBefore: false, hasTranscript: false) == .none)
+        #expect(handOff() == .none)
+    }
+
+    @Test func aMeetingWithALaneLeftUnfinishedIsNotTranscribedFromTheOtherAlone() {
+        // 0.7.1: the system lane could not be finished, the pass handed the
+        // meeting on anyway, and it was transcribed from the microphone alone.
+        #expect(handOff(marker: true, leftUnfinished: true) == .none)
+        #expect(handOff(marker: true, finished: true, leftUnfinished: true) == .none)
+        #expect(handOff(finished: true, leftUnfinished: true, transcript: true) == .none)
+        // A later launch finishes it: the meeting is handed on then, and a
+        // transcript 0.7.1 made from one lane is made again — its record is
+        // the first kind's, not this one's.
+        #expect(handOff(finished: true, before: [.transcribe], transcript: true) == .transcribeAgain)
+        #expect(UnfinishedMeeting.handOffRecord(path: "/m/meeting-1", kind: .transcribe) == "/m/meeting-1")
+        #expect(UnfinishedMeeting.handOffRecord(path: "/m/meeting-1", kind: .transcribeAgain) == "/m/meeting-1#again")
+    }
+
+    @Test func aHandOffWhoseTranscriptNeverCameGetsOneMoreOnceALaneIsFinished() {
+        // 0.7.1 handed the meeting on (recorded) and no transcript came of it
+        // (a failure, a quit): a lane finished here now gives it one more,
+        // under the second record.
+        #expect(handOff(finished: true, before: [.transcribe]) == .transcribeAgain)
+        #expect(handOff(finished: true, before: [.transcribe, .transcribeAgain]) == .none)
+        // Nothing finished here: still never twice (a hand-off that crashes
+        // never loops).
+        #expect(handOff(marker: true, meta: true, before: [.transcribe]) == .none)
+    }
+
+    @Test func aHandOffRecordKeepsAPathThatHoldsAHash() {
+        typealias U = UnfinishedMeeting
+        #expect(U.handOffRecordPath("/Users/a/Kleoth #2/meeting-1") == "/Users/a/Kleoth #2/meeting-1")
+        #expect(U.handOffRecordPath("/Users/a/Kleoth #2/meeting-1#again") == "/Users/a/Kleoth #2/meeting-1")
+        #expect(U.handOffRecordPath(U.handOffRecord(path: "/m/a#b", kind: .transcribeAgain)) == "/m/a#b")
+        #expect(U.handOffRecordPath("/m/meeting-1") == "/m/meeting-1")
+    }
+
+    @Test func aFinishedFileBesideTheInFlightLaneIsKeptWhenItHoldsAllOfIt() {
+        // Both `mic.m4a` and `mic.recording.aac`: a finish cut between its
+        // rename and its removal of the in-flight file (the same frames), or
+        // an `.m4a` someone made from a copy. The longer one is the lane.
+        func plan(final: Double?, inFlight: Double?, readable: Bool = true) -> UnfinishedMeeting.Plan? {
+            let lane = UnfinishedMeeting.Lane(
+                fileName: "mic.m4a", inFlightBytes: 40_000, inFlightModified: Date().addingTimeInterval(-7_200),
+                finalBytes: readable ? 39_000 : 600, finalReadable: readable, finalSeconds: final, inFlightSeconds: inFlight
+            )
+            guard case .recover(let plan) = UnfinishedMeeting.assess(snapshot(lanes: [lane], hasMetadata: true), now: Date())
+            else { return nil }
+            return plan
+        }
+        // The same audio (the cut lane's finish drops its last frame, 64 ms
+        // at 16 kHz): the `.m4a` stays, the copy goes.
+        let same = plan(final: 62.5 - 0.064, inFlight: 62.5)
+        #expect(same?.discardInFlight == ["mic.m4a"])
+        #expect(same?.finish == [])
+        #expect(same?.keepInFlightAside == [])
+        // Not measured (either one): neither is deleted; the `.m4a` stays the lane.
+        for (final, inFlight) in [(nil, nil), (30.0, nil), (nil, 30.0)] as [(Double?, Double?)] {
+            let unmeasured = plan(final: final, inFlight: inFlight)
+            #expect(unmeasured?.keepInFlightAside == ["mic.m4a"])
+            #expect(unmeasured?.discardInFlight == [])
+            #expect(unmeasured?.finish == [])
+        }
+        // A shorter `.m4a`: the in-flight file is finished, the `.m4a` kept aside.
+        let shorter = plan(final: 25, inFlight: 62.5)
+        #expect(shorter?.finish == ["mic.m4a"])
+        #expect(shorter?.setAsideFinal == ["mic.m4a"])
+        #expect(shorter?.discardInFlight == [])
+        // An `.m4a` that does not read: finished over it, nothing to keep.
+        let broken = plan(final: nil, inFlight: 62.5, readable: false)
+        #expect(broken?.finish == ["mic.m4a"])
+        #expect(broken?.setAsideFinal == [])
+        #expect(UnfinishedMeeting.keptFileName(forLane: "mic.m4a", taken: []) == "mic.recording.kept.aac")
+        #expect(!UnfinishedMeeting.isCandidate(fileNames: ["mic.recording.kept.aac"]))
+        #expect(UnfinishedMeeting.setAsideFileName(forLane: "mic.m4a", taken: []) == "mic.before-recovery.m4a")
+        #expect(UnfinishedMeeting.setAsideFileName(forLane: "mic.m4a", taken: ["mic.before-recovery.m4a"]) == "mic.before-recovery-2.m4a")
     }
 
     @Test func aDamagedLaneIsKeptUnderANameThePassNeverRevisits() {

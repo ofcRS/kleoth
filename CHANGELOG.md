@@ -6,6 +6,14 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-07
+
+### Fixed
+
+- **A meeting that starts in silence is saved again.** In 0.7.1, a side of a meeting whose first moments were silent (almost always the other side, before anyone speaks; or a muted microphone) could not be turned into its `.m4a` when the meeting stopped, nor when Kleoth opened again: the meeting was left with `system.recording.aac` or `mic.recording.aac` in its folder and History said "No audio found … to transcribe". The audio was never lost. Now these files are finished whatever they start with, and the next time Kleoth opens it finishes the meetings 0.7.1 left this way, combines both sides into `meeting.m4a` and, with auto-transcribe on, transcribes them.
+- **A meeting with one side not finished yet is no longer transcribed from the other side alone.** 0.7.1 could transcribe such a meeting from the microphone only, with nothing to say that the other side was missing. Now, when finishing a side failed in a way that may pass (a disk error, a full disk), the meeting waits: Transcribe says "This meeting's audio could not be finished yet. It is kept in the meeting folder, and Kleoth tries again the next time it opens." A side whose file can never be read (no audio in it, or not in the format Kleoth records) holds nothing back: it is kept as `system.recording.damaged.aac` (or `mic.…`), the meeting goes on with the other side, and it says which side is missing ("The other side's audio could not be read; it is kept in the meeting folder as …"). A meeting 0.7.1 transcribed from one side is transcribed again on this Mac once its other side is finished (with auto-transcribe on), or says that part of its audio was finished after its transcript, so you can transcribe it again; one whose transcription in 0.7.1 never finished is tried once more then. Transcribing by hand is never held back by any of this.
+- If a meeting's folder holds both a finished `mic.m4a` and the `mic.recording.aac` it came from, Kleoth keeps the one with more audio, in seconds: a shorter `mic.m4a` is kept beside it as `mic.before-recovery.m4a`, never written over. If it cannot tell which is longer, it deletes neither: `mic.m4a` stays, and the other is kept as `mic.recording.kept.aac`.
+
 ## [0.7.1] — 2026-12-07
 
 ### Fixed
