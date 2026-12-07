@@ -411,6 +411,41 @@ import Testing
         #expect(peak > 0.05)
     }
 
+    @Test func aMarkerOnAVolumeWithoutLocksGoesOnceTheLanesAreQuiet() throws {
+        // `flock` fails with ENOTSUP (some network and FAT volumes): the
+        // marker proves nothing either way. Fresh lanes wait; quiet ones are
+        // finished and the marker is removed without its lock, so it never
+        // brings the folder back (or hands it on) at every launch.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        try marker(in: folder)
+        let noLocks: (Int32) -> Int32 = { _ in errno = ENOTSUP; return -1 }
+        let look = { recoverWithoutLocks(folder, lock: noLocks) }
+
+        #expect(look() == .beingRecorded)
+        #expect(try folder.names() == [".recording", "mic.recording.aac", "system.recording.aac"])
+
+        for name in ["mic.recording.aac", "system.recording.aac", UnfinishedMeeting.markerFileName] {
+            try age(folder.url(name), by: UnfinishedMeeting.liveWriteWindow + 5)
+        }
+        guard case .recovered(let report) = look() else {
+            Issue.record("quiet lanes on a volume without locks must be recovered")
+            return
+        }
+        #expect(report.markerFound)
+        #expect(report.markerRemoved)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.m4a", "system.m4a"])
+        #expect(look() == .notUnfinished)
+    }
+
+    private func recoverWithoutLocks(_ folder: Folder, lock: @escaping (Int32) -> Int32) -> UnfinishedMeetingRecovery.Result {
+        UnfinishedMeetingRecovery.recover(
+            folder.dir, now: Date(), thisHost: UnfinishedMeeting.currentHostID,
+            combine: MeetingAudioRepair.writeCombinedFile(in:), beforeLock: {}, lock: lock
+        )
+    }
+
     @Test func aFolderWithNothingButTheMarkerAndEmptyLanesIsRemoved() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }

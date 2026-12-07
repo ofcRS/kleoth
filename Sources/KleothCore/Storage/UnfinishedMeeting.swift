@@ -456,8 +456,12 @@ public final class UnfinishedMeetingMarker: @unchecked Sendable {
     }
 
     /// `beforeLock` runs between opening the marker and locking it (tests:
-    /// a stop finishing in that instant).
-    public static func look(in directory: URL, thisHost: String?, beforeLock: () -> Void) -> Look {
+    /// a stop finishing in that instant); `lock` is `flock(fd, LOCK_EX |
+    /// LOCK_NB)` (tests: a volume without locks).
+    public static func look(
+        in directory: URL, thisHost: String?, beforeLock: () -> Void,
+        lock: (Int32) -> Int32 = { flock($0, LOCK_EX | LOCK_NB) }
+    ) -> Look {
         let url = directory.appendingPathComponent(UnfinishedMeeting.markerFileName)
         for _ in 0..<4 {
             let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
@@ -465,7 +469,7 @@ public final class UnfinishedMeetingMarker: @unchecked Sendable {
                 if errno == ENOENT {
                     // Names no Mac: a pass that dies holding it proves nothing
                     // about the lanes, which are then judged by their age.
-                    if let own = begin(in: directory, host: nil) {
+                    if let own = begin(in: directory, host: nil, lock: lock) {
                         return Look(marker: .absent, lock: .acquired, handle: own, madeByPass: true)
                     }
                     if errno == EEXIST { continue }   // one appeared meanwhile: look again
@@ -477,8 +481,8 @@ public final class UnfinishedMeetingMarker: @unchecked Sendable {
                 return Look(marker: .present(owner: .unknown, modified: modified), lock: .unavailable, handle: nil, madeByPass: false)
             }
             beforeLock()
-            var status = flock(fd, LOCK_EX | LOCK_NB)
-            while status != 0, errno == EINTR { status = flock(fd, LOCK_EX | LOCK_NB) }
+            var status = lock(fd)
+            while status != 0, errno == EINTR { status = lock(fd) }
             let lockError = status == 0 ? 0 : errno
             var opened = stat()
             var named = stat()
@@ -495,16 +499,16 @@ public final class UnfinishedMeetingMarker: @unchecked Sendable {
             }
             let owner = UnfinishedMeeting.owner(ofMarker: Self.contents(of: fd), thisHost: thisHost)
             let modified = Self.date(opened.st_mtimespec)
-            let lock: UnfinishedMeeting.LockState =
+            let lockState: UnfinishedMeeting.LockState =
                 status == 0 ? .acquired : (lockError == EWOULDBLOCK ? .busy : .unavailable)
-            if lock == .busy {
+            if lockState == .busy {
                 close(fd)
                 return Look(marker: .present(owner: owner, modified: modified), lock: .busy, handle: nil, madeByPass: false)
             }
             let handle = UnfinishedMeetingMarker(
-                url: url, descriptor: fd, locked: lock == .acquired, device: opened.st_dev, inode: opened.st_ino
+                url: url, descriptor: fd, locked: lockState == .acquired, device: opened.st_dev, inode: opened.st_ino
             )
-            return Look(marker: .present(owner: owner, modified: modified), lock: lock, handle: handle, madeByPass: false)
+            return Look(marker: .present(owner: owner, modified: modified), lock: lockState, handle: handle, madeByPass: false)
         }
         return Look(marker: .present(owner: .unknown, modified: nil), lock: .unavailable, handle: nil, madeByPass: false)
     }

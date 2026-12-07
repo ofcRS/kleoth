@@ -76,17 +76,18 @@ public enum UnfinishedMeetingRecovery {
                 combine: MeetingAudioRepair.writeCombinedFile(in:), beforeLock: {})
     }
 
-    /// The same, with this Mac's id, the combine and the instant between the
-    /// marker's open and its lock injectable (tests).
+    /// The same, with this Mac's id, the combine, the instant between the
+    /// marker's open and its lock, and the lock itself injectable (tests).
     static func recover(
-        _ dir: URL, now: Date, thisHost: String?, combine: (URL) throws -> Double, beforeLock: () -> Void
+        _ dir: URL, now: Date, thisHost: String?, combine: (URL) throws -> Double, beforeLock: () -> Void,
+        lock: (Int32) -> Int32 = { flock($0, LOCK_EX | LOCK_NB) }
     ) -> Result {
         let fm = FileManager.default
         guard isCandidate(dir) else { return .notUnfinished }
 
         // The lock first, then the look: what the folder holds is read under
         // it, so a stop that finished meanwhile is seen as finished.
-        let look = UnfinishedMeetingMarker.look(in: dir, thisHost: thisHost, beforeLock: beforeLock)
+        let look = UnfinishedMeetingMarker.look(in: dir, thisHost: thisHost, beforeLock: beforeLock, lock: lock)
         let handle = look.handle
         defer { handle?.release() }
 
