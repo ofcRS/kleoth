@@ -49,6 +49,10 @@ public enum UnfinishedMeetingRecovery {
         /// A shorter `.m4a` kept aside before a longer in-flight lane was
         /// finished over its name: lane → the name it is kept under.
         public var setAside: [String: String] = [:]
+        /// An in-flight file beside a readable `.m4a` when either could not
+        /// be measured: kept under a name the pass never revisits, the `.m4a`
+        /// left as the lane. Lane → that name.
+        public var keptAside: [String: String] = [:]
 
         /// A lane's `.m4a` was written here.
         public var finishedLanes: Bool { lanes.values.contains(where: \.isFinished) }
@@ -61,6 +65,15 @@ public enum UnfinishedMeetingRecovery {
                 if case .unreadable = outcome { return name }
                 return nil
             }.sorted()
+        }
+
+        /// Lanes that can never be read (`CaptureLaneFile.Outcome.unusable`):
+        /// lane → the name the in-flight file was kept under. The meeting
+        /// goes on without them.
+        public var lanesUnusable: [String: String] {
+            lanes.reduce(into: [:]) { result, entry in
+                if case .unusable(_, let keptAs) = entry.value { result[entry.key] = keptAs }
+            }
         }
     }
 
@@ -79,6 +92,21 @@ public enum UnfinishedMeetingRecovery {
         MeetingAudioRepair.meetingFolders(in: baseDir).filter(isCandidate)
     }
 
+    /// The lanes of `dir` that could never be read: lane → the name their
+    /// in-flight file is kept under (`mic.recording.damaged.aac`), for each
+    /// lane with that file and no `.m4a`. Two `stat`s a lane.
+    public static func unusableLanes(in dir: URL) -> [String: String] {
+        let fm = FileManager.default
+        var lanes: [String: String] = [:]
+        for lane in UnfinishedMeeting.laneFileNames {
+            let damaged = UnfinishedMeeting.damagedFileName(forLane: lane, taken: [])
+            guard fm.fileExists(atPath: dir.appendingPathComponent(damaged).path),
+                  !fm.fileExists(atPath: dir.appendingPathComponent(lane).path) else { continue }
+            lanes[lane] = damaged
+        }
+        return lanes
+    }
+
     /// Whether `dir` holds the marker or an in-flight lane (a listing only).
     public static func isCandidate(_ dir: URL) -> Bool {
         UnfinishedMeeting.isCandidate(fileNames: (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
@@ -94,7 +122,8 @@ public enum UnfinishedMeetingRecovery {
     /// marker's open and its lock, and the lock itself injectable (tests).
     static func recover(
         _ dir: URL, now: Date, thisHost: String?, combine: (URL) throws -> Double, beforeLock: () -> Void,
-        lock: (Int32) -> Int32 = { flock($0, LOCK_EX | LOCK_NB) }
+        lock: (Int32) -> Int32 = { flock($0, LOCK_EX | LOCK_NB) },
+        finish: (URL, URL, Int64?) -> CaptureLaneFile.Outcome = CaptureLaneFile.finish(inFlight:final:validFrames:)
     ) -> Result {
         let fm = FileManager.default
         guard isCandidate(dir) else { return .notUnfinished }
@@ -140,6 +169,17 @@ public enum UnfinishedMeetingRecovery {
             try? fm.removeItem(at: CaptureLaneFile.inFlightURL(forLane: final))
             report.discarded.append(name)
         }
+        // Beside a readable `.m4a` that could not be compared with it: kept
+        // under a name the pass never revisits, never deleted. Not renamed =
+        // left as it is for the next launch.
+        for name in plan.keepInFlightAside {
+            let inFlight = CaptureLaneFile.inFlightURL(forLane: dir.appendingPathComponent(name))
+            let taken = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            let kept = UnfinishedMeeting.keptFileName(forLane: name, taken: taken)
+            if rename(inFlight.path, dir.appendingPathComponent(kept).path) == 0 {
+                report.keptAside[name] = kept
+            }
+        }
         if plan.removeFolder {
             report.removedFolder = removeLeftoverFolder(dir)
             report.markerRemoved = report.removedFolder
@@ -162,9 +202,7 @@ public enum UnfinishedMeetingRecovery {
                     continue
                 }
             }
-            let outcome = CaptureLaneFile.finish(
-                inFlight: CaptureLaneFile.inFlightURL(forLane: final), final: final, validFrames: nil
-            )
+            let outcome = finish(CaptureLaneFile.inFlightURL(forLane: final), final, nil)
             report.lanes[name] = outcome
             if let aside {
                 if outcome.isFinished {
@@ -217,12 +255,14 @@ public enum UnfinishedMeetingRecovery {
         let attributes = try? FileManager.default.attributesOfItem(atPath: inFlight.path)
         let finalAttributes = try? FileManager.default.attributesOfItem(atPath: final.path)
         let finalReadable = Recorder.holdsAudio(final)
-        // Both there: which holds more decides (`UnfinishedMeeting.Lane.finalHoldsInFlight`).
-        var finalFrames: Int64?
-        var inFlightFrames: Int64?
+        // Both there: which holds more SECONDS decides (`UnfinishedMeeting.Lane.besideFinal`).
+        var finalSeconds: Double?
+        var inFlightSeconds: Double?
         if finalReadable, attributes != nil {
-            finalFrames = (try? AVAudioFile(forReading: final))?.length
-            inFlightFrames = CaptureLaneFile.audioFrames(inFlight: inFlight)
+            if let file = try? AVAudioFile(forReading: final), file.processingFormat.sampleRate > 0 {
+                finalSeconds = Double(file.length) / file.processingFormat.sampleRate
+            }
+            inFlightSeconds = CaptureLaneFile.audioSeconds(inFlight: inFlight)
         }
         return UnfinishedMeeting.Lane(
             fileName: name,
@@ -230,8 +270,8 @@ public enum UnfinishedMeetingRecovery {
             inFlightModified: attributes?[.modificationDate] as? Date,
             finalBytes: (finalAttributes?[.size] as? NSNumber)?.int64Value,
             finalReadable: finalReadable,
-            finalFrames: finalFrames,
-            inFlightFrames: inFlightFrames
+            finalSeconds: finalSeconds,
+            inFlightSeconds: inFlightSeconds
         )
     }
 

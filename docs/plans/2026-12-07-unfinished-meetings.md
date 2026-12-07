@@ -434,36 +434,61 @@ Now:
 - Transcribe (all three) refuses with the same message whenever an in-flight lane with bytes is in the folder
   (`RecordingController.hasUnfinishedLane`), before the 0.7.0 check and "No audio found"; a leftover it finishes
   itself and cannot finish says it too.
-- The retry: a lane that could not be finished keeps its in-flight file, so the folder stays a candidate and the
-  next launch tries again (`aLaneLeftUnfinishedHoldsTheMeetingBack`); the folders 0.7.1 left (marker removed, one lane
-  finished, a one-side transcript) finish at the next launch (`aFolderThe071PassLeftIsFinishedAndTranscribedAgain`).
-- The hand-off record: 0.7.1 recorded its one-side hand-off under the folder's path. `.transcribeAgain` now has its
-  own entry (`<path>#again`, `UnfinishedMeeting.handOffRecord`), so that meeting is transcribed again (on device)
-  once its other side is finished, still once. With auto-transcribe off, the meeting says "Part of this meeting's
-  audio was finished after its transcript was made. Transcribe it again to include it." A Transcribe by hand
-  records both entries.
+- Only a failure a later try may not have holds the meeting (`CaptureLaneFile.Outcome.unreadable`: a Core Audio
+  write status, a read or rename error, no space, a folder it cannot write in, the shorter `.m4a` not kept aside).
+  What the file's own bytes decide (`LaneFileError.isPermanent`: `noPackets` = no whole frame, `notAAC` = not
+  AAC-LC) is `.unusable(reason, keptAs:)`: the in-flight file is RENAMED to `mic.recording.damaged.aac` (`-2`…; kept,
+  never deleted; not a candidate, and no Transcribe waits for it), `lanesLeftUnfinished` does not count it, the
+  meeting is combined from and handed on with the other lane, and it says which side is missing: "The other side's
+  audio could not be read; it is kept in the meeting folder as system.recording.damaged.aac." (the microphone and
+  both-sides wordings likewise). That note (`laneNotes`) survives the transcription's fresh start (which clears
+  `meetingErrors`) and is read again from the folder at each list load (`UnfinishedMeetingRecovery.unusableLanes`:
+  the damaged name there and no `<lane>.m4a`; one `stat` a lane when none); a dismiss hides it for the launch. If
+  the rename fails, it stays `.unreadable`. The stop never retries an `.unusable` lane and does not count it as
+  finished later. Tests: `anEmptyLaneIsRemovedAndOneWithNoFrameKeptUnderTheDamagedName`,
+  `aLaneThatIsNotAACLCIsKeptUnderTheDamagedName`, `aFinishThatCannotWriteKeepsTheLaneForAnotherTry` (a read-only
+  folder), `aLaneThatCanNeverBeReadIsKeptAsideAndTheMeetingGoesOn`; red on the first hotfix commit.
+- The retry: a lane whose finish failed in a way that may pass keeps its in-flight file, so the folder stays a
+  candidate and the next launch tries again (`aLaneLeftUnfinishedHoldsTheMeetingBack`: an injected transient
+  failure holds, the next look finishes and hands on); the folders 0.7.1 left (marker removed, one lane finished, a
+  one-side transcript) finish at the next launch (`aFolderThe071PassLeftIsFinishedAndTranscribedAgain`).
+- The hand-off record: 0.7.1 recorded its one-side hand-off under the folder's path. A second hand-off once a lane is
+  finished here has its own entry (`<path>#again`, `UnfinishedMeeting.handOffRecord`; `handOffRecordPath` strips only
+  a trailing `#again`, a folder's own `#` kept), still once. It is `.transcribeAgain` both when that first hand-off
+  made a transcript without the lane (transcribed again on device) and when it made none (a failure, a quit: queued
+  as `.transcribe` is). Nothing finished here = never a second (a hand-off that crashes never loops). With
+  auto-transcribe off, a meeting with a transcript says "Part of this meeting's audio was finished after its
+  transcript was made. Transcribe it again to include it." The record is read by the pass only: a Transcribe by
+  hand is never blocked by it, and records both entries.
 
 ### 10.5 Both `mic.m4a` and `mic.recording.aac`
 
 Before, a readable `.m4a` always won and the in-flight file was deleted. That is right for a finish cut between its
 rename and its removal of the in-flight file (same frames), wrong for an `.m4a` made from part of the lane.
 
-- When both are there, the pass reads the `.m4a`'s length and counts the in-flight file's frames (`ADTSFrames`,
-  less the priming; `CaptureLaneFile.audioFrames(inFlight:)`).
-- `.m4a` ≥ in-flight − 2,048 frames (the dropped last frame and its padding), or the in-flight file holds no frame,
-  or either could not be measured: the `.m4a` stays, the in-flight file goes (as before).
+- When both are there, the pass compares SECONDS, never frames (an `.m4a` made elsewhere may be at another rate): the
+  `.m4a`'s length at its own rate, and the in-flight file's whole frames less the priming at its header's rate
+  (`ADTSFrames`, `CaptureLaneFile.audioSeconds(inFlight:)`; nil when it holds no frame).
+- `.m4a` ≥ in-flight − 0.15 s (`Lane.holdsWholeLaneTolerance`: the dropped last frame and its padding, two packets
+  = 0.128 s at 16 kHz): the `.m4a` stays, the in-flight file goes.
+- Either could not be measured: neither is deleted. The `.m4a` stays the lane, the in-flight file is renamed to
+  `mic.recording.kept.aac` (`-2`…; not a candidate; `Plan.keepInFlightAside`, `Report.keptAside`). A rename that
+  fails leaves it as it is for the next launch.
 - A shorter readable `.m4a`: it is kept aside first as `mic.before-recovery.m4a` (`-2`, `-3`… if taken; a hard link,
   else a copy), then the in-flight lane is finished over the name. If the finish fails, the aside name goes again
   and the `.m4a` is untouched; if it cannot be kept aside, nothing is written over and the next launch tries again.
 - An unreadable `.m4a`: finished over, nothing to keep.
 - Tests: `aFinishedFileBesideTheInFlightLaneIsKeptWhenItHoldsAllOfIt` (the plan's rule),
-  `aShorterFinishedFileIsKeptAsideNotWrittenOver`, `aFinishedFileThatHoldsTheWholeLaneIsKept`.
+  `aShorterFinishedFileIsKeptAsideNotWrittenOver`, `aFinishedFileThatHoldsTheWholeLaneIsKept`,
+  `aShorterFinishedFileAtAnotherRateIsKeptAside` (3 s at 48 kHz = more frames than 6 s at 16 kHz),
+  `anInFlightFileThatCannotBeMeasuredIsKeptAsideBesideTheFinishedOne`; the last two red on the first hotfix commit.
 
 ### 10.6 Verified, and not
 
 - Verified: the red-first lane tests above; the parser equivalence test; the three real lanes (§10.3) on macOS 26;
-  core (1,237), CLI (20) and capture (116) tests; both builds. Mutations (the hold, the separate record, the
-  length rule) turn their tests red.
+  core (1,239), CLI (20) and capture (120) tests; both builds. Mutations (the hold, the separate record, the
+  length rule) turn their tests red. Review round (same day): the transient/permanent split, seconds, the kept
+  in-flight file, the record's `#`, the second hand-off: each red first (core 4 issues; capture 5 tests, 12 issues).
 - Not: the app on the second Mac (macOS 27.2.1) finishing the two left meetings at its next launch; a listening
   check (the lanes were never played or transcribed here); the meeting messages by eye; the `RecordingController`
   parts by build and code read only (no app test target).

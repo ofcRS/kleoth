@@ -138,10 +138,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `.recording` marker (`{"host": 16 hex of SHA-256 of the hardware UUID}`), flock'd by the recording process; the stop
   turns them into the usual files and removes the marker. A folder still holding either is finished by the launch pass
   (`UnfinishedMeetingRecovery`); another Mac's marker is never touched. A lane with damage skipped keeps its source as
-  `<lane>.recording.damaged.aac`; a shorter `.m4a` the pass finished a longer in-flight lane over is kept as
-  `<lane>.before-recovery.m4a`. A lane left unfinished holds the meeting back from transcription (never from one side
-  alone). UserDefaults `dev.kleoth.unfinishedMeetingHandOff` = folders the pass handed to transcription (once each;
-  `<path>#again` = transcribed again once a lane was finished after its transcript).
+  `<lane>.recording.damaged.aac`, and so does a lane that can never be read (no frame, not AAC-LC: `.unusable`, no
+  `<lane>.m4a`; the meeting goes on with the other side and says which is missing); a shorter `.m4a` the pass
+  finished a longer in-flight lane over is kept as `<lane>.before-recovery.m4a`, an in-flight file beside an `.m4a`
+  it could not compare as `<lane>.recording.kept.aac`. Only a finish failure that may pass (I/O, no space) holds the
+  meeting back from transcription (never from one side alone). UserDefaults `dev.kleoth.unfinishedMeetingHandOff` =
+  folders the pass handed to transcription (once each; `<path>#again` = the one more once a lane was finished later).
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),

@@ -511,7 +511,7 @@ import Testing
 
     // MARK: - Nothing to finish
 
-    @Test func anEmptyLaneIsRemovedAndAnUnreadableOneKept() throws {
+    @Test func anEmptyLaneIsRemovedAndOneWithNoFrameKeptUnderTheDamagedName() throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let final = dir.appendingPathComponent("mic.m4a")
@@ -524,14 +524,68 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: inFlight.path))
         #expect(!FileManager.default.fileExists(atPath: final.path))
 
-        // Bytes that are no AAC are never deleted: a later version may read them.
-        try Data(repeating: 0, count: 4_096).write(to: inFlight)
-        guard case .unreadable = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil) else {
-            Issue.record("zeros must read as unreadable")
+        // Bytes with no frame in them: no later try reads them, so they are
+        // kept under a name nothing waits for — never deleted (a later
+        // version may read what this one cannot).
+        let zeros = Data(repeating: 0, count: 4_096)
+        try zeros.write(to: inFlight)
+        guard case .unusable(_, let keptAs) = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil) else {
+            Issue.record("zeros must read as unusable")
             return
         }
-        #expect(FileManager.default.fileExists(atPath: inFlight.path))
+        #expect(keptAs == "mic.recording.damaged.aac")
         #expect(!FileManager.default.fileExists(atPath: final.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["mic.recording.damaged.aac"])
+        #expect(try Data(contentsOf: dir.appendingPathComponent(keptAs)) == zeros)
+    }
+
+    @Test func aLaneThatIsNotAACLCIsKeptUnderTheDamagedName() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shape = Self.shapes[0]
+        let final = dir.appendingPathComponent("mic.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        do {
+            let file = try openLane(inFlight, shape)
+            try writeTone(file, shape, frames: Int(shape.rate * 2))
+        }
+        // The same frames marked AAC Main (profile 0) in every header.
+        var data = try Data(contentsOf: inFlight)
+        let offsets = data.withUnsafeBytes { ADTSFrames.scan($0) }.frames.map(\.offset)
+        #expect(offsets.count > 10)
+        for offset in offsets { data[offset + 2] &= 0x3F }
+        try data.write(to: inFlight)
+
+        guard case .unusable(_, let keptAs) = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil) else {
+            Issue.record("a lane not in AAC-LC must read as unusable")
+            return
+        }
+        #expect(keptAs == "mic.recording.damaged.aac")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == [keptAs])
+        #expect(try Data(contentsOf: dir.appendingPathComponent(keptAs)) == data)
+    }
+
+    @Test func aFinishThatCannotWriteKeepsTheLaneForAnotherTry() throws {
+        // A folder it cannot write in (as a full disk or an I/O error): a
+        // later try may work, so the lane keeps its in-flight name.
+        let dir = try scratch()
+        let shape = Self.shapes[0]
+        let final = dir.appendingPathComponent("mic.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        do {
+            let file = try openLane(inFlight, shape)
+            try writeTone(file, shape, frames: Int(shape.rate * 2))
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        guard case .unreadable = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil) else {
+            Issue.record("a finish that cannot write must leave the lane for another try")
+            return
+        }
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["mic.recording.aac"])
     }
 }

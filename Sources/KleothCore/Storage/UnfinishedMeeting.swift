@@ -63,24 +63,27 @@ public enum UnfinishedMeeting {
     /// bytes: `mic.recording.damaged.aac`, or `…damaged-2.aac` and up when
     /// `taken` already holds that name.
     public static func damagedFileName(forLane laneFileName: String, taken: Set<String>) -> String {
-        let stem = (laneFileName as NSString).deletingPathExtension + damagedSuffix
-        var name = stem + ".aac"
-        var number = 2
-        while taken.contains(name) {
-            name = "\(stem)-\(number).aac"
-            number += 1
-        }
-        return name
+        numbered((laneFileName as NSString).deletingPathExtension + damagedSuffix, ".aac", taken: taken)
     }
 
     /// The name a shorter `mic.m4a` is kept under when the pass finishes a
     /// longer in-flight lane over it: `mic.before-recovery.m4a`, then `-2`…
     public static func setAsideFileName(forLane laneFileName: String, taken: Set<String>) -> String {
-        let stem = (laneFileName as NSString).deletingPathExtension + ".before-recovery"
-        var name = stem + ".m4a"
+        numbered((laneFileName as NSString).deletingPathExtension + ".before-recovery", ".m4a", taken: taken)
+    }
+
+    /// The name an in-flight file is kept under when a readable `.m4a` is
+    /// beside it and either could not be measured: `mic.recording.kept.aac`,
+    /// then `-2`… Not an in-flight name: the pass never comes back to it.
+    public static func keptFileName(forLane laneFileName: String, taken: Set<String>) -> String {
+        numbered((laneFileName as NSString).deletingPathExtension + ".recording.kept", ".aac", taken: taken)
+    }
+
+    private static func numbered(_ stem: String, _ ext: String, taken: Set<String>) -> String {
+        var name = stem + ext
         var number = 2
         while taken.contains(name) {
-            name = "\(stem)-\(number).m4a"
+            name = "\(stem)-\(number)\(ext)"
             number += 1
         }
         return name
@@ -170,35 +173,52 @@ public enum UnfinishedMeeting {
         public var finalBytes: Int64?
         /// The finished `.m4a` is there and opens with audio in it.
         public var finalReadable: Bool
-        /// When BOTH files are there: the audio frames each holds (the
-        /// `.m4a`'s length; the in-flight file's whole frames less the
-        /// encoder's priming). Nil when not read.
-        public var finalFrames: Int64?
-        public var inFlightFrames: Int64?
+        /// When BOTH files are there: the seconds of audio each holds (the
+        /// `.m4a`'s length at its own rate; the in-flight file's whole frames
+        /// less the encoder's priming, at its header's rate). Nil when it
+        /// could not be measured (an in-flight file with no frame in it
+        /// included). Seconds, never frames: an `.m4a` made elsewhere may be
+        /// at another rate.
+        public var finalSeconds: Double?
+        public var inFlightSeconds: Double?
 
         public init(
             fileName: String, inFlightBytes: Int64?, inFlightModified: Date?, finalBytes: Int64? = nil,
-            finalReadable: Bool, finalFrames: Int64? = nil, inFlightFrames: Int64? = nil
+            finalReadable: Bool, finalSeconds: Double? = nil, inFlightSeconds: Double? = nil
         ) {
             self.fileName = fileName
             self.inFlightBytes = inFlightBytes
             self.inFlightModified = inFlightModified
             self.finalBytes = finalBytes
             self.finalReadable = finalReadable
-            self.finalFrames = finalFrames
-            self.inFlightFrames = inFlightFrames
+            self.finalSeconds = finalSeconds
+            self.inFlightSeconds = inFlightSeconds
         }
 
-        /// A readable `.m4a` beside the in-flight file holds all of it (a
-        /// finish cut between its rename and its removal of the in-flight
-        /// file, or a copy someone made): within two packets of it (the last
-        /// frame a cut lane's finish drops, and its padding), or the
-        /// in-flight file holds no frame. Not read = the `.m4a` wins, as
-        /// before.
-        var finalHoldsInFlight: Bool {
-            guard finalReadable else { return false }
-            guard let inFlightFrames, let finalFrames else { return true }
-            return finalFrames >= inFlightFrames - 2 * 1024
+        /// How short an `.m4a` may be and still hold the whole in-flight
+        /// lane: the last frame a cut lane's finish drops, and its padding
+        /// (two packets: 0.128 s at 16 kHz, the slowest lane rate).
+        public static let holdsWholeLaneTolerance: TimeInterval = 0.15
+
+        /// What a readable `.m4a` beside an in-flight file with bytes in it
+        /// comes to.
+        enum BesideFinal: Equatable {
+            /// It holds all of the lane (a finish cut between its rename and
+            /// its removal of the in-flight file, or a whole copy): the
+            /// in-flight file goes.
+            case holdsAll
+            /// Shorter: the in-flight lane is finished over it, kept aside.
+            case shorter
+            /// Either could not be measured: the `.m4a` stays the lane, the
+            /// in-flight file is kept aside — neither is deleted.
+            case unmeasured
+        }
+
+        /// Nil when there is no readable `.m4a` or no in-flight byte.
+        var besideFinal: BesideFinal? {
+            guard finalReadable, (inFlightBytes ?? 0) > 0 else { return nil }
+            guard let finalSeconds, let inFlightSeconds else { return .unmeasured }
+            return finalSeconds >= inFlightSeconds - Self.holdsWholeLaneTolerance ? .holdsAll : .shorter
         }
 
         /// Holds something to keep: a finished lane, or in-flight bytes.
@@ -254,10 +274,14 @@ public enum UnfinishedMeeting {
         /// in-flight file: it is kept aside (``setAsideFileName(forLane:taken:)``)
         /// before the longer one is finished over its name, never deleted.
         public var setAsideFinal: [String]
+        /// Lanes whose readable `.m4a` stays the lane while its in-flight file
+        /// (with bytes in it) is kept under ``keptFileName(forLane:taken:)``:
+        /// either length could not be measured. Nothing deleted.
+        public var keepInFlightAside: [String]
 
         public init(
             finish: [String], discardInFlight: [String], writeMetadata: Bool, rebuildCombined: Bool,
-            removeFolder: Bool = false, setAsideFinal: [String] = []
+            removeFolder: Bool = false, setAsideFinal: [String] = [], keepInFlightAside: [String] = []
         ) {
             self.finish = finish
             self.discardInFlight = discardInFlight
@@ -265,11 +289,13 @@ public enum UnfinishedMeeting {
             self.rebuildCombined = rebuildCombined
             self.removeFolder = removeFolder
             self.setAsideFinal = setAsideFinal
+            self.keepInFlightAside = keepInFlightAside
         }
 
         /// Only the marker is left to remove.
         public var isEmpty: Bool {
-            finish.isEmpty && discardInFlight.isEmpty && !writeMetadata && !rebuildCombined && !removeFolder
+            finish.isEmpty && discardInFlight.isEmpty && keepInFlightAside.isEmpty && !writeMetadata
+                && !rebuildCombined && !removeFolder
         }
     }
 
@@ -314,13 +340,23 @@ public enum UnfinishedMeeting {
         var finish: [String] = []
         var discard: [String] = []
         var setAside: [String] = []
+        var keepAside: [String] = []
         for lane in inFlight {
-            if lane.inFlightBytes == 0 || lane.finalHoldsInFlight {
+            if lane.inFlightBytes == 0 {
                 discard.append(lane.fileName)
-            } else {
-                finish.append(lane.fileName)
+                continue
+            }
+            switch lane.besideFinal {
+            case .holdsAll:
+                discard.append(lane.fileName)
+            case .unmeasured:
+                keepAside.append(lane.fileName)
+            case .shorter:
                 // A shorter `.m4a` someone left: kept, not written over.
-                if lane.finalReadable { setAside.append(lane.fileName) }
+                finish.append(lane.fileName)
+                setAside.append(lane.fileName)
+            case nil:
+                finish.append(lane.fileName)
             }
         }
         let holdsSomething = snapshot.lanes.contains(where: \.holdsBytes)
@@ -337,7 +373,8 @@ public enum UnfinishedMeeting {
             discardInFlight: discard,
             writeMetadata: !snapshot.hasMetadata,
             rebuildCombined: !snapshot.combinedReadable || !finish.isEmpty,
-            setAsideFinal: setAside
+            setAsideFinal: setAside,
+            keepInFlightAside: keepAside
         ))
     }
 
@@ -348,9 +385,11 @@ public enum UnfinishedMeeting {
         case none
         /// Queue it as the stop would have (auto-transcribe on).
         case transcribe
-        /// It has a transcript, made before a lane was finished here (the
-        /// stop could not finish it): transcribe it again, on device, the
-        /// current transcript archived first when it is a cloud one.
+        /// The second and last hand-off, once a lane is finished here after
+        /// the first: it has a transcript made without that lane (transcribe
+        /// it again, on device, the current transcript archived first when it
+        /// is a cloud one), or the first hand-off's transcript never came (a
+        /// failure, a quit: queued as `.transcribe` is).
         case transcribeAgain
     }
 
@@ -369,9 +408,12 @@ public enum UnfinishedMeeting {
         autoTranscribe: Bool, alreadyHandedOff: (HandOff) -> Bool, hasTranscript: Bool
     ) -> HandOff {
         guard autoTranscribe, !lanesLeftUnfinished, markerFound || wroteMetadata || finishedLanes else { return .none }
-        let kind: HandOff = hasTranscript ? (finishedLanes ? .transcribeAgain : .none) : .transcribe
-        guard kind != .none, !alreadyHandedOff(kind) else { return .none }
-        return kind
+        if !hasTranscript, !alreadyHandedOff(.transcribe) { return .transcribe }
+        // A lane finished here after the first hand-off: one more, whether
+        // that one made a transcript without the lane or none at all. Nothing
+        // finished here: never a second (a hand-off that crashes never loops).
+        if finishedLanes, !alreadyHandedOff(.transcribeAgain) { return .transcribeAgain }
+        return .none
     }
 
     /// The hand-off record's entry for `kind` of the meeting folder at `path`
@@ -380,8 +422,16 @@ public enum UnfinishedMeeting {
     /// so a meeting 0.7.1 transcribed from one lane is transcribed again once
     /// the other is finished.
     public static func handOffRecord(path: String, kind: HandOff) -> String {
-        kind == .transcribeAgain ? path + "#again" : path
+        kind == .transcribeAgain ? path + againSuffix : path
     }
+
+    /// The folder path of a hand-off record's entry: only a trailing `#again`
+    /// comes off (a folder's path may hold a `#` of its own).
+    public static func handOffRecordPath(_ entry: String) -> String {
+        entry.hasSuffix(againSuffix) ? String(entry.dropLast(againSuffix.count)) : entry
+    }
+
+    private static let againSuffix = "#again"
 
     // MARK: - Metadata
 

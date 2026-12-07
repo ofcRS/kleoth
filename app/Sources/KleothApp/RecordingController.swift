@@ -171,6 +171,16 @@ public final class RecordingController: ObservableObject {
     /// only, like `processingPaths`.
     @Published public private(set) var meetingErrors: [String: String] = [:]
 
+    /// A side of the meeting that can never be read (its lane kept as
+    /// `<lane>.recording.damaged.aac`, no `.m4a`): shown where `meetingErrors`
+    /// is when that holds nothing, and NOT cleared by a new attempt (the side
+    /// stays missing from every transcript). Set at the stop and by the launch
+    /// pass, read again from the folder at each list load
+    /// (`UnfinishedMeetingRecovery.unusableLanes`); a dismiss hides it for
+    /// this launch.
+    @Published private var laneNotes: [String: String] = [:]
+    private var dismissedLaneNotes: Set<String> = []
+
     /// Whether Kleoth has full calendar access, enabling meetings to be named
     /// from the overlapping calendar event. Opt-in (see `requestCalendarAccess`).
     /// Always false on a demo launch.
@@ -1154,6 +1164,9 @@ public final class RecordingController: ObservableObject {
         // Lanes whose finish failed twice: their audio is kept in the
         // in-flight file, and the next launch finishes them.
         var unfinishedLanes: [String] = []
+        // Lanes that can never be read: kept under the damaged name, and the
+        // meeting goes on with the other side (lane → that name).
+        var unusableLanes: [String: String] = [:]
         do {
             let twoChannel = dir.appendingPathComponent("meeting.m4a")
             let mic = dir.appendingPathComponent(Recorder.micFileName)
@@ -1169,9 +1182,13 @@ public final class RecordingController: ObservableObject {
                 let combined = try? Recorder.combineChannels(
                     micURL: mic, systemURL: system, outputURL: twoChannel
                 )
-                // A microphone lane that is only not finished yet is not lost.
+                // A microphone lane that is only not finished yet is not lost,
+                // and one that cannot be read says so in its own words.
                 let micUnfinished: Bool
-                if case .unreadable = capture.laneOutcomes[Recorder.micFileName] { micUnfinished = true } else { micUnfinished = false }
+                switch capture.laneOutcomes[Recorder.micFileName] {
+                case .unreadable, .unusable: micUnfinished = true
+                default: micUnfinished = false
+                }
                 let lost = !micUnfinished && (capture.micWriteFailed || !Recorder.holdsAudio(mic))
                 return (combined ?? (Recorder.holdsAudio(mic) ? mic : system), lost, capture.laneOutcomes)
             }.value
@@ -1183,6 +1200,9 @@ public final class RecordingController: ObservableObject {
                     unfinishedLanes.append(lane)
                 case .finishedWithLoss(_, let frames, let skipped, let keptAs):
                     log.error("\(lane, privacy: .public) finished with \(skipped, privacy: .public) damaged bytes skipped (\(frames, privacy: .public) frames kept); the source is kept as \(keptAs, privacy: .public)")
+                case .unusable(let reason, let keptAs):
+                    log.error("\(lane, privacy: .public) cannot be read: \(reason, privacy: .public); kept as \(keptAs, privacy: .public), the meeting goes on without it")
+                    unusableLanes[lane] = keptAs
                 case .finished, .empty, .missing:
                     break
                 }
@@ -1213,6 +1233,12 @@ public final class RecordingController: ObservableObject {
         // meeting again and (auto-transcribe on) transcribes it then. Not
         // now: a transcript of half the meeting would be made twice.
         let finishedLater = !unfinishedLanes.isEmpty
+        // A side that can never be read: said on the meeting for good (it
+        // outlives the transcription's fresh start, `laneNotes`).
+        if let note = Self.unusableLanesMessage(unusableLanes) {
+            laneNotes[dir.standardizedFileURL.path] = note
+            statusMessage = note
+        }
         if finishedLater {
             reportMeetingError(Self.audioFinishedLaterMessage, in: dir)
         }
@@ -1778,12 +1804,33 @@ public final class RecordingController: ObservableObject {
     /// The last failure reported for this meeting folder, if any — drives the
     /// detail view's error card and the History row's "Failed" chip.
     public func meetingError(for dir: URL) -> String? {
-        meetingErrors[dir.standardizedFileURL.path]
+        let key = dir.standardizedFileURL.path
+        return meetingErrors[key] ?? laneNotes[key]
     }
 
     /// Clears a meeting's stored failure (the error card's dismiss button).
     public func clearMeetingError(for dir: URL) {
-        meetingErrors.removeValue(forKey: dir.standardizedFileURL.path)
+        let key = dir.standardizedFileURL.path
+        if meetingErrors.removeValue(forKey: key) == nil, laneNotes.removeValue(forKey: key) != nil {
+            dismissedLaneNotes.insert(key)
+        }
+    }
+
+    /// What a meeting says when sides of it can never be read (lane →
+    /// the name its file is kept under), or nil when none.
+    nonisolated static func unusableLanesMessage(_ lanes: [String: String]) -> String? {
+        let mic = lanes[Recorder.micFileName]
+        let system = lanes[Recorder.systemFileName]
+        switch (mic, system) {
+        case let (mic?, system?):
+            return "This meeting's audio could not be read; it is kept in the meeting folder as \(mic) and \(system)."
+        case let (mic?, nil):
+            return "Your microphone's audio could not be read; it is kept in the meeting folder as \(mic)."
+        case let (nil, system?):
+            return "The other side's audio could not be read; it is kept in the meeting folder as \(system)."
+        case (nil, nil):
+            return nil
+        }
     }
 
     /// Reports a failure both globally (the popover status line) and against
@@ -2493,6 +2540,7 @@ public final class RecordingController: ObservableObject {
         let isoParser = ISO8601DateFormatter()
         isoParser.formatOptions = [.withInternetDateTime]
 
+        var notes: [String: String] = [:]
         let meetings: [(RecentMeeting, Date)] = entries.compactMap { dir in
             let isDir = (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             guard isDir else { return nil }
@@ -2507,6 +2555,13 @@ public final class RecordingController: ObservableObject {
             let coverURL = coverStore.imageURL(in: dir)
             let coverModified = coverURL.flatMap {
                 (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }
+
+            // A side that can never be read (one `stat` a lane when none).
+            let key = dir.standardizedFileURL.path
+            if !dismissedLaneNotes.contains(key),
+               let note = Self.unusableLanesMessage(UnfinishedMeetingRecovery.unusableLanes(in: dir)) {
+                notes[key] = note
             }
 
             if fm.fileExists(atPath: metaURL.path) {
@@ -2577,6 +2632,7 @@ public final class RecordingController: ObservableObject {
         recentMeetings = meetings
             .sorted { $0.1 > $1.1 }
             .map(\.0)
+        if notes != laneNotes { laneNotes = notes }
         log.notice("loadRecentMeetings: outputDir=\(self.settings.outputDir.path, privacy: .public) entries=\(entries.count, privacy: .public) meetings=\(self.recentMeetings.count, privacy: .public)")
         refreshFolderSizes()
     }
@@ -2934,6 +2990,11 @@ public final class RecordingController: ObservableObject {
                     // meeting unless it is transcribed again below.
                     meetingErrors[key] = Self.transcriptLacksLaneMessage
                 }
+                // A side that can never be read: renamed, nothing waits for
+                // it, the meeting goes on and says which side is missing.
+                if let note = Self.unusableLanesMessage(report.lanesUnusable), !dismissedLaneNotes.contains(key) {
+                    laneNotes[key] = note
+                }
                 let handOff = UnfinishedMeeting.handOff(
                     markerFound: report.markerFound, wroteMetadata: report.wroteMetadata,
                     finishedLanes: report.finishedLanes, lanesLeftUnfinished: !report.lanesLeftUnfinished.isEmpty,
@@ -2949,10 +3010,14 @@ public final class RecordingController: ObservableObject {
                 // Recorded BEFORE the hand-off: a quit or a crash in it never
                 // hands the meeting over again at the next launch.
                 Self.recordHandOff(UnfinishedMeeting.handOffRecord(path: key, kind: handOff))
-                if handOff == .transcribeAgain {
+                if handOff == .transcribeAgain, transcribed {
                     // Its transcript was made without the lane finished here.
                     log.notice("unfinished meetings: \(name, privacy: .public) transcribed again on device (a lane was finished after its transcript)")
                     await transcribeOnDevice(meeting)
+                } else if handOff == .transcribeAgain {
+                    // The first hand-off's transcript never came; one more.
+                    log.notice("unfinished meetings: \(name, privacy: .public) queued again (a lane was finished after a hand-off that made no transcript)")
+                    await transcribeSaved(meeting)
                 } else {
                     log.notice("unfinished meetings: \(name, privacy: .public) queued for transcription (auto-transcribe)")
                     await transcribeSaved(meeting)
@@ -2978,9 +3043,14 @@ public final class RecordingController: ObservableObject {
                 log.error("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) rebuilt with loss: \(skipped, privacy: .public) damaged bytes skipped, \(frames, privacy: .public) frames kept, the source kept as \(keptAs, privacy: .public)")
             case .unreadable(let reason):
                 log.error("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) unreadable, kept: \(reason, privacy: .public)")
+            case .unusable(let reason, let keptAs):
+                log.error("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) can never be read: \(reason, privacy: .public); kept as \(keptAs, privacy: .public), the meeting goes on without it")
             case .empty, .missing:
                 break
             }
+        }
+        for (lane, kept) in report.keptAside.sorted(by: { $0.key < $1.key }) {
+            log.notice("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) kept as it is; its in-flight file could not be compared with it and is kept as \(kept, privacy: .public)")
         }
         if case .failed(let reason) = report.combined {
             log.error("unfinished meetings: \(name, privacy: .public) meeting.m4a not combined: \(reason, privacy: .public)")
@@ -2999,9 +3069,10 @@ public final class RecordingController: ObservableObject {
     /// that are gone.
     private static func recordHandOff(_ entry: String) {
         let fm = FileManager.default
-        // An entry is a folder path, or one with a kind after `#` (`handOffRecord`).
+        // An entry is a folder path, or one with `#again` after it
+        // (`handOffRecord`); a folder's own `#` stays part of its path.
         var entries = (UserDefaults.standard.stringArray(forKey: unfinishedHandOffKey) ?? []).filter {
-            fm.fileExists(atPath: String($0.split(separator: "#", maxSplits: 1).first ?? ""))
+            fm.fileExists(atPath: UnfinishedMeeting.handOffRecordPath($0))
         }
         if !entries.contains(entry) { entries.append(entry) }
         UserDefaults.standard.set(entries, forKey: unfinishedHandOffKey)

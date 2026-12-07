@@ -80,10 +80,15 @@ import Testing
 
     private func recover(
         _ folder: Folder, combine: @escaping (URL) throws -> Double = MeetingAudioRepair.writeCombinedFile(in:),
-        beforeLock: () -> Void = {}
+        beforeLock: () -> Void = {}, failing lane: String? = nil
     ) -> UnfinishedMeetingRecovery.Result {
         UnfinishedMeetingRecovery.recover(
-            folder.dir, now: Date(), thisHost: UnfinishedMeeting.currentHostID, combine: combine, beforeLock: beforeLock
+            folder.dir, now: Date(), thisHost: UnfinishedMeeting.currentHostID, combine: combine, beforeLock: beforeLock,
+            finish: { inFlight, final, frames in
+                // A failure a later try may not have (an I/O error, a full disk).
+                if final.lastPathComponent == lane { return .unreadable("write packets failed (-36)") }
+                return CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: frames)
+            }
         )
     }
 
@@ -237,40 +242,46 @@ import Testing
 
     // MARK: - Lanes the pass cannot read
 
-    @Test func anUnreadableLaneIsKeptAndTheOtherSaved() throws {
+    @Test func aLaneThatCanNeverBeReadIsKeptAsideAndTheMeetingGoesOn() throws {
+        // A lane with no frame in it (or not AAC-LC): no later launch reads it.
+        // It is kept under the damaged name, nothing waits for it, and the
+        // meeting goes on with the other side — which says what is missing.
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }
         try killedLanes(in: folder)
-        try Data(repeating: 0, count: 2_048).write(to: folder.url("mic.recording.aac"))
+        let zeros = Data(repeating: 0, count: 2_048)
+        try zeros.write(to: folder.url("system.recording.aac"))
         try marker(in: folder)
 
         guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
             Issue.record("expected a recovery")
             return
         }
-        guard case .unreadable = report.lanes["mic.m4a"] else {
-            Issue.record("the zeroed lane must be reported unreadable, got \(String(describing: report.lanes["mic.m4a"]))")
-            return
-        }
-        // Its bytes stay; the meeting is the other side alone, playable.
-        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.recording.aac", "system.m4a"])
+        #expect(report.lanes["mic.m4a"]?.isFinished == true)
+        #expect(report.lanesLeftUnfinished.isEmpty)
+        #expect(report.lanesUnusable == ["system.m4a": "system.recording.damaged.aac"])
+        #expect(handOff(report, hasTranscript: false) == .transcribe)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.m4a", "system.recording.damaged.aac"])
+        #expect(try Data(contentsOf: folder.url("system.recording.damaged.aac")) == zeros)
         #expect(Recorder.holdsAudio(folder.url("meeting.m4a")))
+        #expect(!UnfinishedMeetingRecovery.isCandidate(folder.dir))
+        #expect(UnfinishedMeetingRecovery.unusableLanes(in: folder.dir) == ["system.m4a": "system.recording.damaged.aac"])
     }
 
     @Test func aLaneAFinishedStopCouldNotReadIsTriedAgainWithoutAnotherHandOff() throws {
         // The stop finished (marker gone, meta.json written, the meeting
-        // handed on) but could not read the microphone's lane: each launch
-        // tries it again, and never hands the meeting on a second time.
+        // handed on) but could not finish the microphone's lane (a failure a
+        // later try may not have): each launch tries it again, and never
+        // hands the meeting on a second time.
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }
         try killedLanes(in: folder)
         _ = CaptureLaneFile.finish(inFlight: folder.url("system.recording.aac"), final: folder.url("system.m4a"), validFrames: nil)
-        try Data(repeating: 0, count: 2_048).write(to: folder.url("mic.recording.aac"))
         try age(folder.url("mic.recording.aac"), by: 3_600)
         try Data(#"{"title": "Weekly sync", "date": "2026-12-07", "participants": [], "consent_acknowledged": true}"#.utf8)
             .write(to: folder.url("meta.json"))
 
-        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+        guard case .recovered(let report) = recover(folder, failing: "mic.m4a") else {
             Issue.record("expected a recovery")
             return
         }
@@ -283,7 +294,7 @@ import Testing
         guard case .recovered(let again) = recover(folder, combine: { _ in
             Issue.record("meeting.m4a must not be rebuilt when no lane was finished")
             return 0
-        }) else {
+        }, failing: "mic.m4a") else {
             Issue.record("expected a second look")
             return
         }
@@ -369,23 +380,88 @@ import Testing
     }
 
     @Test func aLaneLeftUnfinishedHoldsTheMeetingBack() throws {
-        // A lane this version cannot finish either: the meeting is not handed
-        // on from the other lane alone; the lane stays for the next launch.
+        // A finish that failed in a way a later try may not (an I/O error, a
+        // full disk): the meeting is not handed on from the other lane alone;
+        // the lane stays under its name for the next launch. (A lane that can
+        // never be read lets it go: `aLaneThatCanNeverBeReadIsKeptAsideAndTheMeetingGoesOn`.)
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }
         try killedLanes(in: folder)
-        try Data(repeating: 0, count: 2_048).write(to: folder.url("system.recording.aac"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = recover(folder, failing: "system.m4a") else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.lanes["mic.m4a"]?.isFinished == true)
+        #expect(report.lanesLeftUnfinished == ["system.m4a"])
+        #expect(report.lanesUnusable.isEmpty)
+        #expect(handOff(report, hasTranscript: false) == .none)
+        #expect(UnfinishedMeetingRecovery.isCandidate(folder.dir))
+        #expect(FileManager.default.fileExists(atPath: folder.url("system.recording.aac").path))
+        #expect(UnfinishedMeetingRecovery.unusableLanes(in: folder.dir).isEmpty)
+
+        // The next launch's try works: finished, combined, handed on. (The
+        // marker went; the lane counts as quiet once old.)
+        try age(folder.url("system.recording.aac"), by: 3_600)
+        guard case .recovered(let next) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a second look")
+            return
+        }
+        #expect(next.lanes["system.m4a"]?.isFinished == true)
+        #expect(handOff(next, hasTranscript: false) == .transcribe)
+        #expect(!UnfinishedMeetingRecovery.isCandidate(folder.dir))
+    }
+
+    @Test func aShorterFinishedFileAtAnotherRateIsKeptAside() throws {
+        // Seconds decide, not frames: a 3 s `mic.m4a` at 48 kHz holds more
+        // frames than the 6 s lane at 16 kHz, and less of the meeting.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder, micSeconds: 6, systemSeconds: 6)
+        do {
+            let other = try AVAudioFile(
+                forWriting: folder.url("mic.m4a"), settings: AudioFormat.aacSettings(sampleRate: 48_000, channels: 1),
+                commonFormat: .pcmFormatFloat32, interleaved: false
+            )
+            try tone(other, frames: 48_000 * 3)
+        }
+        let early = try Data(contentsOf: folder.url("mic.m4a"))
         try marker(in: folder)
 
         guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
             Issue.record("expected a recovery")
             return
         }
-        #expect(report.lanes["mic.m4a"]?.isFinished == true)
-        #expect(report.lanesLeftUnfinished == ["system.m4a"])
-        #expect(handOff(report, hasTranscript: false) == .none)
-        #expect(UnfinishedMeetingRecovery.isCandidate(folder.dir))
-        #expect(FileManager.default.fileExists(atPath: folder.url("system.recording.aac").path))
+        #expect(report.setAside == ["mic.m4a": "mic.before-recovery.m4a"])
+        #expect(try Data(contentsOf: folder.url("mic.before-recovery.m4a")) == early)
+        let finished = try seconds(folder.url("mic.m4a"))
+        #expect(finished > 5.5 && finished <= 6, "finished lane: \(finished) s")
+    }
+
+    @Test func anInFlightFileThatCannotBeMeasuredIsKeptAsideBesideTheFinishedOne() throws {
+        // A readable `mic.m4a` beside an in-flight file the pass cannot
+        // measure (no frame in it): neither is deleted. The `.m4a` stays the
+        // lane; the in-flight file goes under a name the pass never revisits.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        _ = CaptureLaneFile.finish(inFlight: folder.url("mic.recording.aac"), final: folder.url("mic.m4a"), validFrames: nil)
+        let finished = try Data(contentsOf: folder.url("mic.m4a"))
+        let junk = Data(repeating: 0x5A, count: 2_048)
+        try junk.write(to: folder.url("mic.recording.aac"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.keptAside == ["mic.m4a": "mic.recording.kept.aac"])
+        #expect(!report.discarded.contains("mic.m4a"))
+        #expect(try Data(contentsOf: folder.url("mic.m4a")) == finished)
+        #expect(try Data(contentsOf: folder.url("mic.recording.kept.aac")) == junk)
+        #expect(!UnfinishedMeetingRecovery.isCandidate(folder.dir))
+        #expect(UnfinishedMeetingRecovery.unusableLanes(in: folder.dir).isEmpty)
     }
 
     @Test func aShorterFinishedFileIsKeptAsideNotWrittenOver() throws {

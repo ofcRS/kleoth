@@ -8,13 +8,14 @@ import Testing
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func lane(
-        _ name: String, inFlightBytes: Int64? = nil, modifiedAgo: TimeInterval = 3_600, finalReadable: Bool = false
+        _ name: String, inFlightBytes: Int64? = nil, modifiedAgo: TimeInterval = 3_600, finalReadable: Bool = false,
+        finalSeconds: Double? = nil, inFlightSeconds: Double? = nil
     ) -> UnfinishedMeeting.Lane {
         UnfinishedMeeting.Lane(
             fileName: name,
             inFlightBytes: inFlightBytes,
             inFlightModified: inFlightBytes == nil ? nil : now.addingTimeInterval(-modifiedAgo),
-            finalReadable: finalReadable
+            finalReadable: finalReadable, finalSeconds: finalSeconds, inFlightSeconds: inFlightSeconds
         )
     }
 
@@ -179,7 +180,7 @@ import Testing
         // Killed between the rename of `mic.m4a` and the removal of its
         // in-flight file: the finished lane is kept as it is.
         let verdict = UnfinishedMeeting.assess(
-            snapshot(lanes: [lane("mic.m4a", inFlightBytes: 12_000, finalReadable: true),
+            snapshot(lanes: [lane("mic.m4a", inFlightBytes: 12_000, finalReadable: true, finalSeconds: 3.0, inFlightSeconds: 3.0),
                              lane("system.m4a", inFlightBytes: 40_000)]),
             now: now
         )
@@ -409,7 +410,7 @@ import Testing
         #expect(handOff(meta: true) == .transcribe)
         #expect(handOff(finished: true) == .transcribe)
         // Never twice, whatever the folder still looks like.
-        #expect(handOff(marker: true, meta: true, finished: true, before: [.transcribe]) == .none)
+        #expect(handOff(marker: true, meta: true, finished: true, before: [.transcribe, .transcribeAgain]) == .none)
         // Auto-transcribe off: it lists as Untranscribed.
         #expect(handOff(marker: true, meta: true, finished: true, auto: false) == .none)
         // A transcript made before a lane was finished here: again, once.
@@ -435,36 +436,62 @@ import Testing
         #expect(UnfinishedMeeting.handOffRecord(path: "/m/meeting-1", kind: .transcribeAgain) == "/m/meeting-1#again")
     }
 
+    @Test func aHandOffWhoseTranscriptNeverCameGetsOneMoreOnceALaneIsFinished() {
+        // 0.7.1 handed the meeting on (recorded) and no transcript came of it
+        // (a failure, a quit): a lane finished here now gives it one more,
+        // under the second record.
+        #expect(handOff(finished: true, before: [.transcribe]) == .transcribeAgain)
+        #expect(handOff(finished: true, before: [.transcribe, .transcribeAgain]) == .none)
+        // Nothing finished here: still never twice (a hand-off that crashes
+        // never loops).
+        #expect(handOff(marker: true, meta: true, before: [.transcribe]) == .none)
+    }
+
+    @Test func aHandOffRecordKeepsAPathThatHoldsAHash() {
+        typealias U = UnfinishedMeeting
+        #expect(U.handOffRecordPath("/Users/a/Kleoth #2/meeting-1") == "/Users/a/Kleoth #2/meeting-1")
+        #expect(U.handOffRecordPath("/Users/a/Kleoth #2/meeting-1#again") == "/Users/a/Kleoth #2/meeting-1")
+        #expect(U.handOffRecordPath(U.handOffRecord(path: "/m/a#b", kind: .transcribeAgain)) == "/m/a#b")
+        #expect(U.handOffRecordPath("/m/meeting-1") == "/m/meeting-1")
+    }
+
     @Test func aFinishedFileBesideTheInFlightLaneIsKeptWhenItHoldsAllOfIt() {
         // Both `mic.m4a` and `mic.recording.aac`: a finish cut between its
         // rename and its removal of the in-flight file (the same frames), or
         // an `.m4a` someone made from a copy. The longer one is the lane.
-        func plan(final: Int64?, inFlight: Int64?, readable: Bool = true) -> UnfinishedMeeting.Plan? {
+        func plan(final: Double?, inFlight: Double?, readable: Bool = true) -> UnfinishedMeeting.Plan? {
             let lane = UnfinishedMeeting.Lane(
                 fileName: "mic.m4a", inFlightBytes: 40_000, inFlightModified: Date().addingTimeInterval(-7_200),
-                finalBytes: readable ? 39_000 : 600, finalReadable: readable, finalFrames: final, inFlightFrames: inFlight
+                finalBytes: readable ? 39_000 : 600, finalReadable: readable, finalSeconds: final, inFlightSeconds: inFlight
             )
             guard case .recover(let plan) = UnfinishedMeeting.assess(snapshot(lanes: [lane], hasMetadata: true), now: Date())
             else { return nil }
             return plan
         }
-        // The same frames (the cut lane's finish drops its last frame): the `.m4a` stays, the copy goes.
-        let same = plan(final: 1_000_000 - 1024, inFlight: 1_000_000)
+        // The same audio (the cut lane's finish drops its last frame, 64 ms
+        // at 16 kHz): the `.m4a` stays, the copy goes.
+        let same = plan(final: 62.5 - 0.064, inFlight: 62.5)
         #expect(same?.discardInFlight == ["mic.m4a"])
         #expect(same?.finish == [])
-        // Not measured: the `.m4a` wins, as before.
-        #expect(plan(final: nil, inFlight: nil)?.discardInFlight == ["mic.m4a"])
-        // An in-flight file with no frame in it: nothing to lose.
-        #expect(plan(final: 1_000, inFlight: 0)?.discardInFlight == ["mic.m4a"])
+        #expect(same?.keepInFlightAside == [])
+        // Not measured (either one): neither is deleted; the `.m4a` stays the lane.
+        for (final, inFlight) in [(nil, nil), (30.0, nil), (nil, 30.0)] as [(Double?, Double?)] {
+            let unmeasured = plan(final: final, inFlight: inFlight)
+            #expect(unmeasured?.keepInFlightAside == ["mic.m4a"])
+            #expect(unmeasured?.discardInFlight == [])
+            #expect(unmeasured?.finish == [])
+        }
         // A shorter `.m4a`: the in-flight file is finished, the `.m4a` kept aside.
-        let shorter = plan(final: 400_000, inFlight: 1_000_000)
+        let shorter = plan(final: 25, inFlight: 62.5)
         #expect(shorter?.finish == ["mic.m4a"])
         #expect(shorter?.setAsideFinal == ["mic.m4a"])
         #expect(shorter?.discardInFlight == [])
         // An `.m4a` that does not read: finished over it, nothing to keep.
-        let broken = plan(final: nil, inFlight: 1_000_000, readable: false)
+        let broken = plan(final: nil, inFlight: 62.5, readable: false)
         #expect(broken?.finish == ["mic.m4a"])
         #expect(broken?.setAsideFinal == [])
+        #expect(UnfinishedMeeting.keptFileName(forLane: "mic.m4a", taken: []) == "mic.recording.kept.aac")
+        #expect(!UnfinishedMeeting.isCandidate(fileNames: ["mic.recording.kept.aac"]))
         #expect(UnfinishedMeeting.setAsideFileName(forLane: "mic.m4a", taken: []) == "mic.before-recovery.m4a")
         #expect(UnfinishedMeeting.setAsideFileName(forLane: "mic.m4a", taken: ["mic.before-recovery.m4a"]) == "mic.before-recovery-2.m4a")
     }

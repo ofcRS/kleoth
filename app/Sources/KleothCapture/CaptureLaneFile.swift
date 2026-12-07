@@ -50,9 +50,17 @@ public enum CaptureLaneFile {
         /// removed, and no `.m4a` written — every reader treats a missing
         /// lane as the header-only one a failed capture used to leave.
         case empty
-        /// The in-flight file could not be read as AAC: KEPT, never deleted
-        /// (a later version may read what this one cannot); no `.m4a`.
+        /// The finish failed in a way a later try may not (a read or write
+        /// error, no space, the shorter `.m4a` could not be kept aside): the
+        /// in-flight file is KEPT under its name, no `.m4a`, and the meeting
+        /// waits for it (the next launch tries again).
         case unreadable(String)
+        /// The in-flight file can never be read as this lane's AAC (no whole
+        /// frame in it, or not AAC-LC): no retry would change that. Renamed to
+        /// `keptAs` (`mic.recording.damaged.aac`), a name the pass never comes
+        /// back to and no Transcribe waits for; no `.m4a`. The meeting goes on
+        /// with the other lane and says which side is missing.
+        case unusable(String, keptAs: String)
         /// No in-flight file.
         case missing
 
@@ -60,7 +68,7 @@ public enum CaptureLaneFile {
         public var isFinished: Bool {
             switch self {
             case .finished, .finishedWithLoss: return true
-            case .empty, .unreadable, .missing: return false
+            case .empty, .unreadable, .unusable, .missing: return false
             }
         }
     }
@@ -83,6 +91,16 @@ public enum CaptureLaneFile {
             case let .status(call, status): return "\(call) failed (\(status))"
             case .notAAC: return "not an AAC stream"
             case .noPackets: return "no AAC frame in the file"
+            }
+        }
+
+        /// What the file's own bytes decide (no whole frame, not AAC-LC): no
+        /// later try reads it. A Core Audio status (a write, no space, a
+        /// folder it cannot write in) may pass.
+        var isPermanent: Bool {
+            switch self {
+            case .notAAC, .noPackets: return true
+            case .status: return false
             }
         }
     }
@@ -149,17 +167,31 @@ public enum CaptureLaneFile {
             return .finished(packets: copied.packets, frames: copied.frames)
         } catch {
             try? fm.removeItem(at: temporary)
-            return .unreadable(error.localizedDescription)
+            // What the bytes themselves decide is never retried: the file is
+            // renamed to a name nothing waits for (kept, never deleted), so a
+            // meeting is not held by it at every launch. Anything else may
+            // pass: the lane keeps its name for the next try.
+            guard (error as? LaneFileError)?.isPermanent == true else { return .unreadable(error.localizedDescription) }
+            let taken = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            let name = UnfinishedMeeting.damagedFileName(forLane: final.lastPathComponent, taken: taken)
+            guard rename(inFlight.path, dir.appendingPathComponent(name).path) == 0 else {
+                return .unreadable(error.localizedDescription)
+            }
+            return .unusable(error.localizedDescription, keptAs: name)
         }
     }
 
-    /// The audio frames the in-flight file at `url` holds: its whole frames
-    /// less the encoder's priming (``ADTSFrames``, no decoder). Nil when it
-    /// cannot be read.
-    static func audioFrames(inFlight url: URL) -> Int64? {
+    /// The seconds of audio the in-flight file at `url` holds: its whole
+    /// frames less the encoder's priming, at its header's rate
+    /// (``ADTSFrames``, no decoder). Nil when it cannot be read or holds no
+    /// frame.
+    static func audioSeconds(inFlight url: URL) -> Double? {
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
-        let count = Int64(data.withUnsafeBytes { ADTSFrames.scan($0) }.frames.count)
-        return max(0, count * framesPerPacket - encoderPrimingFrames)
+        let scan = data.withUnsafeBytes { ADTSFrames.scan($0) }
+        guard let header = scan.first, !scan.frames.isEmpty,
+              Int(header.sampleRateIndex) < adtsSampleRates.count else { return nil }
+        let frames = max(0, Int64(scan.frames.count) * framesPerPacket - encoderPrimingFrames)
+        return Double(frames) / adtsSampleRates[Int(header.sampleRateIndex)]
     }
 
     /// Removes finishes a crash or a kill left behind for the lane `stem`
@@ -198,7 +230,7 @@ public enum CaptureLaneFile {
 
             var outputID: AudioFileID?
             try check(AudioFileCreateWithURL(destination as CFURL, kAudioFileM4AType, &format, .eraseFile, &outputID), "AudioFileCreateWithURL")
-            guard let output = outputID else { throw LaneFileError.notAAC }
+            guard let output = outputID else { throw LaneFileError.status("AudioFileCreateWithURL", kAudioFileUnspecifiedError) }
             var closed = false
             defer { if !closed { AudioFileClose(output) } }
             try check(AudioFileSetProperty(output, kAudioFilePropertyMagicCookieData, UInt32(cookie.count), cookie), "set cookie")
