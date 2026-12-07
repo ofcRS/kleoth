@@ -260,7 +260,11 @@ public final class MicCapture {
         // the engine, which is what lets a headset leave hands-free mode.
         releaseEngine()
         level.reset()   // after the render thread is quiesced, so no late store survives
-        // Releasing the last reference flushes and closes the AAC file.
+        // Closed HERE, before the lane is finished, not whenever the last
+        // reference goes (the engine's tap block holds one too): the
+        // encoder's last packets reach the file first. `close()` is macOS 15+;
+        // on 14 the release below closes it once the tap block is freed.
+        if #available(macOS 15.0, *) { file?.close() }
         file = nil
         isRunning = false
     }

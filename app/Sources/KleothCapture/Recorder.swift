@@ -183,28 +183,45 @@ public final class Recorder {
     public func stopCapture() -> LaneFrames? {
         guard isRecording else { return nil }
         // Stop the mic engine first, then the system device; both teardown
-        // paths are themselves idempotent and quiesce their audio threads
-        // before closing files.
+        // paths are themselves idempotent, quiesce their audio threads and
+        // then close their files explicitly.
         lanes.stopMic()
         lanes.stopSystem()
         // Both audio threads are quiesced and the lanes let go of the tail:
         // its memory goes with this reference.
         liveTail = nil
         isRecording = false
+        // Each lane's bytes to the disk before anything else happens (a
+        // power cut right after a quit): `F_FULLFSYNC`, a few milliseconds.
+        if let dir = outputDirectory {
+            for name in [Self.micFileName, Self.systemFileName] {
+                try? MeetingAudioRepair.flushToDisk(CaptureLaneFile.inFlightURL(forLane: dir.appendingPathComponent(name)))
+            }
+        }
         return LaneFrames(mic: lanes.micFramesWritten, system: lanes.systemFramesWritten)
     }
 
     /// Finishes both lanes of a stopped recording in `dir` into `mic.m4a` and
     /// `system.m4a` (``CaptureLaneFile``). `frames` from ``stopCapture()``
     /// trims each lane exactly; nil (a lane cut by a crash) drops its last
-    /// frame instead. Static and `Sendable`-only, so it runs in a detached task.
+    /// frame instead. A lane that could not be finished is tried once more
+    /// (a passing file-system error); still not, its in-flight file stays for
+    /// the next launch. Static and `Sendable`-only, so it runs in a detached task.
     public static func finishLaneFiles(in dir: URL, frames: LaneFrames?) -> [String: CaptureLaneFile.Outcome] {
+        finishLaneFiles(in: dir, frames: frames, finish: CaptureLaneFile.finish(inFlight:final:validFrames:))
+    }
+
+    /// The same with the finish injectable (tests make it fail once).
+    static func finishLaneFiles(
+        in dir: URL, frames: LaneFrames?, finish: (URL, URL, Int64?) -> CaptureLaneFile.Outcome
+    ) -> [String: CaptureLaneFile.Outcome] {
         var outcomes: [String: CaptureLaneFile.Outcome] = [:]
         for (name, count) in [(micFileName, frames?.mic), (systemFileName, frames?.system)] {
             let final = dir.appendingPathComponent(name)
-            outcomes[name] = CaptureLaneFile.finish(
-                inFlight: CaptureLaneFile.inFlightURL(forLane: final), final: final, validFrames: count
-            )
+            let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+            var outcome = finish(inFlight, final, count)
+            if case .unreadable = outcome { outcome = finish(inFlight, final, count) }
+            outcomes[name] = outcome
         }
         return outcomes
     }

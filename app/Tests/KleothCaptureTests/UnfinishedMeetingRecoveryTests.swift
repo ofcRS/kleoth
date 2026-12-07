@@ -72,8 +72,19 @@ import Testing
         }
     }
 
-    private func marker(in folder: Folder) throws {
-        try Data().write(to: folder.url(UnfinishedMeeting.markerFileName))
+    /// A marker as a recording on this Mac (or `host`) leaves it at a crash:
+    /// named, unlocked.
+    private func marker(in folder: Folder, host: String? = UnfinishedMeeting.currentHostID) throws {
+        try UnfinishedMeeting.markerData(host: host).write(to: folder.url(UnfinishedMeeting.markerFileName))
+    }
+
+    private func recover(
+        _ folder: Folder, combine: @escaping (URL) throws -> Double = MeetingAudioRepair.writeCombinedFile(in:),
+        beforeLock: () -> Void = {}
+    ) -> UnfinishedMeetingRecovery.Result {
+        UnfinishedMeetingRecovery.recover(
+            folder.dir, now: Date(), thisHost: UnfinishedMeeting.currentHostID, combine: combine, beforeLock: beforeLock
+        )
     }
 
     private func age(_ url: URL, by seconds: TimeInterval) throws {
@@ -193,7 +204,7 @@ import Testing
         try killedLanes(in: folder)
         try marker(in: folder)
 
-        let result = UnfinishedMeetingRecovery.recover(folder.dir, now: Date()) { _ in throw CancellationError() }
+        let result = recover(folder, combine: { _ in throw CancellationError() })
 
         guard case .recovered(let report) = result else {
             Issue.record("expected a recovery, got \(result)")
@@ -213,7 +224,7 @@ import Testing
         try marker(in: folder)
         struct Broken: Error {}
 
-        let result = UnfinishedMeetingRecovery.recover(folder.dir, now: Date()) { _ in throw Broken() }
+        let result = recover(folder, combine: { _ in throw Broken() })
 
         guard case .recovered(let report) = result, case .failed = report.combined else {
             Issue.record("expected a failed combine, got \(result)")
@@ -263,9 +274,28 @@ import Testing
             Issue.record("expected a recovery")
             return
         }
-        #expect(!report.finishedAStop)
-        #expect(!report.markerExisted)
+        #expect(!report.markerFound)
+        #expect(!report.finishedLanes)
+        #expect(handOff(report, hasTranscript: false) == .none)
         #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.recording.aac", "system.m4a"])
+        // The next launch tries the lane again, and does not combine again.
+        let combined = try Data(contentsOf: folder.url("meeting.m4a"))
+        guard case .recovered(let again) = recover(folder, combine: { _ in
+            Issue.record("meeting.m4a must not be rebuilt when no lane was finished")
+            return 0
+        }) else {
+            Issue.record("expected a second look")
+            return
+        }
+        #expect(again.combined == .notNeeded)
+        #expect(try Data(contentsOf: folder.url("meeting.m4a")) == combined)
+    }
+
+    private func handOff(_ report: UnfinishedMeetingRecovery.Report, hasTranscript: Bool) -> UnfinishedMeeting.HandOff {
+        UnfinishedMeeting.handOff(
+            markerFound: report.markerFound, wroteMetadata: report.wroteMetadata, finishedLanes: report.finishedLanes,
+            autoTranscribe: true, handedOffBefore: false, hasTranscript: hasTranscript
+        )
     }
 
     @Test func aKillReportsTheStopItFinished() throws {
@@ -277,7 +307,142 @@ import Testing
             Issue.record("expected a recovery")
             return
         }
-        #expect(report.finishedAStop)
+        #expect(report.markerFound)
+        #expect(report.finishedLanes)
+        #expect(handOff(report, hasTranscript: false) == .transcribe)
+    }
+
+    // MARK: - Review round (design §9)
+
+    @Test func anotherMacsMarkerLeavesTheFolderUntouchedHoweverOld() throws {
+        // A meetings folder synced between Macs: the other Mac may be
+        // recording it right now, and its lock cannot be seen from here.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        try marker(in: folder, host: "0123456789abcdef")
+        for name in ["mic.recording.aac", "system.recording.aac", UnfinishedMeeting.markerFileName] {
+            try age(folder.url(name), by: 30 * 86_400)
+        }
+        let before = try folder.names()
+        let bytes = try before.map { try Data(contentsOf: folder.url($0)) }
+
+        #expect(UnfinishedMeetingRecovery.recover(folder.dir) == .otherMac)
+
+        #expect(try folder.names() == before)
+        #expect(try before.map { try Data(contentsOf: folder.url($0)) } == bytes)
+    }
+
+    @Test func aMarkerThatNamesNoMacWaitsForItsLanesToGoQuietThenGoes() throws {
+        // Unreadable (or from a volume without locks): the lanes' age decides,
+        // and once they are quiet the marker is removed, never left to bring
+        // the folder back (or hand it on) at every launch.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        try Data().write(to: folder.url(UnfinishedMeeting.markerFileName))
+
+        #expect(UnfinishedMeetingRecovery.recover(folder.dir) == .beingRecorded)
+        #expect(try folder.names() == [".recording", "mic.recording.aac", "system.recording.aac"])
+
+        for name in ["mic.recording.aac", "system.recording.aac", UnfinishedMeeting.markerFileName] {
+            try age(folder.url(name), by: UnfinishedMeeting.liveWriteWindow + 5)
+        }
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("quiet lanes under an unknown marker must be recovered")
+            return
+        }
+        #expect(report.markerRemoved)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.m4a", "system.m4a"])
+        #expect(UnfinishedMeetingRecovery.recover(folder.dir) == .notUnfinished)
+    }
+
+    @Test func aStopThatFinishesWhileThePassLooksIsNotHandedOnAgain() throws {
+        // The pass listed the folder with its marker; the stop finished (its
+        // lanes, meta.json, the hand-off, then the marker) before the pass's
+        // lock. Under the lock the folder is a finished meeting.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        _ = Recorder.finishLaneFiles(in: folder.dir, frames: nil)
+        try MeetingAudioRepair.writeCombinedFile(in: folder.dir)
+        try Data(#"{"title": "Weekly sync", "date": "2026-12-07", "participants": [], "consent_acknowledged": true}"#.utf8)
+            .write(to: folder.url("meta.json"))
+        let stop = try #require(UnfinishedMeetingMarker.begin(in: folder.dir))
+        #expect(UnfinishedMeetingRecovery.isCandidate(folder.dir))
+
+        let result = recover(folder, beforeLock: { stop.finish() })
+
+        #expect(result == .notUnfinished)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.m4a", "system.m4a"])
+    }
+
+    @Test func aLaneFinishedByThePassRebuildsTheCombinedFileTheStopMade() throws {
+        // The stop could not finish the microphone's lane: it combined the
+        // other side alone. The pass finishes the lane, so `meeting.m4a` is
+        // made again with both, and the meeting needs its transcription again.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        _ = CaptureLaneFile.finish(inFlight: folder.url("system.recording.aac"), final: folder.url("system.m4a"), validFrames: nil)
+        try MeetingAudioRepair.writeCombinedFile(in: folder.dir)
+        let systemOnly = try Data(contentsOf: folder.url("meeting.m4a"))
+        try Data(#"{"title": "Weekly sync", "date": "2026-12-07", "participants": [], "consent_acknowledged": true}"#.utf8)
+            .write(to: folder.url("meta.json"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.finishedLanes)
+        guard case .rebuilt = report.combined else {
+            Issue.record("expected meeting.m4a rebuilt, got \(report.combined)")
+            return
+        }
+        #expect(try Data(contentsOf: folder.url("meeting.m4a")) != systemOnly)
+        #expect(handOff(report, hasTranscript: true) == .transcribeAgain)
+        // The microphone's channel is in it now.
+        let combined = try AVAudioFile(forReading: folder.url("meeting.m4a"))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: combined.processingFormat, frameCapacity: AVAudioFrameCount(combined.length)))
+        try combined.read(into: buffer)
+        let mic = try #require(buffer.floatChannelData)[0]
+        let peak = (0..<Int(buffer.frameLength)).reduce(Float(0)) { max($0, abs(mic[$1])) }
+        #expect(peak > 0.05)
+    }
+
+    @Test func aFolderWithNothingButTheMarkerAndEmptyLanesIsRemoved() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try Data().write(to: folder.url("mic.recording.aac"))
+        try Data().write(to: folder.url("system.recording.aac"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.removedFolder)
+        #expect(!report.wroteMetadata)
+        #expect(!FileManager.default.fileExists(atPath: folder.dir.path))
+    }
+
+    @Test func aFolderWithAnythingElseInItIsKeptAndGetsNoMetadata() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try Data().write(to: folder.url("mic.recording.aac"))
+        try Data().write(to: folder.url("system.recording.aac"))
+        try Data("mine".utf8).write(to: folder.url("notes.txt"))
+        try marker(in: folder)
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(!report.removedFolder)
+        #expect(!report.wroteMetadata)
+        #expect(report.markerRemoved)
+        #expect(try folder.names() == ["notes.txt"])
     }
 
     @Test func onlyMeetingFoldersWithTheMarkerOrAnInFlightLaneAreCandidates() throws {

@@ -133,6 +133,35 @@ import Testing
         #expect(try AVAudioFile(forReading: dir.appendingPathComponent("system.m4a")).length == 60_000)
     }
 
+    @Test func aLaneTheStopCouldNotFinishIsTriedOnceMore() throws {
+        // A passing file-system error on the first finish: the second try
+        // makes the `.m4a`. Two failures leave the in-flight file for the
+        // next launch.
+        let dir = outputDir()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let lanes = WritingLanes(micFrames: 20_000, systemFrames: 60_000)
+        let recorder = Recorder(lanes: lanes)
+        try recorder.start(outputDir: dir)
+        let frames = try #require(recorder.stopCapture())
+
+        var calls: [String: Int] = [:]
+        let outcomes = Recorder.finishLaneFiles(in: dir, frames: frames) { inFlight, final, count in
+            calls[final.lastPathComponent, default: 0] += 1
+            if final.lastPathComponent == Recorder.micFileName, calls[final.lastPathComponent] == 1 {
+                return .unreadable("a passing error")
+            }
+            if final.lastPathComponent == Recorder.systemFileName {
+                return .unreadable("still failing")
+            }
+            return CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: count)
+        }
+
+        #expect(calls == [Recorder.micFileName: 2, Recorder.systemFileName: 2])
+        #expect(outcomes[Recorder.micFileName]?.isFinished == true)
+        #expect(outcomes[Recorder.systemFileName] == .unreadable("still failing"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["mic.m4a", "system.recording.aac"])
+    }
+
     @Test func aStartThatFailsLeavesNoLaneBehind() throws {
         let dir = outputDir()
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }

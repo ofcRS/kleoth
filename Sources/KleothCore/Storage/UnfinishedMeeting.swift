@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// A meeting folder whose stop never finished: the app quit while it
 /// recorded (and the combine did not finish in the quit's budget), crashed,
@@ -14,16 +15,19 @@ import Foundation
 /// to writing the `.m4a` directly — and removes the in-flight file, so after a
 /// normal stop the folder holds exactly what it always did.
 ///
-/// The hidden, empty ``markerFileName`` marks the folder from the start of a
+/// The hidden ``markerFileName`` marks the folder from the start of a
 /// recording until its stop has finished (lanes, `meta.json`, the hand-off to
-/// transcription). The recording process holds an advisory `flock` on it for
-/// all that time, so the launch pass tells a live capture — in this process
-/// or another, a development build beside the installed app — from a dead
-/// one: the kernel drops a dead process's lock. A quit leaves the marker on
-/// purpose, so the next launch finishes the stop (and transcribes, with
-/// auto-transcribe on).
+/// transcription). It names the Mac that records (``hostID(hardwareUUID:)``,
+/// a hash) and that process holds an advisory `flock` on it for all that
+/// time. A lock is only seen on the Mac that took it: in a meetings folder
+/// synced between Macs, another Mac's live recording looks unlocked here, so a
+/// marker of another Mac is never touched, however old. On this Mac a free
+/// lock proves the recording process is gone (the kernel drops a dead
+/// process's lock). A quit leaves the marker on purpose, so the next launch
+/// finishes the stop (and transcribes, with auto-transcribe on).
 ///
-/// Pure: names and decisions. The file work is `UnfinishedMeetingRecovery`
+/// Pure: names and decisions, plus the marker file itself
+/// (``UnfinishedMeetingMarker``). The lane work is `UnfinishedMeetingRecovery`
 /// (KleothCapture).
 public enum UnfinishedMeeting {
     /// The marker, hidden in the meeting folder.
@@ -32,13 +36,17 @@ public enum UnfinishedMeeting {
     /// What an in-flight lane's name ends with.
     public static let inFlightSuffix = ".recording.aac"
 
+    /// What a damaged lane's kept source ends with (`mic.recording.damaged.aac`):
+    /// not an in-flight name, so the pass never comes back to it.
+    public static let damagedSuffix = ".recording.damaged"
+
     /// The lane files a meeting's stop leaves, in the order the pass works.
     public static let laneFileNames = ["mic.m4a", "system.m4a"]
 
     /// A lane whose in-flight file changed this recently may still be written
-    /// by a process the pass cannot see (no marker to lock): it is left alone.
-    /// A capture writes every few hundred milliseconds, even in silence (the
-    /// system tap delivers every IO cycle).
+    /// by a process the pass cannot see (no marker to trust): it is left
+    /// alone. A capture writes every few hundred milliseconds, even in silence
+    /// (the system tap delivers every IO cycle).
     public static let liveWriteWindow: TimeInterval = 60
 
     /// `mic.m4a` → `mic.recording.aac`.
@@ -51,17 +59,85 @@ public enum UnfinishedMeeting {
         laneFileNames.first { inFlightFileName(forLane: $0) == name }
     }
 
+    /// Where a lane's source is kept when its finish had to skip damaged
+    /// bytes: `mic.recording.damaged.aac`, or `…damaged-2.aac` and up when
+    /// `taken` already holds that name.
+    public static func damagedFileName(forLane laneFileName: String, taken: Set<String>) -> String {
+        let stem = (laneFileName as NSString).deletingPathExtension + damagedSuffix
+        var name = stem + ".aac"
+        var number = 2
+        while taken.contains(name) {
+            name = "\(stem)-\(number).aac"
+            number += 1
+        }
+        return name
+    }
+
     /// Whether a folder holding `fileNames` (hidden ones included) is one for
     /// the pass to look at: the marker, or an in-flight lane.
     public static func isCandidate(fileNames: [String]) -> Bool {
         fileNames.contains { $0 == markerFileName || laneFileName(forInFlight: $0) != nil }
     }
 
+    // MARK: - Which Mac
+
+    /// The marker's name for a Mac: 16 hex digits of a SHA-256 of its
+    /// hardware UUID, so a meetings folder synced to other Macs (or shared)
+    /// never carries the UUID itself.
+    public static func hostID(hardwareUUID: String) -> String {
+        let digest = SHA256.hash(data: Data("dev.kleoth.recording-host:\(hardwareUUID.uppercased())".utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// This Mac's ``hostID(hardwareUUID:)``; nil when the hardware UUID
+    /// cannot be read (the marker then names no Mac and is judged by the
+    /// lanes' age, as an unreadable one).
+    public static let currentHostID: String? = {
+        var uuid = [UInt8](repeating: 0, count: 16)
+        var wait = timespec(tv_sec: 2, tv_nsec: 0)
+        let status = uuid.withUnsafeMutableBufferPointer { gethostuuid($0.baseAddress, &wait) }
+        guard status == 0, uuid.contains(where: { $0 != 0 }) else { return nil }
+        let text = NSUUID(uuidBytes: uuid).uuidString
+        return hostID(hardwareUUID: text)
+    }()
+
+    /// The marker's bytes: `{"host":"…","version":1}`, or no host when
+    /// `host` is nil.
+    public static func markerData(host: String?) -> Data {
+        var object: [String: Any] = ["version": 1]
+        if let host { object["host"] = host }
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+        return data + Data("\n".utf8)
+    }
+
+    /// Who made a marker holding `data`, as seen from `thisHost`.
+    public static func owner(ofMarker data: Data, thisHost: String?) -> MarkerOwner {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let host = object["host"] as? String, !host.isEmpty, let thisHost else { return .unknown }
+        return host == thisHost ? .thisMac : .otherMac
+    }
+
     // MARK: - The look at a folder
+
+    /// Who made a marker.
+    public enum MarkerOwner: Sendable, Equatable {
+        case thisMac
+        /// Another Mac: its lock cannot be seen from here.
+        case otherMac
+        /// Empty, unreadable, or naming no Mac.
+        case unknown
+    }
+
+    /// The marker as the pass found it, AFTER taking (or failing to take) its
+    /// lock: a marker a finishing stop removed meanwhile reads as absent.
+    public enum Marker: Sendable, Equatable {
+        case absent
+        case present(owner: MarkerOwner, modified: Date?)
+    }
 
     /// The marker's lock as the pass found it.
     public enum LockState: Sendable, Equatable {
-        /// The pass holds it now: whoever recorded is gone.
+        /// The pass holds it now: whoever recorded on this Mac is gone.
         case acquired
         /// Another holder: a recording in progress.
         case busy
@@ -77,37 +153,48 @@ public enum UnfinishedMeeting {
         /// The in-flight file's size; nil when there is none.
         public var inFlightBytes: Int64?
         public var inFlightModified: Date?
+        /// The finished `.m4a`'s size; nil when there is none.
+        public var finalBytes: Int64?
         /// The finished `.m4a` is there and opens with audio in it.
         public var finalReadable: Bool
 
-        public init(fileName: String, inFlightBytes: Int64?, inFlightModified: Date?, finalReadable: Bool) {
+        public init(
+            fileName: String, inFlightBytes: Int64?, inFlightModified: Date?, finalBytes: Int64? = nil,
+            finalReadable: Bool
+        ) {
             self.fileName = fileName
             self.inFlightBytes = inFlightBytes
             self.inFlightModified = inFlightModified
+            self.finalBytes = finalBytes
             self.finalReadable = finalReadable
         }
+
+        /// Holds something to keep: a finished lane, or in-flight bytes.
+        var holdsBytes: Bool { (inFlightBytes ?? 0) > 0 || finalReadable || (finalBytes ?? 0) > 0 }
     }
 
     /// What the pass read in one folder.
     public struct Snapshot: Sendable, Equatable {
         public var folderName: String
-        /// The marker was there before the pass looked (it creates one to
-        /// lock while it works).
-        public var markerExisted: Bool
+        public var marker: Marker
         public var lock: LockState
         public var lanes: [Lane]
+        /// Every other name in the folder (not the marker, not a lane's
+        /// in-flight or finished file, not a finish's temporary file).
+        public var otherFileNames: [String]
         public var hasMetadata: Bool
         /// `meeting.m4a` is there and opens with audio in it.
         public var combinedReadable: Bool
 
         public init(
-            folderName: String, markerExisted: Bool, lock: LockState, lanes: [Lane],
+            folderName: String, marker: Marker, lock: LockState, lanes: [Lane], otherFileNames: [String],
             hasMetadata: Bool, combinedReadable: Bool
         ) {
             self.folderName = folderName
-            self.markerExisted = markerExisted
+            self.marker = marker
             self.lock = lock
             self.lanes = lanes
+            self.otherFileNames = otherFileNames
             self.hasMetadata = hasMetadata
             self.combinedReadable = combinedReadable
         }
@@ -120,21 +207,33 @@ public enum UnfinishedMeeting {
         /// Lanes whose in-flight file goes: the `.m4a` is already finished, or
         /// the in-flight file holds no byte.
         public var discardInFlight: [String]
-        /// No `meta.json`: write ``minimalMetadata(folderName:)``.
+        /// No `meta.json` and a lane holds something: write
+        /// ``minimalMetadata(folderName:)``.
         public var writeMetadata: Bool
-        /// `meeting.m4a` is missing or unreadable: combine it once the lanes
-        /// are done, when one holds audio.
+        /// Combine `meeting.m4a` once the lanes are done (when one holds
+        /// audio): it is missing or unreadable, or a lane is finished here —
+        /// one built at the stop lacked it.
         public var rebuildCombined: Bool
+        /// The folder holds nothing but the marker and empty lane files (a
+        /// recording stopped in its first instant): it goes, with no
+        /// `meta.json` and no History row.
+        public var removeFolder: Bool
 
-        public init(finish: [String], discardInFlight: [String], writeMetadata: Bool, rebuildCombined: Bool) {
+        public init(
+            finish: [String], discardInFlight: [String], writeMetadata: Bool, rebuildCombined: Bool,
+            removeFolder: Bool = false
+        ) {
             self.finish = finish
             self.discardInFlight = discardInFlight
             self.writeMetadata = writeMetadata
             self.rebuildCombined = rebuildCombined
+            self.removeFolder = removeFolder
         }
 
         /// Only the marker is left to remove.
-        public var isEmpty: Bool { finish.isEmpty && discardInFlight.isEmpty && !writeMetadata && !rebuildCombined }
+        public var isEmpty: Bool {
+            finish.isEmpty && discardInFlight.isEmpty && !writeMetadata && !rebuildCombined && !removeFolder
+        }
     }
 
     public enum Verdict: Sendable, Equatable {
@@ -142,25 +241,38 @@ public enum UnfinishedMeeting {
         case notUnfinished
         /// A recording may be writing it now: never touched.
         case beingRecorded
+        /// Another Mac's marker: that Mac finishes it (a synced folder). Never
+        /// touched here, however old.
+        case otherMac
         case recover(Plan)
     }
 
     /// The pass's decision for one folder.
     ///
-    /// The marker's lock is the proof: held = live, taken by the pass = dead,
-    /// however fresh the files. Without a marker to trust (none was there, or
-    /// it cannot be locked) an in-flight lane changed within
-    /// ``liveWriteWindow`` may still be written: left for a later launch.
+    /// Another Mac's marker: never touched. A held lock: live. This Mac's
+    /// marker with its lock taken by the pass: dead, however fresh the files.
+    /// Anything else (no marker, one that names no Mac, a lock that cannot be
+    /// taken) proves nothing: an in-flight lane or the marker changed within
+    /// ``liveWriteWindow`` means someone may still be writing, and the folder
+    /// waits for a later launch.
     public static func assess(_ snapshot: Snapshot, now: Date) -> Verdict {
         let inFlight = snapshot.lanes.filter { $0.inFlightBytes != nil }
-        guard snapshot.markerExisted || !inFlight.isEmpty else { return .notUnfinished }
+        var markerModified: Date?
+        switch snapshot.marker {
+        case .absent:
+            guard !inFlight.isEmpty else { return .notUnfinished }
+        case .present(.otherMac, _):
+            return .otherMac
+        case .present(_, let modified):
+            markerModified = modified
+        }
         if snapshot.lock == .busy { return .beingRecorded }
-        let lockProvesDead = snapshot.markerExisted && snapshot.lock == .acquired
-        if !lockProvesDead, inFlight.contains(where: { lane in
-            guard let modified = lane.inFlightModified else { return false }
-            return now.timeIntervalSince(modified) < liveWriteWindow
-        }) {
-            return .beingRecorded
+        let provenDead = snapshot.marker.isThisMac && snapshot.lock == .acquired
+        if !provenDead {
+            let activity = inFlight.compactMap(\.inFlightModified) + [markerModified].compactMap { $0 }
+            if activity.contains(where: { now.timeIntervalSince($0) < liveWriteWindow }) {
+                return .beingRecorded
+            }
         }
         var finish: [String] = []
         var discard: [String] = []
@@ -171,12 +283,48 @@ public enum UnfinishedMeeting {
                 finish.append(lane.fileName)
             }
         }
+        let holdsSomething = snapshot.lanes.contains(where: \.holdsBytes)
+        guard holdsSomething else {
+            // A recording stopped before a frame: nothing to list.
+            let leftoversOnly = !snapshot.hasMetadata && snapshot.otherFileNames.isEmpty
+            return .recover(Plan(
+                finish: [], discardInFlight: discard, writeMetadata: false, rebuildCombined: false,
+                removeFolder: leftoversOnly
+            ))
+        }
         return .recover(Plan(
             finish: finish,
             discardInFlight: discard,
             writeMetadata: !snapshot.hasMetadata,
-            rebuildCombined: !snapshot.combinedReadable
+            rebuildCombined: !snapshot.combinedReadable || !finish.isEmpty
         ))
+    }
+
+    // MARK: - The hand-off to transcription
+
+    /// What the pass hands on after finishing a folder.
+    public enum HandOff: Sendable, Equatable {
+        case none
+        /// Queue it as the stop would have (auto-transcribe on).
+        case transcribe
+        /// It has a transcript, made before a lane was finished here (the
+        /// stop could not finish it): transcribe it again, on device, the
+        /// current transcript archived first when it is a cloud one.
+        case transcribeAgain
+    }
+
+    /// The hand-off for a folder the pass finished: only with auto-transcribe
+    /// on, only when the pass did what a stop never got to (the marker was
+    /// there, it wrote `meta.json`, or it finished a lane), and at most once
+    /// per meeting (`handedOffBefore`: recorded by the app, whatever came of
+    /// it, so a meeting is never queued at two launches).
+    public static func handOff(
+        markerFound: Bool, wroteMetadata: Bool, finishedLanes: Bool, autoTranscribe: Bool,
+        handedOffBefore: Bool, hasTranscript: Bool
+    ) -> HandOff {
+        guard autoTranscribe, !handedOffBefore, markerFound || wroteMetadata || finishedLanes else { return .none }
+        if hasTranscript { return finishedLanes ? .transcribeAgain : .none }
+        return .transcribe
     }
 
     // MARK: - Metadata
@@ -216,45 +364,187 @@ public enum UnfinishedMeeting {
     public static func encodedMetadata(_ metadata: MeetingMetadata) throws -> Data {
         try MeetingStore.makeEncoder().encode(metadata)
     }
+
+    // MARK: - Interrupted before 0.7.1
+
+    /// What the History says about a lane or `meeting.m4a` cut before its
+    /// index by 0.7.0 or earlier (a quit, crash or kill while it recorded):
+    /// no Apple framework can open it, and no frame boundary can be found
+    /// without decoding the AAC bitstream, so Kleoth cannot rebuild it.
+    public static let interruptedBefore071Message =
+        "The recording was interrupted before 0.7.1 and its audio file is incomplete."
 }
 
-/// The marker of a meeting being recorded (``UnfinishedMeeting``): made and
-/// locked when the recording starts, held until its stop has finished.
-/// `finish()` removes it; `release()` (or the process ending) leaves the file
-/// for the launch pass. Main-actor use only in the app; `@unchecked Sendable`
-/// like ``AfterMeetingLock``, whose `flock` it uses.
+extension UnfinishedMeeting.Marker {
+    var isThisMac: Bool {
+        if case .present(.thisMac, _) = self { return true }
+        return false
+    }
+}
+
+/// The marker file of a meeting folder (``UnfinishedMeeting``): made and
+/// locked when a recording starts and held until its stop has finished; or
+/// found and locked by the launch pass. `finish()` removes it (only if the
+/// name still points at this file); `release()` (or the process ending)
+/// leaves it for the launch pass. Main-actor use only in the app.
 public final class UnfinishedMeetingMarker: @unchecked Sendable {
     public let url: URL
-    private var lock: AfterMeetingLock?
+    private var descriptor: Int32
+    private var locked: Bool
+    private let device: dev_t
+    private let inode: ino_t
 
-    private init(url: URL, lock: AfterMeetingLock?) {
+    private init(url: URL, descriptor: Int32, locked: Bool, device: dev_t, inode: ino_t) {
         self.url = url
-        self.lock = lock
+        self.descriptor = descriptor
+        self.locked = locked
+        self.device = device
+        self.inode = inode
     }
 
-    /// Makes and locks the marker in `directory`. Nil when it cannot be made
-    /// (the recording goes on: the pass then judges by the lanes' age) or is
-    /// already held (never for a fresh folder).
+    /// Makes and locks the marker in `directory`, naming this Mac. Nil when
+    /// it cannot be made or locked — and then NO file is left behind (the
+    /// recording goes on; the pass judges the folder by the lanes' age).
     public static func begin(in directory: URL) -> UnfinishedMeetingMarker? {
-        let url = directory.appendingPathComponent(UnfinishedMeeting.markerFileName)
-        switch AfterMeetingLock.tryLock(url) {
-        case .acquired(let lock): return UnfinishedMeetingMarker(url: url, lock: lock)
-        case .busy, .unavailable: return nil
-        }
+        begin(in: directory, host: UnfinishedMeeting.currentHostID)
     }
 
-    /// The stop has finished: the marker goes.
+    /// `lock` is `flock(fd, LOCK_EX | LOCK_NB)`; tests make it fail.
+    static func begin(
+        in directory: URL, host: String?, lock: (Int32) -> Int32 = { flock($0, LOCK_EX | LOCK_NB) }
+    ) -> UnfinishedMeetingMarker? {
+        let url = directory.appendingPathComponent(UnfinishedMeeting.markerFileName)
+        let fd = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        var status = lock(fd)
+        while status != 0, errno == EINTR { status = lock(fd) }
+        guard status == 0 else {
+            close(fd)
+            unlink(url.path)
+            return nil
+        }
+        let data = UnfinishedMeeting.markerData(host: host)
+        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        fsync(fd)
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            flock(fd, LOCK_UN)
+            close(fd)
+            unlink(url.path)
+            return nil
+        }
+        return UnfinishedMeetingMarker(url: url, descriptor: fd, locked: true, device: info.st_dev, inode: info.st_ino)
+    }
+
+    /// The pass's look at `directory`'s marker, taken under its lock: the
+    /// marker as it is AFTER the lock (a stop that finished meanwhile removed
+    /// it: absent), and the handle to remove it with. With no marker there,
+    /// the pass makes and locks one of its own (naming no Mac) so a second
+    /// pass, or a recording that starts, finds the folder held;
+    /// `madeByPass` says so. A lock that cannot be had leaves no file made
+    /// here.
+    public struct Look {
+        public var marker: UnfinishedMeeting.Marker
+        public var lock: UnfinishedMeeting.LockState
+        /// Open on the marker (locked or not); nil when none could be opened.
+        public var handle: UnfinishedMeetingMarker?
+        public var madeByPass: Bool
+    }
+
+    public static func look(in directory: URL, thisHost: String? = UnfinishedMeeting.currentHostID) -> Look {
+        look(in: directory, thisHost: thisHost, beforeLock: {})
+    }
+
+    /// `beforeLock` runs between opening the marker and locking it (tests:
+    /// a stop finishing in that instant).
+    public static func look(in directory: URL, thisHost: String?, beforeLock: () -> Void) -> Look {
+        let url = directory.appendingPathComponent(UnfinishedMeeting.markerFileName)
+        for _ in 0..<4 {
+            let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            if fd < 0 {
+                if errno == ENOENT {
+                    // Names no Mac: a pass that dies holding it proves nothing
+                    // about the lanes, which are then judged by their age.
+                    if let own = begin(in: directory, host: nil) {
+                        return Look(marker: .absent, lock: .acquired, handle: own, madeByPass: true)
+                    }
+                    if errno == EEXIST { continue }   // one appeared meanwhile: look again
+                    return Look(marker: .absent, lock: .unavailable, handle: nil, madeByPass: false)
+                }
+                // There, but not openable: it names no Mac this pass can read.
+                var info = stat()
+                let modified = lstat(url.path, &info) == 0 ? Self.date(info.st_mtimespec) : nil
+                return Look(marker: .present(owner: .unknown, modified: modified), lock: .unavailable, handle: nil, madeByPass: false)
+            }
+            beforeLock()
+            var status = flock(fd, LOCK_EX | LOCK_NB)
+            while status != 0, errno == EINTR { status = flock(fd, LOCK_EX | LOCK_NB) }
+            let lockError = status == 0 ? 0 : errno
+            var opened = stat()
+            var named = stat()
+            guard fstat(fd, &opened) == 0 else {
+                close(fd)
+                return Look(marker: .present(owner: .unknown, modified: nil), lock: .unavailable, handle: nil, madeByPass: false)
+            }
+            // The name must still point at the file locked: a stop that
+            // finished between the open and the lock unlinked it first.
+            guard lstat(url.path, &named) == 0, named.st_dev == opened.st_dev, named.st_ino == opened.st_ino else {
+                if status == 0 { flock(fd, LOCK_UN) }
+                close(fd)
+                continue
+            }
+            let owner = UnfinishedMeeting.owner(ofMarker: Self.contents(of: fd), thisHost: thisHost)
+            let modified = Self.date(opened.st_mtimespec)
+            let lock: UnfinishedMeeting.LockState =
+                status == 0 ? .acquired : (lockError == EWOULDBLOCK ? .busy : .unavailable)
+            if lock == .busy {
+                close(fd)
+                return Look(marker: .present(owner: owner, modified: modified), lock: .busy, handle: nil, madeByPass: false)
+            }
+            let handle = UnfinishedMeetingMarker(
+                url: url, descriptor: fd, locked: lock == .acquired, device: opened.st_dev, inode: opened.st_ino
+            )
+            return Look(marker: .present(owner: owner, modified: modified), lock: lock, handle: handle, madeByPass: false)
+        }
+        return Look(marker: .present(owner: .unknown, modified: nil), lock: .unavailable, handle: nil, madeByPass: false)
+    }
+
+    /// The stop has finished: the marker goes (only if its name still points
+    /// at this file), then the lock.
     public func finish() {
-        guard lock != nil else { return }
-        unlink(url.path)
+        remove()
         release()
+    }
+
+    /// Removes the marker if its name still points at this file. Works
+    /// without the lock too (the pass, on a volume without `flock`, once the
+    /// lanes have gone quiet).
+    @discardableResult
+    public func remove() -> Bool {
+        guard descriptor >= 0 else { return false }
+        var named = stat()
+        guard lstat(url.path, &named) == 0, named.st_dev == device, named.st_ino == inode else { return false }
+        return unlink(url.path) == 0
     }
 
     /// The stop has not finished: the file stays for the launch pass.
     public func release() {
-        lock?.release()
-        lock = nil
+        guard descriptor >= 0 else { return }
+        if locked { flock(descriptor, LOCK_UN) }
+        close(descriptor)
+        descriptor = -1
+        locked = false
     }
 
-    deinit { lock?.release() }
+    deinit { release() }
+
+    private static func contents(of fd: Int32) -> Data {
+        var buffer = [UInt8](repeating: 0, count: 1_024)
+        let count = pread(fd, &buffer, buffer.count, 0)
+        return count > 0 ? Data(buffer[0..<count]) : Data()
+    }
+
+    private static func date(_ time: timespec) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
+    }
 }

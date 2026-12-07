@@ -178,6 +178,12 @@ import Testing
         try cut.write(to: copy)
         #expect(cut.count > 4_000)
         #expect((try? AVAudioFile(forReading: copy)) == nil)
+        // What History tells apart from a whole file (a recording interrupted
+        // before 0.7.1), on the encoder's real output.
+        #expect(MPEG4Index.state(of: copy) == .missing)
+        let whole = dir.appendingPathComponent("whole.m4a")
+        do { try writeTone(try openLane(whole, shape), shape, frames: 16_000) }
+        #expect(MPEG4Index.state(of: whole) == .complete)
     }
 
     @Test(arguments: shapes)
@@ -206,16 +212,15 @@ import Testing
         #expect(try samples(final).count == Int(length))
     }
 
-    @Test func aTornTailIsDropped() throws {
+    @Test func aFrameTornByACutIsDroppedWithoutCallingItDamage() throws {
+        // A kill mid-write: the file ends inside a frame.
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let shape = Self.shapes[2]
         let whole = try cutWhileOpen(shape, url: dir.appendingPathComponent("open.aac"), frames: 96_000)
-        // A frame cut in half and the zeros a power cut can leave after it.
-        let torn = whole.prefix(whole.count - 300) + Data(repeating: 0, count: 8_192)
         let final = dir.appendingPathComponent("system.m4a")
         let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
-        try torn.write(to: inFlight)
+        try whole.prefix(whole.count - 300).write(to: inFlight)
 
         let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil)
 
@@ -223,9 +228,117 @@ import Testing
             Issue.record("expected the lane finished, got \(outcome)")
             return
         }
-        // Every frame the file claims decodes.
         #expect(try samples(final).count == Int(kept))
         #expect(kept > 80_000)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["open.aac", "system.m4a"])
+    }
+
+    @Test func zerosAfterATornFrameAreDamageAndTheSourceIsKept() throws {
+        // A power cut: a frame cut in half and zeros after it.
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shape = Self.shapes[2]
+        let whole = try cutWhileOpen(shape, url: dir.appendingPathComponent("open.aac"), frames: 96_000)
+        let torn = whole.prefix(whole.count - 300) + Data(repeating: 0, count: 8_192)
+        let final = dir.appendingPathComponent("system.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        try torn.write(to: inFlight)
+
+        let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil)
+
+        guard case .finishedWithLoss(_, let kept, let skipped, let keptAs) = outcome else {
+            Issue.record("expected the lane finished with loss, got \(outcome)")
+            return
+        }
+        #expect(skipped >= 8_192)
+        #expect(try samples(final).count == Int(kept))
+        #expect(kept > 80_000)
+        #expect(keptAs == "system.recording.damaged.aac")
+        #expect(try Data(contentsOf: dir.appendingPathComponent(keptAs)) == torn)
+        #expect(!FileManager.default.fileExists(atPath: inFlight.path))
+    }
+
+    // MARK: - Damage in the middle
+
+    /// A minute-long lane with `zeros` bytes overwritten by zeros at its
+    /// middle (a power cut, a disk error), as a kill leaves it.
+    private func damagedInTheMiddle(_ shape: Shape, in dir: URL, zeros: Int) throws -> (Data, Int) {
+        let frames = Int(shape.rate * 60)
+        var data = try cutWhileOpen(shape, url: dir.appendingPathComponent("open.aac"), frames: frames)
+        let middle = data.count / 2
+        data.replaceSubrange(middle..<(middle + zeros), with: Data(repeating: 0, count: zeros))
+        return (data, frames)
+    }
+
+    @Test(arguments: shapes)
+    func damageInTheMiddleKeepsEverythingAfterItAndTheSource(_ shape: Shape) throws {
+        // The review's probe: 4 KB of zeros in the middle of a 60 s lane kept
+        // 31.4 s and deleted the source.
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (damaged, frames) = try damagedInTheMiddle(shape, in: dir, zeros: 4_096)
+        let final = dir.appendingPathComponent("mic.m4a")
+        let inFlight = CaptureLaneFile.inFlightURL(forLane: final)
+        try damaged.write(to: inFlight)
+
+        let outcome = CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil)
+
+        guard case .finishedWithLoss(_, let kept, let skipped, let keptAs) = outcome else {
+            Issue.record("expected the lane finished with loss, got \(outcome)")
+            return
+        }
+        let seconds = Double(kept) / shape.rate
+        // Only the damaged span (and the frames it touched) is missing.
+        #expect(seconds > 60 - 3, "kept \(seconds) s of 60")
+        #expect(kept < Int64(frames))
+        #expect(skipped >= 4_096 && skipped < 4_096 + 2 * 8_192)
+        #expect(try samples(final).count == Int(kept))
+        // The source stays, under a name the pass never comes back to.
+        #expect(keptAs == "mic.recording.damaged.aac")
+        #expect(try Data(contentsOf: dir.appendingPathComponent(keptAs)) == damaged)
+        #expect(!FileManager.default.fileExists(atPath: inFlight.path))
+        #expect(!UnfinishedMeetingRecovery.isCandidate(dir))
+        // A second finish of a lane already kept damaged takes the next name.
+        try damaged.write(to: inFlight)
+        guard case .finishedWithLoss(_, _, _, let second) =
+                CaptureLaneFile.finish(inFlight: inFlight, final: final, validFrames: nil) else {
+            Issue.record("expected a second damaged finish")
+            return
+        }
+        #expect(second == "mic.recording.damaged-2.aac")
+    }
+
+    @Test func aSyncPatternInsideTheDamageIsNeverTakenForAFrame() throws {
+        // Junk that starts with a header of the stream's own format (sync,
+        // profile, rate, channels) whose length lands on more junk: the scan
+        // must pick the stream up again at the real next frame, not there.
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shape = Self.shapes[0]
+        let clean = try cutWhileOpen(shape, url: dir.appendingPathComponent("open.aac"), frames: 64_000)
+        let cleanScan = clean.withUnsafeBytes { ADTSFrames.scan($0) }
+        #expect(cleanScan.skippedBytes == 0)
+        #expect(cleanScan.tornTailBytes == 0)
+        let frames = cleanScan.frames
+        #expect(frames.count > 40)
+        let split = frames[frames.count / 2].offset
+        // A fake header: the real first header's bytes with a length of 200.
+        var fake = [UInt8](clean[frames[0].offset..<(frames[0].offset + 7)])
+        let length = 200
+        fake[3] = (fake[3] & 0xFC) | UInt8((length >> 11) & 0x03)
+        fake[4] = UInt8((length >> 3) & 0xFF)
+        fake[5] = (fake[5] & 0x1F) | UInt8((length & 0x07) << 5)
+        var junk = fake + [UInt8](repeating: 0x3C, count: 593)
+        junk[length] = 0x11   // where the fake length lands: no header
+        let damaged = clean.prefix(split) + Data(junk) + clean.suffix(from: split)
+        #expect(damaged.withUnsafeBytes { ADTSFrames.header(in: $0, at: split) } != nil)
+
+        let scan = damaged.withUnsafeBytes { ADTSFrames.scan($0) }
+
+        #expect(scan.frames.count == frames.count)
+        #expect(scan.skippedBytes == junk.count)
+        let payloads = { (data: Data, list: [ADTSFrames.Frame]) in list.map { data[$0.payloadRange] } }
+        #expect(payloads(damaged, scan.frames) == payloads(clean, frames))
     }
 
     // MARK: - Nothing to finish

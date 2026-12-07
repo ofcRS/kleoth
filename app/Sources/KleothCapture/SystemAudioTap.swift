@@ -43,6 +43,10 @@ public final class SystemAudioTap {
     private var ioProcID: AudioDeviceIOProcID?
     private var isRunning = false
 
+    /// The lane's file of a file-backed session, closed by `teardown` once
+    /// the IO block can no longer run (not whenever Core Audio frees it).
+    private var file: AVAudioFile?
+
     /// The tap's stream format, resolved on `start`. Retained so callers (e.g.
     /// `Recorder`) can match writer formats and so the IO thread can wrap each
     /// buffer list without recomputing.
@@ -100,6 +104,7 @@ public final class SystemAudioTap {
                 commonFormat: format.commonFormat,
                 interleaved: format.isInterleaved
             )
+            self.file = file
             // Write-only @Sendable handler; AVAudioFile.write is the only work
             // (plus the tail's conversion and append when there is one).
             let fileBox = SendableAudioFileBox(file)
@@ -325,6 +330,14 @@ public final class SystemAudioTap {
             AudioDeviceDestroyIOProcID(aggregateID, procID)
         }
         ioProcID = nil
+        if let file {
+            // A block already queued runs to its end first; then the file is
+            // closed HERE, its last packets written, before the lane is
+            // finished (`close()` is macOS 15+; on 14, the release below).
+            ioQueue.sync {}
+            if #available(macOS 15.0, *) { file.close() }
+            self.file = nil
+        }
 
         if aggregateID != kAudioObjectUnknown {
             AudioHardwareDestroyAggregateDevice(aggregateID)

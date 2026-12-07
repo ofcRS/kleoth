@@ -642,6 +642,7 @@ struct MenuView: View {
     private var quitDialogTitle: String {
         if screenRecording.isActive { return "A screen recording is in progress." }
         if controller.isRecording { return "A meeting is being recorded." }
+        if controller.isSavingMeeting { return "A meeting is being saved." }
         return "A meeting is still transcribing."
     }
 
@@ -654,11 +655,20 @@ struct MenuView: View {
             parts.append(screenRecording.isActive
                 ? "The meeting being recorded stops and is saved too."
                 : "Quit stops the meeting and saves what was recorded so far.")
+        }
+        if controller.isSavingMeeting {
+            // `beginTerminationStop` waits for a stop in flight within its budget;
+            // what it doesn't finish, the next launch does.
+            parts.append(controller.isRecording
+                ? "A meeting stopped a moment ago is still being saved: Quit waits a few seconds for it."
+                : "Quit waits a few seconds for it to be saved. Anything left is finished the next time Kleoth opens.")
+        }
+        if controller.isRecording || controller.isSavingMeeting {
             parts.append(controller.settings.autoTranscribe
                 ? "It is transcribed the next time Kleoth opens."
                 : "You can transcribe it later from the list.")
         }
-        if controller.isProcessing {
+        if controller.isProcessingBeyondSaving {
             parts.append(parts.isEmpty
                 ? "Quitting stops the processing. The audio stays saved — you can transcribe it later from the list."
                 : "A meeting is still transcribing, and quitting stops that — its audio stays saved.")
