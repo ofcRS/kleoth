@@ -6,6 +6,8 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-07
+
 ### Fixed
 
 - **Quitting while a meeting records no longer loses it.** Before, quitting Kleoth (⌘Q, Quit in the menu, logging out, restarting or shutting down) left the meeting's audio unreadable, with no name and nothing to transcribe. Now the quit stops the meeting and saves it first, as the stop button would: its audio and where it happened at once, then its calendar event and the combined `meeting.m4a` within the next few seconds. The combined file of a meeting longer than about 7 minutes does not fit in that time and is built the next time Kleoth opens. Nothing is transcribed on the way out. With auto-transcribe on, the meeting is transcribed the next time Kleoth opens; otherwise it waits in the list as Untranscribed. Quitting just after stopping a meeting waits a few seconds for it to be saved. Quit in the menu now asks first while a meeting records or is being saved, and a screen recording running at the same time is saved too.
