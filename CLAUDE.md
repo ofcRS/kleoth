@@ -138,8 +138,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `.recording` marker (`{"host": 16 hex of SHA-256 of the hardware UUID}`), flock'd by the recording process; the stop
   turns them into the usual files and removes the marker. A folder still holding either is finished by the launch pass
   (`UnfinishedMeetingRecovery`); another Mac's marker is never touched. A lane with damage skipped keeps its source as
-  `<lane>.recording.damaged.aac`. UserDefaults `dev.kleoth.unfinishedMeetingHandOff` = folders the pass handed to
-  transcription (once each).
+  `<lane>.recording.damaged.aac`; a shorter `.m4a` the pass finished a longer in-flight lane over is kept as
+  `<lane>.before-recovery.m4a`. A lane left unfinished holds the meeting back from transcription (never from one side
+  alone). UserDefaults `dev.kleoth.unfinishedMeetingHandOff` = folders the pass handed to transcription (once each;
+  `<path>#again` = transcribed again once a lane was finished after its transcript).
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
@@ -496,6 +498,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   — on THIS Mac only (`flock` is per Mac): a synced folder is kept safe by the host id in the marker. Packets are
   found by our own scan (`ADTSFrames`: a header counts only if the next one sits where its length says), never by
   `AudioFileReadPacketData`, which stops at the first damaged frame.
+- Never ask Apple's ADTS parser (`AudioFileStream`) for the format of a few frames: it answers `'more'` (1836020325)
+  until it has read about 1 KB, and AAC of digital silence is 11 bytes a frame mono, 13 stereo. 0.7.1 fed it 8 frames
+  and left every meeting whose side opened silent unfinished (macOS 26 and 27). The ASBD and the 39-byte esds cookie
+  come from the ADTS header (`CaptureLaneFile.streamDescription(of:)`, tested equal to the parser's). Synthetic lanes
+  for tests must include silence: a tone from sample 0 hides this.
 - Off-main audio work: `Recorder.combine`, `ChannelAudio.mixToMono` take seconds — `Task.detached`.
 - `LiveTail` lanes sit on HOST time (`LaneClock`): a lane fed more than 1 s after the clock gets silence first. Feed
   synthetic or file audio to both lanes in turn (`LiveTailReplay`, the tests' filler); one whole file before the other
@@ -733,5 +740,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   left to the launch, quit waits for a stop in flight, empty leftovers removed, Transcribe finishes a leftover, the
   0.7.0 message, explicit close + F_FULLFSYNC at stop (no periodic fsync). Red first by mutation (core 7, capture 6);
   the `RecordingController` parts by build and code read only (no app test target).
+- Unreleased (`fix/lane-finish-silent-start`, 2026-12-07, after 0.7.1): lanes that open with silence finish (format +
+  cookie from the ADTS header); no transcript from one side while the other is unfinished; the both-files rule
+  (design §10). Verified: red-first lane tests, parser equivalence, the three real failing lanes finished on copies
+  (macOS 26: the bug reproduced here too), all tests, both builds. Not yet: the second Mac's left meetings at its next
+  launch, a listening check, the messages by eye.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

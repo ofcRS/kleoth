@@ -6,6 +6,12 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A meeting that starts in silence is saved again.** In 0.7.1, a side of a meeting whose first moments were silent (almost always the other side, before anyone speaks; or a muted microphone) could not be turned into its `.m4a` when the meeting stopped, nor when Kleoth opened again: the meeting was left with `system.recording.aac` or `mic.recording.aac` in its folder and History said "No audio found … to transcribe". The audio was never lost. Now these files are finished whatever they start with, and the next time Kleoth opens it finishes the meetings 0.7.1 left this way, combines both sides into `meeting.m4a` and, with auto-transcribe on, transcribes them.
+- **A meeting with one side not finished yet is no longer transcribed from the other side alone.** 0.7.1 could transcribe such a meeting from the microphone only, with nothing to say that the other side was missing. Now it waits: Transcribe says "This meeting's audio could not be finished yet. It is kept in the meeting folder, and Kleoth tries again the next time it opens." A meeting 0.7.1 transcribed from one side is transcribed again on this Mac once its other side is finished (with auto-transcribe on), or says that part of its audio was finished after its transcript, so you can transcribe it again.
+- If a meeting's folder holds both a finished `mic.m4a` and the `mic.recording.aac` it came from, Kleoth keeps the longer one: a shorter `mic.m4a` is kept beside it as `mic.before-recovery.m4a`, never written over.
+
 ## [0.7.1] — 2026-12-07
 
 ### Fixed

@@ -278,7 +278,8 @@ middle kept 31.4 s).
 - A frame running past the end outside a skip is the cut (a kill): not damage. During a skip, a header near the end
   proves nothing.
 - The format and decoder cookie come from Apple's ADTS parser (`AudioFileStream`) fed the first run of whole frames
-  the scan found, never the file's first bytes.
+  the scan found, never the file's first bytes. (0.7.1. Wrong for a lane that opens with silence: replaced by the
+  header's own fields, §10.)
 - Any skipped byte: `.finishedWithLoss(packets:frames:skippedBytes:keptAs:)`, logged; the source kept as
   `mic.recording.damaged.aac` (`-2`, `-3`… if taken). That name is no candidate, so the pass never loops on it. The
   frame count is never applied after damage.
@@ -354,3 +355,115 @@ auto-transcribe sentence; the transcription sentence only for work beyond the sa
   That could not be ruled out without a real-device measurement, so it was left out. macOS writes dirty pages back
   on its own (commonly cited as about 30 s; not measured here), so a power cut may lose up to that much of the end,
   unproven either way (§8).
+
+## 10 Hotfix: a lane that opens with silence (2026-12-07, `fix/lane-finish-silent-start`)
+
+### 10.1 The bug
+
+0.7.1 left two real meetings on the second Mac (macOS 27.2.1) as `.recording.aac`, at the stop AND at every launch
+pass; History said "No audio found for "<title>" to transcribe."
+
+- The finish asked Apple's ADTS parser (`AudioFileStreamGetProperty(kAudioFileStreamProperty_DataFormat)`) for the
+  format, fed only the first ≤ 8 frames (§9.2). It answers `'more'` (1836020325) until it has read about 1 KB.
+- AAC of digital silence is 11-byte frames (mono) and 13-byte frames (stereo): 8 frames are 88–104 bytes. Every
+  real system lane opens with silence (nobody speaks in the first second), and a muted microphone does too.
+- Reproduced here on macOS 26.6.2 before the fix, on copies of the three failing lanes: all three
+  `unreadable("data format failed (1836020325)")`; the scan itself was fine (0 skipped, 0 torn). NOT specific to
+  macOS 27.
+- Parser growth on those copies: 100 bytes → `'more'`; 1,000 bytes and more → the format and a 39-byte cookie.
+- Why the tests missed it: every synthetic lane was a tone from sample 0. After the one 11-byte priming frame each
+  frame was 100–200+ bytes, so 8 frames always passed the parser's ~1 KB. No test wrote silence.
+
+### 10.2 The fix: the format from the header
+
+`CaptureLaneFile.streamDescription(of:)` builds both from the first frame's ADTS header (no parser, no bytes needed
+past the header):
+
+- ASBD: `kAudioFormatMPEG4AAC`, flags 0, the rate from the sampling index (the 13-entry table), channels from the
+  channel configuration (7 → 8), 1,024 frames a packet, bytes and bits 0. Anything but AAC-LC (profile 1), an index
+  ≥ 13 or a configuration outside 1–7 → `notAAC`.
+- Cookie: the 39-byte esds the parser gives: `03 80 80 80 22 | 00 00 | 00 | 04 80 80 80 14 | 40 | 14 | 00 18 00 |
+  00 00 00 00 | 00 00 00 00 | 05 80 80 80 02 | <AudioSpecificConfig, 2 bytes> | 06 80 80 80 01 | 02`, the ASC
+  being `object type 2 (5 bits) | sampling index (4) | channel configuration (4) | 000`: 16 kHz mono `14 08`, 44.1 kHz
+  mono `12 08`, 48 kHz stereo `11 90`. Max and average bit rate stay 0, as the parser leaves them (an `.m4a` written
+  straight by `AVAudioFile` fills them in; decoders ignore them).
+- Test (`theFormatAndCookieFromTheHeaderAreThoseApplesParserGives`): every ASBD field and the 39 cookie bytes equal
+  the parser's fed the WHOLE file, at the three lane shapes, for a tone and for silence.
+- One to three frames: the finish dropped the last frame of a cut lane, and a lane holding nothing past the priming
+  (2,112 frames, two packets) threw `noPackets`. Now the last frame is dropped only when the frames left outlast the
+  priming; priming is clamped to what the packets hold (`min(2112, packets × 1024)`), so one or two packets finish as
+  a valid `.m4a` with no audible frame, and three keep 960 frames.
+- Red first (on the 0.7.1 code, 9 failures: 8 × `'more'`, 1 × `noPackets`), green after, in `CaptureLaneFileTests`:
+  `aLaneThatOpensWithSilenceIsFinishedLikeADirectWrite` (5 s of zeros then a tone, the three shapes: the first 32
+  frames ≤ 16 bytes, samples equal a direct write), `aLaneOfNothingButSilenceIsFinished` (30 s of zeros, cut while
+  open), `aLaneOfOnlyAFewFramesIsFinished` (1, 2, 3 frames).
+- A writer probe (not kept) showed the in-flight file keeps pace with the audio written in silence as in sound
+  (5/30/60/120 s at the three shapes): silence holds nothing back.
+
+### 10.3 Real lanes (copies in a scratch folder, read only; content never opened)
+
+| Lane | Frames | Finished | Seconds | Expected |
+|---|---|---|---|---|
+| a, mic (44.1 kHz mono) | 156,596 | 156,595 packets, 160,351,168 frames | 3636.081 | 3636.15 |
+| a, system (48 kHz stereo) | 170,451 | 170,450 packets, 174,538,688 frames | 3636.223 | 3636.29 |
+| b, system (48 kHz stereo) | 148,766 | 148,765 packets, 152,333,248 frames | 3173.609 | 3173.67 |
+
+The 65–70 ms each is the encoder's priming (2,112 frames) plus the last frame a cut lane's finish drops (1,024): the
+expected figures count every frame. Each finish took 0.17–0.26 s, and the first and the last second of each finished file decoded (sample counts
+only). On a
+copy of folder a holding both these lanes AND `.m4a` files made from them elsewhere, the pass kept the `.m4a` files
+and dropped the in-flight copies (§10.5).
+
+### 10.4 Wording, and no transcript of one side
+
+What 0.7.1 showed for this state:
+
+- At the stop: "Part of this meeting's audio could not be finished. It is kept and will be finished the next time
+  Kleoth opens." (§9.3), and nothing was queued: right.
+- Both lanes unfinished: the launch pass found no audio to hand on; Transcribe then said "No audio found for
+  "<title>" to transcribe." (the leftover's finish failed again, and no `.m4a` was there).
+- One lane unfinished: the pass found the marker and handed the meeting on (auto-transcribe), and a Transcribe click
+  did the same: a transcript of the microphone alone, nothing saying the other side was missing.
+
+Now:
+
+- The pass never hands a meeting on while a lane is left unfinished (`UnfinishedMeeting.handOff`,
+  `lanesLeftUnfinished`), and puts "This meeting's audio could not be finished yet. It is kept in the meeting folder,
+  and Kleoth tries again the next time it opens." on the meeting. Held, not marked: a transcript from one side would
+  be made twice, and the other side's words would be labelled as nobody's.
+- Transcribe (all three) refuses with the same message whenever an in-flight lane with bytes is in the folder
+  (`RecordingController.hasUnfinishedLane`), before the 0.7.0 check and "No audio found"; a leftover it finishes
+  itself and cannot finish says it too.
+- The retry: a lane that could not be finished keeps its in-flight file, so the folder stays a candidate and the
+  next launch tries again (`aLaneLeftUnfinishedHoldsTheMeetingBack`); the folders 0.7.1 left (marker removed, one lane
+  finished, a one-side transcript) finish at the next launch (`aFolderThe071PassLeftIsFinishedAndTranscribedAgain`).
+- The hand-off record: 0.7.1 recorded its one-side hand-off under the folder's path. `.transcribeAgain` now has its
+  own entry (`<path>#again`, `UnfinishedMeeting.handOffRecord`), so that meeting is transcribed again (on device)
+  once its other side is finished, still once. With auto-transcribe off, the meeting says "Part of this meeting's
+  audio was finished after its transcript was made. Transcribe it again to include it." A Transcribe by hand
+  records both entries.
+
+### 10.5 Both `mic.m4a` and `mic.recording.aac`
+
+Before, a readable `.m4a` always won and the in-flight file was deleted. That is right for a finish cut between its
+rename and its removal of the in-flight file (same frames), wrong for an `.m4a` made from part of the lane.
+
+- When both are there, the pass reads the `.m4a`'s length and counts the in-flight file's frames (`ADTSFrames`,
+  less the priming; `CaptureLaneFile.audioFrames(inFlight:)`).
+- `.m4a` ≥ in-flight − 2,048 frames (the dropped last frame and its padding), or the in-flight file holds no frame,
+  or either could not be measured: the `.m4a` stays, the in-flight file goes (as before).
+- A shorter readable `.m4a`: it is kept aside first as `mic.before-recovery.m4a` (`-2`, `-3`… if taken; a hard link,
+  else a copy), then the in-flight lane is finished over the name. If the finish fails, the aside name goes again
+  and the `.m4a` is untouched; if it cannot be kept aside, nothing is written over and the next launch tries again.
+- An unreadable `.m4a`: finished over, nothing to keep.
+- Tests: `aFinishedFileBesideTheInFlightLaneIsKeptWhenItHoldsAllOfIt` (the plan's rule),
+  `aShorterFinishedFileIsKeptAsideNotWrittenOver`, `aFinishedFileThatHoldsTheWholeLaneIsKept`.
+
+### 10.6 Verified, and not
+
+- Verified: the red-first lane tests above; the parser equivalence test; the three real lanes (§10.3) on macOS 26;
+  core (1,237), CLI (20) and capture (116) tests; both builds. Mutations (the hold, the separate record, the
+  length rule) turn their tests red.
+- Not: the app on the second Mac (macOS 27.2.1) finishing the two left meetings at its next launch; a listening
+  check (the lanes were never played or transcribed here); the meeting messages by eye; the `RecordingController`
+  parts by build and code read only (no app test target).
