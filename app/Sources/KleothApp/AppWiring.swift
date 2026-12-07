@@ -135,21 +135,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A screen recording in flight is the one thing worth delaying quit for:
-    /// `finishWriting` needs a moment, and an unfinalized file is debris the
-    /// launch sweep has to rescue. Returns `.terminateLater` and replies once
-    /// the file is closed — or after `finalizeTimeout`, whichever comes first.
+    /// The captures in flight are what is worth delaying quit for, and the
+    /// quit waits for each (`TerminationJoin`): a screen recording's
+    /// `finishWriting` (an unfinalized file is debris the launch sweep has to
+    /// rescue), and a meeting's stop — its lanes closed and `meta.json`
+    /// written before this returns, its `.m4a` files finished and combined
+    /// in the wait (unfinished-meetings design). Returns `.terminateLater`
+    /// and replies once both are done, or after their budgets (5 s each,
+    /// side by side), whichever comes first.
     ///
-    /// Reached by ⌘Q, the popover's Quit, logout and Apple-Event quit. NOT by
-    /// `kill -TERM`/`-9`: AppKit installs no SIGTERM handler, so the process
-    /// dies before any delegate runs and the fragmented file is the safety net.
+    /// Reached by ⌘Q, the popover's Quit, logout, restart, shut down and
+    /// Apple-Event quit. NOT by `kill -TERM`/`-9` or a crash: AppKit installs
+    /// no SIGTERM handler, so the process dies before any delegate runs; the
+    /// fragmented screen file and the meeting lanes' ADTS files (finished by
+    /// the next launch) are the safety nets.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Synchronous, like `applicationWillTerminate`: a `Task` hop may never
-        // run once the app is on its way out.
-        let waiting = MainActor.assumeIsolated {
-            ScreenRecordingController.shared?.beginTerminationStop {
-                NSApp.reply(toApplicationShouldTerminate: true)
-            } ?? false
+        // run once the app is on its way out. Each controller replies on a
+        // later main-queue turn, after this has returned `.terminateLater`.
+        let waiting = MainActor.assumeIsolated { () -> Bool in
+            let join = TerminationJoin { NSApp.reply(toApplicationShouldTerminate: true) }
+            let screenSaved = join.expect()
+            if ScreenRecordingController.shared?.beginTerminationStop(completion: screenSaved) != true {
+                screenSaved()
+            }
+            let meetingSaved = join.expect()
+            if RecordingController.shared?.beginTerminationStop(completion: meetingSaved) != true {
+                meetingSaved()
+            }
+            return join.arm()
         }
         return waiting ? .terminateLater : .terminateNow
     }

@@ -43,6 +43,10 @@ public final class SystemAudioTap {
     private var ioProcID: AudioDeviceIOProcID?
     private var isRunning = false
 
+    /// The lane's file of a file-backed session, closed by `teardown` once
+    /// the IO block can no longer run (not whenever Core Audio frees it).
+    private var file: AVAudioFile?
+
     /// The tap's stream format, resolved on `start`. Retained so callers (e.g.
     /// `Recorder`) can match writer formats and so the IO thread can wrap each
     /// buffer list without recomputing.
@@ -100,16 +104,19 @@ public final class SystemAudioTap {
                 commonFormat: format.commonFormat,
                 interleaved: format.isInterleaved
             )
+            self.file = file
             // Write-only @Sendable handler; AVAudioFile.write is the only work
             // (plus the tail's conversion and append when there is one).
             let fileBox = SendableAudioFileBox(file)
             let failed = self.writeFailed
+            let frames = self.framesCounter
             // The IO cycle is a few hundred frames; 4096 sizes the feeder's
             // scratch with the same headroom the mic's taps get.
             let feeder = tail?.makeFeeder(for: format, bufferSize: 4096)
             return { @Sendable buffer in
                 do {
                     try fileBox.file.write(from: buffer)
+                    frames.add(UInt64(buffer.frameLength))
                 } catch {
                     failed.raise()
                 }
@@ -152,6 +159,10 @@ public final class SystemAudioTap {
     /// `true` if a file-backed session reported a write failure on the IO thread.
     public var didEncounterWriteFailure: Bool { writeFailed.isRaised }
 
+    /// Frames a file-backed session wrote, for the lane's exact finish
+    /// (`CaptureLaneFile`). Read after ``stop()``, like the failure flag.
+    public var framesWritten: Int64 { Int64(framesCounter.value) }
+
     /// The resolved tap stream format from the last `start`, if available.
     public var resolvedFormat: AVAudioFormat? { streamFormat }
 
@@ -163,6 +174,7 @@ public final class SystemAudioTap {
     private func start(makeHandler: (AVAudioFormat?) throws -> BufferHandler?) throws {
         guard !isRunning else { return }
         writeFailed.reset()
+        framesCounter.reset()
         level.reset()
 
         // 1. Build the tap description: exclude *this* process, stereo mixdown of
@@ -318,6 +330,14 @@ public final class SystemAudioTap {
             AudioDeviceDestroyIOProcID(aggregateID, procID)
         }
         ioProcID = nil
+        if let file {
+            // A block already queued runs to its end first; then the file is
+            // closed HERE, its last packets written, before the lane is
+            // finished (`close()` is macOS 15+; on 14, the release below).
+            ioQueue.sync {}
+            if #available(macOS 15.0, *) { file.close() }
+            self.file = nil
+        }
 
         if aggregateID != kAudioObjectUnknown {
             AudioHardwareDestroyAggregateDevice(aggregateID)
@@ -403,4 +423,7 @@ public final class SystemAudioTap {
     /// control thread after ``stop()`` (which joins the IO thread), so it needs
     /// no lock and the IO thread never blocks. See `RenderFlag`.
     private let writeFailed = RenderFlag()
+
+    /// Frames the file-writing IO block wrote; the same single-writer word.
+    private let framesCounter = RenderCounter()
 }

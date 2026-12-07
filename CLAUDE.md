@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1204 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1235 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -63,7 +63,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 **Root package** (macOS 13, dep: swift-argument-parser)
 - `KleothCore`: Models, `HTTPTransport` seam, `Transcription/` (`Transcriber` protocol, `ScribeClient`,
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
-  SpeakerMapping, `Storage/MeetingStore`, `Config/` (Settings, Credentials, Keychain), `Pipeline/`,
+  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain), `Pipeline/`,
   `Dictation/` (chord machine, polisher, log store, `PillGeometry`, `PolishGate`,
   `DictationTranscription` = Scribe budget + retry policy, `DictationAudioStore` = kept clips,
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
@@ -72,7 +72,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext` + `MeetingAttendee`, `MeetingNaming`,
   `CalendarEventMatcher` (+ pinned `CalendarEventKey`, `UpcomingEvents` = Up next)), `PersonalContext/`
   (`PersonalContextPrompt` = the pure block builder, `PersonalContextFiles`, `ContextMeetingScan` + `EarlierMeetings`,
-  `PeopleDirectory`, `PersonalContext` = prepare/preview/`context.json`), `Concurrency/` (`withTimeout`, `withDeadline`), `Updates/` (`UpdatePolicy`: when
+  `PeopleDirectory`, `PersonalContext` = prepare/preview/`context.json`), `Concurrency/` (`withTimeout`, `withDeadline`, `TerminationJoin` = the quit waits for every capture), `Updates/` (`UpdatePolicy`: when
   Sparkle may relaunch, who shows a scheduled find), `LiveHelp/` ("Check that": `LiveCheckSettings` + validation,
   `LiveCheckRemote` = the one ssh/remote-string builder, `T3Agent` + exit-code map, `LiveCheckPrompt` = seed/check
   messages with fenced quoted data, `LiveCheckLedger`/`LiveCheckAnswer`, `LiveCheckMachine`, `LiveCheckRecordStore`,
@@ -92,7 +92,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 
 **`app/` package** (macOS 14.4; deps: `..` as `.package(name: "kleoth-app", path: "..")`,
 KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, WhisperKit 0.18, Sparkle 2.10.1 binary XCFramework)
-- `KleothCapture`: `Recorder` (mic.m4a + system.m4a → 2-channel meeting.m4a), `MicCapture`,
+- `KleothCapture`: `Recorder` (mic.m4a + system.m4a → 2-channel meeting.m4a; lanes ADTS until stop: `CaptureLaneFile`; `UnfinishedMeetingRecovery` = the launch pass), `MicCapture`,
   `SystemAudioTap` (Core Audio process tap), `LocalTranscriber` (WhisperKit), `DictationCapture`,
   `InputDevices`, `AudioFormat` (AAC bit-rate clamp, `TapWriter`), `ObjCExceptions`,
   `ScreenRecording/` (`ScreenRecorder` + sources/sink/mix pump/frame gate/`MovieWriter`), `Meetings/`
@@ -123,7 +123,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 `docs/plans/2026-09-24-positioning.md`, `docs/plans/2026-09-24-demo-mode.md` (`-KleothDemo`: what a demo launch must never do),
 `docs/plans/2026-09-24-meeting-illustrations.md`, `docs/plans/2026-09-24-dictation-context.md`,
 `docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`,
-`docs/plans/2026-12-06-meetings-mcp.md`, `docs/plans/2026-12-06-personal-context.md`, `docs/plans/2026-12-06-after-meeting.md`.
+`docs/plans/2026-12-06-meetings-mcp.md`, `docs/plans/2026-12-06-personal-context.md`, `docs/plans/2026-12-06-after-meeting.md`,
+`docs/plans/2026-12-07-unfinished-meetings.md` (quit/crash/kill during a meeting).
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
@@ -133,6 +134,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   meeting; since `feature/personal-context` also `calendar_event_id`/`calendar_series_key`/`calendar_name`/
   `calendar_attendees`/`calendar_organizer` (`{name, email, is_user, status}`)/`calendar_notes` ≤ 4,000); no
   `transcript.json` = "Untranscribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
+  While it records (since `fix/quit-during-meeting`): `mic.recording.aac`/`system.recording.aac` (ADTS) and a hidden
+  `.recording` marker (`{"host": 16 hex of SHA-256 of the hardware UUID}`), flock'd by the recording process; the stop
+  turns them into the usual files and removes the marker. A folder still holding either is finished by the launch pass
+  (`UnfinishedMeetingRecovery`); another Mac's marker is never touched. A lane with damage skipped keeps its source as
+  `<lane>.recording.damaged.aac`. UserDefaults `dev.kleoth.unfinishedMeetingHandOff` = folders the pass handed to
+  transcription (once each).
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
@@ -481,6 +488,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   that lines the lanes up by frame resamples first (`Recorder.combine` streams both to the higher rate). Up to 0.5.7
   it didn't (`meeting.m4a` ×3, the other side slowed); `MeetingAudioRepair` rebuilds those at launch, once per output
   folder (it tells old files by rate, new ones by the `dev.kleoth.combine` xattr every combine sets).
+- An `.m4a` writes its packet index (`moov`) at close: one cut by a quit, crash or kill holds every packet and never
+  opens (`'dta?'`), and rebuilding it means walking the AAC bitstream (libfaad, GPL: never in this repo). So never
+  write a meeting lane straight to `.m4a`: it records as ADTS (`CaptureLaneFile`, the `.aac` extension) and is
+  packet-copied to `.m4a` at stop (lossless, ~0.3 s for 30 min). A quit's stop is synchronous up to closed lanes +
+  `meta.json` (`beginTerminationStop`); the `.recording` marker's lock is what keeps the launch pass off a live folder
+  — on THIS Mac only (`flock` is per Mac): a synced folder is kept safe by the host id in the marker. Packets are
+  found by our own scan (`ADTSFrames`: a header counts only if the next one sits where its length says), never by
+  `AudioFileReadPacketData`, which stops at the first damaged frame.
 - Off-main audio work: `Recorder.combine`, `ChannelAudio.mixToMono` take seconds — `Task.detached`.
 - `LiveTail` lanes sit on HOST time (`LaneClock`): a lane fed more than 1 s after the clock gets silence first. Feed
   synthetic or file audio to both lanes in turn (`LiveTailReplay`, the tests' filler); one whole file before the other
@@ -708,5 +723,15 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   undecodable = run, protected folders, Reminders fallback + adoption, deadlines, evicted notes. Verified by tests
   (red first, then every fix undone at once → red) and both builds; not yet: ReminderStore against EventKit, the quit
   path in the running app, the new surfaces by eye (design §12 items 9–11).
+- Unreleased (`fix/quit-during-meeting`, 2026-12-07): a quit while a meeting records stops and saves it (lanes +
+  `meta.json` at once, finish + combine within 5 s, both captures joined); lanes record as ADTS and a launch pass
+  finishes quit/crash/kill leftovers (auto-transcribe then queues them). Verified: tests (core, CLI, capture: finished
+  lane == direct write, cut ADTS vs cut `.m4a`, recovery plans), both builds, kill probes on synthetic lanes. Not
+  yet: a real quit/logout or `kill -9` of the app, a real mic, a power cut, the quit dialog by eye (design §8).
+  Review round (design §9, same day): host-owned markers, damage resync + kept source, a lane finished later rebuilds
+  `meeting.m4a`, the hand-off once, no marker left without a lock, decided under the lock, a raised capture stop
+  left to the launch, quit waits for a stop in flight, empty leftovers removed, Transcribe finishes a leftover, the
+  0.7.0 message, explicit close + F_FULLFSYNC at stop (no periodic fsync). Red first by mutation (core 7, capture 6);
+  the `RecordingController` parts by build and code read only (no app test target).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

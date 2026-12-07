@@ -34,6 +34,10 @@ public final class MicCapture {
     /// allocation-free.
     private let writeFailed = RenderFlag()
 
+    /// Frames appended to the file (at its rate), for the lane's exact finish
+    /// (`CaptureLaneFile`). Same single-writer word as `writeFailed`.
+    private let framesCounter = RenderCounter()
+
     /// Meter for the pill: the RMS of the most recent tap buffer's first
     /// channel (the screen recorder's `MicrophoneSource.level` idiom). Stored
     /// on the render thread, read from the main actor without a hop — see
@@ -70,6 +74,7 @@ public final class MicCapture {
     public func start(writingTo outputURL: URL) throws {
         guard !isRunning else { return }
         writeFailed.reset()
+        framesCounter.reset()
         level.reset()
 
         // A local until the session is live: every throw below frees it.
@@ -126,6 +131,7 @@ public final class MicCapture {
     ///   that does not match the hardware (see `DictationCapture.installTap`).
     private func installTap(_ writer: TapWriter, on engine: AVAudioEngine) throws {
         let failed = writeFailed
+        let frames = framesCounter
         let level = level
         let input = engine.inputNode
         // Built here, on the control thread, for this tap's format; the
@@ -140,7 +146,7 @@ public final class MicCapture {
                     level.storeRMS(of: channels[0], count: Int(buffer.frameLength))
                 }
                 do {
-                    _ = try writer.write(buffer)
+                    frames.add(UInt64(try writer.write(buffer)))
                 } catch {
                     failed.raise()
                 }
@@ -254,7 +260,11 @@ public final class MicCapture {
         // the engine, which is what lets a headset leave hands-free mode.
         releaseEngine()
         level.reset()   // after the render thread is quiesced, so no late store survives
-        // Releasing the last reference flushes and closes the AAC file.
+        // Closed HERE, before the lane is finished, not whenever the last
+        // reference goes (the engine's tap block holds one too): the
+        // encoder's last packets reach the file first. `close()` is macOS 15+;
+        // on 14 the release below closes it once the tap block is freed.
+        if #available(macOS 15.0, *) { file?.close() }
         file = nil
         isRunning = false
     }
@@ -262,4 +272,8 @@ public final class MicCapture {
     /// `true` if the render thread reported a buffer-write failure during the
     /// last session. Valid to read after ``stop()``.
     public var didEncounterWriteFailure: Bool { writeFailed.isRaised }
+
+    /// Frames the last session appended to its file, at the file's rate.
+    /// Valid to read after ``stop()``.
+    public var framesWritten: Int64 { Int64(framesCounter.value) }
 }

@@ -6,6 +6,15 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-07
+
+### Fixed
+
+- **Quitting while a meeting records no longer loses it.** Before, quitting Kleoth (⌘Q, Quit in the menu, logging out, restarting or shutting down) left the meeting's audio unreadable, with no name and nothing to transcribe. Now the quit stops the meeting and saves it first, as the stop button would: its audio and where it happened at once, then its calendar event and the combined `meeting.m4a` within the next few seconds. The combined file of a meeting longer than about 7 minutes does not fit in that time and is built the next time Kleoth opens. Nothing is transcribed on the way out. With auto-transcribe on, the meeting is transcribed the next time Kleoth opens; otherwise it waits in the list as Untranscribed. Quitting just after stopping a meeting waits a few seconds for it to be saved. Quit in the menu now asks first while a meeting records or is being saved, and a screen recording running at the same time is saved too.
+- **A crash or a force quit no longer loses a meeting's audio.** Kleoth now writes each side of a meeting in a form that stays readable if the app stops suddenly, and turns it into the usual `mic.m4a` and `system.m4a` when the meeting stops (the files of a normally stopped meeting are exactly as before). The next time Kleoth opens, it finishes any meeting left unfinished: it rebuilds the audio, gives the meeting a name and lists it, and transcribes it if auto-transcribe is on. In tests, a forced quit lost nothing that had been recorded. A power cut has not been tested: audio the Mac had not yet written to its disk can be missing. If part of a recording is damaged, Kleoth keeps everything around it and keeps the original file beside the meeting (`mic.recording.damaged.aac`).
+- With the Kleoth folder synced between Macs, a meeting another Mac is recording (or left unfinished) is never touched on this one.
+- Meetings cut short by a quit or a crash in 0.7.0 or earlier cannot be repaired by Kleoth: their audio files were left without the index a player needs. History now says so ("The recording was interrupted before 0.7.1 and its audio file is incomplete.") instead of "AudioError error 0".
+
 ## [0.7.0] — 2026-12-06
 
 ### Added
