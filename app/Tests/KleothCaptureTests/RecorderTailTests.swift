@@ -22,6 +22,8 @@ import Testing
 
         var levels: AudioLevels { .zero }
         var micWriteFailed: Bool { false }
+        var micFramesWritten: Int64 { 0 }
+        var systemFramesWritten: Int64 { 0 }
 
         func startSystem(writingTo url: URL, tail: LaneTail?) throws {
             systemStarts += 1

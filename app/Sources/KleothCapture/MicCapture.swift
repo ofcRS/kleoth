@@ -34,6 +34,10 @@ public final class MicCapture {
     /// allocation-free.
     private let writeFailed = RenderFlag()
 
+    /// Frames appended to the file (at its rate), for the lane's exact finish
+    /// (`CaptureLaneFile`). Same single-writer word as `writeFailed`.
+    private let framesCounter = RenderCounter()
+
     /// Meter for the pill: the RMS of the most recent tap buffer's first
     /// channel (the screen recorder's `MicrophoneSource.level` idiom). Stored
     /// on the render thread, read from the main actor without a hop — see
@@ -70,6 +74,7 @@ public final class MicCapture {
     public func start(writingTo outputURL: URL) throws {
         guard !isRunning else { return }
         writeFailed.reset()
+        framesCounter.reset()
         level.reset()
 
         // A local until the session is live: every throw below frees it.
@@ -126,6 +131,7 @@ public final class MicCapture {
     ///   that does not match the hardware (see `DictationCapture.installTap`).
     private func installTap(_ writer: TapWriter, on engine: AVAudioEngine) throws {
         let failed = writeFailed
+        let frames = framesCounter
         let level = level
         let input = engine.inputNode
         // Built here, on the control thread, for this tap's format; the
@@ -140,7 +146,7 @@ public final class MicCapture {
                     level.storeRMS(of: channels[0], count: Int(buffer.frameLength))
                 }
                 do {
-                    _ = try writer.write(buffer)
+                    frames.add(UInt64(try writer.write(buffer)))
                 } catch {
                     failed.raise()
                 }
@@ -262,4 +268,8 @@ public final class MicCapture {
     /// `true` if the render thread reported a buffer-write failure during the
     /// last session. Valid to read after ``stop()``.
     public var didEncounterWriteFailure: Bool { writeFailed.isRaised }
+
+    /// Frames the last session appended to its file, at the file's rate.
+    /// Valid to read after ``stop()``.
+    public var framesWritten: Int64 { Int64(framesCounter.value) }
 }

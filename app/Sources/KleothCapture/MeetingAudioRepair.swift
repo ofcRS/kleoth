@@ -267,8 +267,9 @@ public enum MeetingAudioRepair {
 
     /// `F_FULLFSYNC`: the file's bytes reach the disk itself (plain `fsync`
     /// leaves them in the drive's cache), so a power cut after the rename
-    /// cannot leave a `meeting.m4a` that was never written out.
-    private static func flushToDisk(_ url: URL) throws {
+    /// cannot leave a `meeting.m4a` that was never written out (nor a finished
+    /// lane, `CaptureLaneFile`, whose in-flight file is removed right after).
+    static func flushToDisk(_ url: URL) throws {
         let descriptor = open(url.path, O_RDONLY)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }

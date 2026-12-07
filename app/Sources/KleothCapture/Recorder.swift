@@ -12,7 +12,8 @@ public enum RecorderError: Error, Sendable {
 }
 
 /// Owns the microphone and system-audio capture, writing `mic.m4a` and
-/// `system.m4a` as separate files, and can build a single 2-channel `.m4a`
+/// `system.m4a` as separate files (each as ADTS under its in-flight name
+/// while it records, finished at stop: ``CaptureLaneFile``), and can build a single 2-channel `.m4a`
 /// (channel 0 = mic, channel 1 = system) suitable for Scribe multi-channel
 /// transcription.
 ///
@@ -47,6 +48,22 @@ public final class Recorder {
     public static let micFileName = "mic.m4a"
     public static let systemFileName = "system.m4a"
     public static let combinedFileName = "combined.m4a"
+
+    /// The frames each lane handed its encoder, for an exact finish
+    /// (``CaptureLaneFile/finish(inFlight:final:validFrames:)``).
+    public struct LaneFrames: Sendable, Equatable {
+        public var mic: Int64
+        public var system: Int64
+
+        public init(mic: Int64, system: Int64) {
+            self.mic = mic
+            self.system = system
+        }
+    }
+
+    /// How each lane's finish went in the last ``stop()``, keyed by its file
+    /// name (`mic.m4a`, `system.m4a`). Empty before the first stop.
+    public private(set) var laneOutcomes: [String: CaptureLaneFile.Outcome] = [:]
 
     public init() {
         lanes = DeviceLanes()
@@ -84,6 +101,11 @@ public final class Recorder {
     /// Begins recording mic and system audio into `outputDir` as two separate
     /// files (`mic.m4a`, `system.m4a`). Idempotent while already recording.
     ///
+    /// While it records, each lane is written under its in-flight name
+    /// (`mic.recording.aac`, ADTS: readable up to its last frame whatever
+    /// stops the process); ``stop()`` finishes both into their `.m4a`
+    /// (`CaptureLaneFile`, docs/plans/2026-12-07-unfinished-meetings.md).
+    ///
     /// - Note: requires signed bundle + TCC grants at runtime.
     public func start(outputDir: URL) throws {
         guard !isRecording else { return }
@@ -94,8 +116,8 @@ public final class Recorder {
         )
         outputDirectory = outputDir
 
-        let micURL = outputDir.appendingPathComponent(Self.micFileName)
-        let systemURL = outputDir.appendingPathComponent(Self.systemFileName)
+        let micURL = CaptureLaneFile.inFlightURL(forLane: outputDir.appendingPathComponent(Self.micFileName))
+        let systemURL = CaptureLaneFile.inFlightURL(forLane: outputDir.appendingPathComponent(Self.systemFileName))
 
         // Capture the alignment anchor immediately before kicking off IO.
         startAnchor = mach_absolute_time()
@@ -107,6 +129,7 @@ public final class Recorder {
         do {
             try lanes.startSystem(writingTo: systemURL, tail: tail?.system)
         } catch {
+            try? FileManager.default.removeItem(at: systemURL)
             startAnchor = nil
             outputDirectory = nil
             liveTail = nil
@@ -118,6 +141,10 @@ public final class Recorder {
         } catch {
             // Roll back the system tap so we don't leak a running device.
             lanes.stopSystem()
+            // The milliseconds it wrote are not a meeting: nothing is left for
+            // the launch pass to turn into one.
+            try? FileManager.default.removeItem(at: systemURL)
+            try? FileManager.default.removeItem(at: micURL)
             startAnchor = nil
             outputDirectory = nil
             liveTail = nil
@@ -138,9 +165,23 @@ public final class Recorder {
     /// session, so `mic.m4a` is short or empty. Valid after ``stop()``.
     public var micWriteFailed: Bool { lanes.micWriteFailed }
 
-    /// Stops recording and finalizes both output files. Idempotent.
+    /// Stops recording and finalizes both output files: ``stopCapture()``,
+    /// then ``finishLaneFiles(in:frames:)`` (a packet copy, about a second
+    /// per hour of a lane). How each lane went: ``laneOutcomes``. Idempotent.
     public func stop() throws {
-        guard isRecording else { return }
+        guard let frames = stopCapture(), let dir = outputDirectory else { return }
+        laneOutcomes = Self.finishLaneFiles(in: dir, frames: frames)
+    }
+
+    /// Stops both captures and closes their files, WITHOUT finishing them into
+    /// `.m4a`: every frame the encoders handed out is on disk and readable
+    /// (ADTS), whatever happens to the process next. Milliseconds; the quit
+    /// runs it on the main thread before it waits for anything
+    /// (`RecordingController.beginTerminationStop`). Returns the frames each
+    /// lane wrote, for ``finishLaneFiles(in:frames:)``; nil when not recording.
+    @discardableResult
+    public func stopCapture() -> LaneFrames? {
+        guard isRecording else { return nil }
         // Stop the mic engine first, then the system device; both teardown
         // paths are themselves idempotent and quiesce their audio threads
         // before closing files.
@@ -150,6 +191,22 @@ public final class Recorder {
         // its memory goes with this reference.
         liveTail = nil
         isRecording = false
+        return LaneFrames(mic: lanes.micFramesWritten, system: lanes.systemFramesWritten)
+    }
+
+    /// Finishes both lanes of a stopped recording in `dir` into `mic.m4a` and
+    /// `system.m4a` (``CaptureLaneFile``). `frames` from ``stopCapture()``
+    /// trims each lane exactly; nil (a lane cut by a crash) drops its last
+    /// frame instead. Static and `Sendable`-only, so it runs in a detached task.
+    public static func finishLaneFiles(in dir: URL, frames: LaneFrames?) -> [String: CaptureLaneFile.Outcome] {
+        var outcomes: [String: CaptureLaneFile.Outcome] = [:]
+        for (name, count) in [(micFileName, frames?.mic), (systemFileName, frames?.system)] {
+            let final = dir.appendingPathComponent(name)
+            outcomes[name] = CaptureLaneFile.finish(
+                inFlight: CaptureLaneFile.inFlightURL(forLane: final), final: final, validFrames: count
+            )
+        }
+        return outcomes
     }
 
     /// Combines `mic.m4a` and `system.m4a` into a single 2-channel `.m4a`
@@ -493,6 +550,9 @@ final class MonoLaneReader: @unchecked Sendable {
 protocol RecorderLanes: AnyObject {
     var levels: AudioLevels { get }
     var micWriteFailed: Bool { get }
+    /// Frames each lane handed its file's encoder; read after its stop.
+    var micFramesWritten: Int64 { get }
+    var systemFramesWritten: Int64 { get }
     func startSystem(writingTo url: URL, tail: LaneTail?) throws
     func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws
     func stopMic()
@@ -507,6 +567,8 @@ final class DeviceLanes: RecorderLanes {
 
     var levels: AudioLevels { AudioLevels(mic: mic.level.level, system: systemTap.level.level) }
     var micWriteFailed: Bool { mic.didEncounterWriteFailure }
+    var micFramesWritten: Int64 { mic.framesWritten }
+    var systemFramesWritten: Int64 { systemTap.framesWritten }
 
     /// The tap's IO block holds the lane's feeder until `stop` destroys the
     /// IO proc (a failed start tears it down the same way).
