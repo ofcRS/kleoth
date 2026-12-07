@@ -6,6 +6,8 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-07
+
 ### Fixed
 
 - **A meeting that starts in silence is saved again.** In 0.7.1, a side of a meeting whose first moments were silent (almost always the other side, before anyone speaks; or a muted microphone) could not be turned into its `.m4a` when the meeting stopped, nor when Kleoth opened again: the meeting was left with `system.recording.aac` or `mic.recording.aac` in its folder and History said "No audio found … to transcribe". The audio was never lost. Now these files are finished whatever they start with, and the next time Kleoth opens it finishes the meetings 0.7.1 left this way, combines both sides into `meeting.m4a` and, with auto-transcribe on, transcribes them.
