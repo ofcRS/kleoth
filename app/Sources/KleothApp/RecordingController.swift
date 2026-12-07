@@ -215,6 +215,28 @@ public final class RecordingController: ObservableObject {
     /// Directory of the in-progress recording (created on `start`).
     private var activeRecordingDir: URL?
 
+    /// The in-progress recording's `.recording` marker, its lock held from
+    /// `start()` until the stop has finished (`UnfinishedMeeting`): a folder
+    /// left with it is finished by the next launch. Nil when it could not be
+    /// made (the recording goes on; the launch pass then judges by the
+    /// lanes' age).
+    private var activeCaptureMarker: UnfinishedMeetingMarker?
+
+    /// The quit's stop of a meeting (`beginTerminationStop`): the reply it
+    /// owes `applicationShouldTerminate`, and its budget timer.
+    private var terminationCompletion: (@MainActor () -> Void)?
+    private var terminationTimeout: Task<Void, Never>?
+    /// The quit's meeting marker, its lock held until the process ends.
+    private var terminationMarker: UnfinishedMeetingMarker?
+
+    /// How long a quit waits for a meeting's audio to be finished and
+    /// combined before the app goes anyway: the screen recording's
+    /// `finalizeTimeout`, and the two waits run side by side. The lanes are
+    /// closed and `meta.json` written before the wait starts; what does not
+    /// fit (a combine runs about 90× real time, probed: 10 min of meeting in
+    /// 6.4 s, so about 7 minutes fit) is done at the next launch.
+    static let quitBudgetSeconds: Double = 5
+
     /// Wall-clock time the in-progress recording began (for `startedAt`).
     private var activeRecordingStartedAt: Date?
 
@@ -1001,8 +1023,12 @@ public final class RecordingController: ObservableObject {
             return .failed(statusMessage)
         }
 
+        var marker: UnfinishedMeetingMarker?
         do {
             let dir = try makeSessionDirectory()
+            // The folder is unfinished until its stop has finished; the lock
+            // tells the launch pass (of any process) it is being recorded.
+            marker = UnfinishedMeetingMarker.begin(in: dir)
             let recorder = Recorder()
             let current = AppConfig.settings()
             recorder.inputDeviceId = current.inputDeviceId
@@ -1013,6 +1039,7 @@ public final class RecordingController: ObservableObject {
             let since = Date()
             recorderBox = recorder
             activeRecordingDir = dir
+            activeCaptureMarker = marker
             activeRecordingStartedAt = since
             activeRecordingOrigin = origin
             activeRecordingEvent = event
@@ -1025,6 +1052,8 @@ public final class RecordingController: ObservableObject {
             notifyCapture(.started(since: since, directory: dir))
             return .started(since: since)
         } catch {
+            // Nothing was recorded (a failed start leaves no lane): no marker either.
+            marker?.finish()
             recorderBox = nil
             activeRecordingDir = nil
             activeRecordingStartedAt = nil
@@ -1050,38 +1079,17 @@ public final class RecordingController: ObservableObject {
             return "Nothing is recording."
         }
 
-        isRecording = false
-        // The meeting's length ends here, not after the seconds of finalize below.
-        let stoppedAt = Date()
-        let startedAt = activeRecordingStartedAt ?? stoppedAt
-        // Where the meeting happened, read NOW: before `recordingSince` goes
-        // nil and before the first `await`. The detection controller hears
-        // that change at this method's first suspension, and its detector then
-        // forgets the meeting's linked source — read after the finalize, a
-        // call that held the mic < 20 s would get no app or service at all
-        // (pre-flight I-10). The origin is this controller's own.
-        var context = meetingContextProvider?(startedAt, stoppedAt) ?? MeetingContext()
-        context.startedFrom = activeRecordingOrigin.rawValue
-        let pinnedEvent = activeRecordingEvent
-        activeRecordingEvent = nil
-        activeRecordingCalendar = nil
-
-        guard let recorder = recorderBox as? Recorder, let dir = activeRecordingDir else {
+        guard let ending = endActiveRecording(), let recorder = ending.recorder as? Recorder else {
             statusMessage = "No active recording to stop."
-            recorderBox = nil
-            activeRecordingDir = nil
-            recordingSince = nil
             notifyCapture(.stopFailed(message: statusMessage, directory: nil))
             return statusMessage
         }
-
-        // Capture everything this meeting needs (above), then free the capture
-        // slot immediately so the next recording can start while this one
-        // finalizes and transcribes in the background.
-        recorderBox = nil
-        activeRecordingDir = nil
-        activeRecordingStartedAt = nil
-        recordingSince = nil
+        let dir = ending.dir
+        let startedAt = ending.startedAt
+        let stoppedAt = ending.stoppedAt
+        var context = ending.context
+        let pinnedEvent = ending.pinnedEvent
+        let marker = ending.marker
 
         // Mark the folder as processing *before* the scan: that's what flips
         // `loadRecentMeetings` from hiding it (active recording) to listing it
@@ -1105,7 +1113,10 @@ public final class RecordingController: ObservableObject {
             let mic = dir.appendingPathComponent(Recorder.micFileName)
             let system = dir.appendingPathComponent(Recorder.systemFileName)
             nonisolated(unsafe) let capture = recorder
-            (audioFileURL, microphoneLost) = try await Task.detached(priority: .userInitiated) {
+            let laneOutcomes: [String: CaptureLaneFile.Outcome]
+            (audioFileURL, microphoneLost, laneOutcomes) = try await Task.detached(priority: .userInitiated) {
+                // Stops both captures and finishes each lane's ADTS file into
+                // its `.m4a` (`CaptureLaneFile`: a packet copy).
                 try capture.stop()
                 // The combine takes whichever channel holds audio, so a dead
                 // microphone lane still leaves a playable, transcribable file.
@@ -1113,10 +1124,18 @@ public final class RecordingController: ObservableObject {
                     micURL: mic, systemURL: system, outputURL: twoChannel
                 )
                 let lost = capture.micWriteFailed || !Recorder.holdsAudio(mic)
-                return (combined ?? (lost ? system : mic), lost)
+                return (combined ?? (lost ? system : mic), lost, capture.laneOutcomes)
             }.value
+            for (lane, outcome) in laneOutcomes.sorted(by: { $0.key < $1.key }) {
+                if case .unreadable(let reason) = outcome {
+                    // Its in-flight file stays: the next launch tries it again.
+                    log.error("\(lane, privacy: .public) not finished: \(reason, privacy: .public)")
+                }
+            }
         } catch {
             reportMeetingError("Recording stopped with errors: \(error.localizedDescription)", in: dir)
+            // The stop did not finish: the marker stays for the next launch.
+            marker?.release()
             // Resurfaces the saved audio as an "Untranscribed" row.
             unmarkProcessing(dir)
             notifyCapture(.stopFailed(message: error.localizedDescription, directory: dir))
@@ -1170,6 +1189,9 @@ public final class RecordingController: ObservableObject {
             seconds: stoppedAt.timeIntervalSince(startedAt),
             transcribing: settings.autoTranscribe
         ))
+        // The stop is done (the hand-off below runs in this same turn): the
+        // folder is a finished meeting, its marker goes.
+        marker?.finish()
 
         // Auto-transcribe is opt-in: with it off, the audio (including the
         // combined meeting.m4a built above, needed for playback) and the
@@ -1200,6 +1222,180 @@ public final class RecordingController: ObservableObject {
             )
         }
         return "Recording saved — transcribing in the background."
+    }
+
+    /// What every stop takes from the active recording before its first
+    /// `await` (`stop()` and the quit's `beginTerminationStop`).
+    private struct EndingRecording {
+        /// The `Recorder` (type-erased like `recorderBox`).
+        let recorder: AnyObject
+        let dir: URL
+        let startedAt: Date
+        let stoppedAt: Date
+        var context: MeetingContext
+        let pinnedEvent: CalendarEventKey?
+        let marker: UnfinishedMeetingMarker?
+    }
+
+    /// The synchronous first half of a stop: `isRecording` false, the
+    /// meeting's context read, the capture slot freed. Nil (and the slot
+    /// cleared) when no recorder or folder is there to stop.
+    private func endActiveRecording() -> EndingRecording? {
+        isRecording = false
+        // The meeting's length ends here, not after the seconds of finalize below.
+        let stoppedAt = Date()
+        let startedAt = activeRecordingStartedAt ?? stoppedAt
+        // Where the meeting happened, read NOW: before `recordingSince` goes
+        // nil and before the first `await`. The detection controller hears
+        // that change at the caller's first suspension, and its detector then
+        // forgets the meeting's linked source — read after the finalize, a
+        // call that held the mic < 20 s would get no app or service at all
+        // (pre-flight I-10). The origin is this controller's own.
+        var context = meetingContextProvider?(startedAt, stoppedAt) ?? MeetingContext()
+        context.startedFrom = activeRecordingOrigin.rawValue
+        let pinnedEvent = activeRecordingEvent
+        activeRecordingEvent = nil
+        activeRecordingCalendar = nil
+        let marker = activeCaptureMarker
+        activeCaptureMarker = nil
+
+        guard let recorder = recorderBox, let dir = activeRecordingDir else {
+            marker?.release()
+            recorderBox = nil
+            activeRecordingDir = nil
+            recordingSince = nil
+            return nil
+        }
+
+        // Capture everything this meeting needs (above), then free the capture
+        // slot immediately so the next recording can start while this one
+        // finalizes and transcribes in the background.
+        recorderBox = nil
+        activeRecordingDir = nil
+        activeRecordingStartedAt = nil
+        recordingSince = nil
+        return EndingRecording(
+            recorder: recorder, dir: dir, startedAt: startedAt, stoppedAt: stoppedAt,
+            context: context, pinnedEvent: pinnedEvent, marker: marker
+        )
+    }
+
+    // MARK: - Quit
+
+    /// Quit while a meeting records (`applicationShouldTerminate`: ⌘Q, the
+    /// popover's Quit, logout, restart, shut down, an Apple-Event quit; NOT a
+    /// `kill`, a crash or a power cut — the launch pass covers those). Returns
+    /// false at once when no meeting records; otherwise stops it and calls
+    /// `completion` on a LATER main-queue turn once its audio is finished, or
+    /// after `quitBudgetSeconds`, whichever comes first.
+    ///
+    /// Synchronous before it returns, on purpose (a `Task` hop may never run
+    /// once the app is on its way out): the meeting's context is read, both
+    /// captures are stopped and their files closed — every frame is on disk,
+    /// readable — and `meta.json` is written with the context and a
+    /// placeholder title. Then, within the budget and side by side: the
+    /// calendar look-up (a found event renames it and fills the context, as
+    /// at a normal stop), and off the main actor each lane finished into its
+    /// `.m4a` and `meeting.m4a` combined beside its final name and renamed
+    /// (never half-written). Nothing is transcribed, summarized or acted on.
+    ///
+    /// The `.recording` marker is left on purpose: whatever the budget did not
+    /// cover (a combine runs about 90× real time) the next launch finishes,
+    /// and with auto-transcribe on it then transcribes the meeting, as the
+    /// stop would have (`recoverUnfinishedMeetings`). With it off the meeting
+    /// lists as Untranscribed.
+    func beginTerminationStop(completion: @escaping @MainActor () -> Void) -> Bool {
+        guard isRecording, #available(macOS 14.4, *) else { return false }
+        guard let ending = endActiveRecording(), let recorder = ending.recorder as? Recorder else {
+            notifyCapture(.stopFailed(message: "No active recording to stop.", directory: nil))
+            return false
+        }
+        let dir = ending.dir
+        terminationCompletion = completion
+        terminationMarker = ending.marker
+        // Both lanes closed NOW, before anything can fail to get its turn:
+        // the engine and the tap stopped, their files released (the teardown
+        // of every stop, here on the main thread, where AppKit would swallow
+        // an NSException and the concurrency runtime crash on it later).
+        var frames: Recorder.LaneFrames?
+        do {
+            try catchingObjCExceptions { frames = recorder.stopCapture() }
+        } catch {
+            log.error("quit: stopping the capture raised: \(error.localizedDescription, privacy: .public)")
+        }
+        // The stop's own record of the meeting, with the context only this
+        // process knows, before any wait: the next launch never writes over it.
+        let placeholder = MeetingNaming.placeholderTitle(service: ending.context.service, startedAt: ending.startedAt)
+        writeMetadata(
+            MeetingMetadata(
+                title: placeholder,
+                date: Self.dayString(ending.startedAt),
+                startedAt: Self.isoDateTime(ending.startedAt),
+                participants: [],
+                consentAcknowledged: consentAcknowledged,
+                context: ending.context
+            ),
+            in: dir
+        )
+        // The pill's bar and "Check that" let go of the meeting, as at a stop.
+        notifyCapture(.finalizing(directory: dir))
+        log.notice("quit while recording \(dir.lastPathComponent, privacy: .public): lanes closed, meta.json written")
+
+        terminationTimeout?.cancel()
+        // `.terminateLater` from the caller on: the run loop keeps spinning,
+        // so this sleep fires (the screen recording's quit relies on the same).
+        terminationTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.quitBudgetSeconds))
+            guard !Task.isCancelled else { return }
+            self?.log.error("quit: the meeting's audio was not finished in \(Self.quitBudgetSeconds, privacy: .public) s; the next launch finishes it")
+            self?.finishTerminationStop()
+        }
+        let laneFrames = frames
+        Task { @MainActor [weak self] in
+            let audio = Task.detached(priority: .userInitiated) { () -> Bool in
+                let outcomes = Recorder.finishLaneFiles(in: dir, frames: laneFrames)
+                let finished = !outcomes.values.contains { if case .unreadable = $0 { return true } else { return false } }
+                guard !Task.isCancelled else { return false }
+                let combined = (try? MeetingAudioRepair.writeCombinedFile(in: dir)) != nil
+                return finished && combined
+            }
+            if let self {
+                let calendar = await self.calendarMeetingInfo(
+                    at: ending.startedAt, serviceHint: ending.context.service,
+                    pinned: ending.pinnedEvent, recordingEnd: ending.stoppedAt
+                )
+                if let calendar {
+                    var context = ending.context
+                    context.fill(from: calendar)
+                    self.writeMetadata(
+                        MeetingMetadata(
+                            title: calendar.title ?? placeholder,
+                            date: Self.dayString(ending.startedAt),
+                            startedAt: Self.isoDateTime(ending.startedAt),
+                            participants: calendar.participants,
+                            consentAcknowledged: self.consentAcknowledged,
+                            context: context
+                        ),
+                        in: dir
+                    )
+                }
+            }
+            let complete = await audio.value
+            self?.log.notice("quit: the meeting's audio \(complete ? "finished" : "left for the next launch", privacy: .public)")
+            self?.finishTerminationStop()
+        }
+        return true
+    }
+
+    /// Replies to the quit once, on a later main-queue turn (never before
+    /// `applicationShouldTerminate` has returned `.terminateLater`). The
+    /// marker's lock goes with the process.
+    private func finishTerminationStop() {
+        terminationTimeout?.cancel()
+        terminationTimeout = nil
+        guard let completion = terminationCompletion else { return }
+        terminationCompletion = nil
+        DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
     }
 
     /// Transcribes (and optionally summarizes) an existing audio file the user
@@ -2482,6 +2678,10 @@ public final class RecordingController: ObservableObject {
         let stateKey = outputDir.standardizedFileURL.path
         let state = Self.audioRepairState(for: stateKey)
         combinedAudioRepair = Task { [weak self] in
+            // First the meetings whose stop never finished (a quit, a crash):
+            // they get their lanes and `meeting.m4a` here, so the repair below
+            // finds them whole.
+            await self?.recoverUnfinishedMeetings(in: outputDir)
             let (work, unavailable) = await Task.detached(priority: .utility) { () -> ([URL], [String]) in
                 let folders = MeetingAudioRepair.meetingFolders(in: outputDir)
                 let wanted = Set(state.foldersToCheck(all: folders.map(\.lastPathComponent)))
@@ -2525,6 +2725,92 @@ public final class RecordingController: ObservableObject {
     }
 
     private enum AudioRepairOutcome { case done, deferred, failed }
+
+    // MARK: - Unfinished meetings
+
+    /// Launch (from `repairCombinedAudioAtLaunch`'s task, so never on a demo
+    /// launch): finishes every meeting whose stop never did — a quit while it
+    /// recorded, a crash, a kill, a power cut (`UnfinishedMeetingRecovery`,
+    /// docs/plans/2026-12-07-unfinished-meetings.md). Its lanes become
+    /// `mic.m4a`/`system.m4a`, a `meta.json` is written if the stop wrote
+    /// none, `meeting.m4a` is combined, and the row lists like any saved
+    /// meeting. With auto-transcribe on, a meeting whose stop this finished
+    /// is then queued for transcription as that stop would have queued it
+    /// (once: the marker is gone after); with it off it lists as
+    /// Untranscribed. A folder whose marker is locked — the recording in
+    /// progress here or in another Kleoth process — is never touched.
+    ///
+    /// One folder at a time on a utility task, waiting while a meeting or a
+    /// screen recording runs; a capture that starts stops a combine between
+    /// chunks, and the folder is finished after it, as in the repair.
+    private func recoverUnfinishedMeetings(in outputDir: URL) async {
+        let folders = await Task.detached(priority: .utility) {
+            UnfinishedMeetingRecovery.candidates(in: outputDir)
+        }.value
+        guard !folders.isEmpty else { return }
+        log.notice("unfinished meetings: \(folders.count, privacy: .public) folder(s) to look at")
+        for dir in folders {
+            await recoverUnfinishedMeeting(dir)
+        }
+    }
+
+    private func recoverUnfinishedMeeting(_ dir: URL) async {
+        let name = dir.lastPathComponent
+        while true {
+            while isCapturingForRepair { try? await Task.sleep(for: .seconds(5)) }
+            // The meeting this process records or is stopping: its marker is
+            // held too, this only skips the look.
+            if let active = activeRecordingDir, active.standardizedFileURL == dir.standardizedFileURL { return }
+            guard !isProcessingMeeting(dir) else { return }
+            let work = Task.detached(priority: .utility) { UnfinishedMeetingRecovery.recover(dir) }
+            // A capture that starts meanwhile stops the combine between chunks.
+            let watcher = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if self?.isCapturingForRepair ?? true { work.cancel(); return }
+                }
+            }
+            let result = await work.value
+            watcher.cancel()
+
+            switch result {
+            case .notUnfinished:
+                return
+            case .beingRecorded:
+                log.notice("unfinished meetings: \(name, privacy: .public) is being recorded; left alone")
+                return
+            case .recovered(let report):
+                for (lane, outcome) in report.lanes.sorted(by: { $0.key < $1.key }) {
+                    switch outcome {
+                    case .finished(_, let frames):
+                        log.notice("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) rebuilt, \(frames, privacy: .public) frames")
+                    case .unreadable(let reason):
+                        log.error("unfinished meetings: \(name, privacy: .public) \(lane, privacy: .public) unreadable, kept: \(reason, privacy: .public)")
+                    case .empty, .missing:
+                        break
+                    }
+                }
+                switch report.combined {
+                case .cancelled:
+                    log.notice("unfinished meetings: \(name, privacy: .public) stopped for a capture; finished after it")
+                    continue
+                case .failed(let reason):
+                    log.error("unfinished meetings: \(name, privacy: .public) meeting.m4a not combined: \(reason, privacy: .public)")
+                case .rebuilt, .notNeeded, .noAudio:
+                    break
+                }
+                log.notice("unfinished meetings: \(name, privacy: .public) finished (meta.json written: \(report.wroteMetadata, privacy: .public))")
+                refreshRepairedRow(dir)
+                let transcribed = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+                if report.finishedAStop, settings.autoTranscribe, !transcribed,
+                   let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }) {
+                    log.notice("unfinished meetings: \(name, privacy: .public) queued for transcription (auto-transcribe)")
+                    await transcribeSaved(meeting)
+                }
+                return
+            }
+        }
+    }
 
     /// A meeting or a screen recording is capturing: the repair waits.
     private var isCapturingForRepair: Bool {

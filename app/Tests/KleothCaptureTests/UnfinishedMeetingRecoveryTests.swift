@@ -246,6 +246,40 @@ import Testing
         #expect(Recorder.holdsAudio(folder.url("meeting.m4a")))
     }
 
+    @Test func aLaneAFinishedStopCouldNotReadIsTriedAgainWithoutAnotherHandOff() throws {
+        // The stop finished (marker gone, meta.json written, the meeting
+        // handed on) but could not read the microphone's lane: each launch
+        // tries it again, and never hands the meeting on a second time.
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        _ = CaptureLaneFile.finish(inFlight: folder.url("system.recording.aac"), final: folder.url("system.m4a"), validFrames: nil)
+        try Data(repeating: 0, count: 2_048).write(to: folder.url("mic.recording.aac"))
+        try age(folder.url("mic.recording.aac"), by: 3_600)
+        try Data(#"{"title": "Weekly sync", "date": "2026-12-07", "participants": [], "consent_acknowledged": true}"#.utf8)
+            .write(to: folder.url("meta.json"))
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(!report.finishedAStop)
+        #expect(!report.markerExisted)
+        #expect(try folder.names() == ["meeting.m4a", "meta.json", "mic.recording.aac", "system.m4a"])
+    }
+
+    @Test func aKillReportsTheStopItFinished() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try killedLanes(in: folder)
+        try marker(in: folder)
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.finishedAStop)
+    }
+
     @Test func onlyMeetingFoldersWithTheMarkerOrAnInFlightLaneAreCandidates() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }

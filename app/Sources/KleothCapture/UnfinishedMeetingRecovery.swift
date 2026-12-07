@@ -30,6 +30,9 @@ public enum UnfinishedMeetingRecovery {
 
     public struct Report: Sendable, Equatable {
         public var folder: String
+        /// The marker was there: the folder's stop never finished (a quit, a
+        /// crash), as opposed to a lane a finished stop could not read.
+        public var markerExisted: Bool
         /// How each lane it rebuilt went, by file name (`mic.m4a`).
         public var lanes: [String: CaptureLaneFile.Outcome]
         /// Lanes whose in-flight file was dropped (already finished, or empty).
@@ -37,6 +40,11 @@ public enum UnfinishedMeetingRecovery {
         public var wroteMetadata: Bool
         public var combined: CombineOutcome
         public var markerRemoved: Bool
+
+        /// The pass did what the meeting's stop never got to: it had the
+        /// marker, or no `meta.json` (a crash with no marker made). The app
+        /// then hands it on as that stop would have (auto-transcribe).
+        public var finishedAStop: Bool { markerExisted || wroteMetadata }
     }
 
     public enum Result: Sendable, Equatable {
@@ -105,8 +113,8 @@ public enum UnfinishedMeetingRecovery {
 
         CaptureLaneFile.removeTemporaryFiles(in: dir)
         var report = Report(
-            folder: dir.lastPathComponent, lanes: [:], discarded: [], wroteMetadata: false,
-            combined: .notNeeded, markerRemoved: false
+            folder: dir.lastPathComponent, markerExisted: markerExisted, lanes: [:], discarded: [],
+            wroteMetadata: false, combined: .notNeeded, markerRemoved: false
         )
         for name in plan.discardInFlight {
             let final = dir.appendingPathComponent(name)
