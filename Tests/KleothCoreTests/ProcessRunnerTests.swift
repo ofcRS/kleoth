@@ -94,14 +94,20 @@ private func cpuTimeSeconds() -> Double {
 
     /// A grandchild that inherits the pipes (what `claude`/`codex` may spawn)
     /// and outlives the process we waited on must not hold `run` open until
-    /// the grandchild itself exits.
+    /// the grandchild itself exits. Proven by the grandchild still running when
+    /// `run` returns, not by how fast it returned (1.1 s on a CI runner against
+    /// a 3 s bound, most of it the 1 s output grace period).
     @Test func grandchildHoldingThePipeDoesNotHangRun() async throws {
         let started = Date()
         let result = try await runner.run(
-            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 30 & echo hi"],
+            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 60 & echo $!"],
             stdin: nil, environment: [:], timeout: 5)
-        #expect(result.stdoutText == "hi\n")
-        #expect(Date().timeIntervalSince(started) < 3)
+        let elapsed = Date().timeIntervalSince(started)
+        let grandchild = try #require(pid_t(result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(grandchild, SIGKILL) }
+        #expect(kill(grandchild, 0) == 0, "run waited for the grandchild to exit")
+        // Not the grandchild's 60 s (wide on purpose, for a shared CI runner).
+        #expect(elapsed < 30)
     }
 
     /// A payload bigger than the pipe's buffer (64 KiB) to a child that never
