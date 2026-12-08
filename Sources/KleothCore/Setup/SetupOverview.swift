@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings → Overview (design `docs/plans/2026-12-08-connect-ai.md` §5):
+/// Settings → Overview (design `docs/plans/2026-12-08-connect-ai.md` §6):
 /// what Kleoth will do, one plain line per feature — Ready, Off or Needs X —
 /// with where its control is. Pure: the app gathers the facts, this decides
 /// the words.

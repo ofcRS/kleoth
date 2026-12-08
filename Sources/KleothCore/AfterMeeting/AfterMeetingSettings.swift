@@ -1,7 +1,7 @@
 import Foundation
 
-/// The four things Kleoth can do with a finished meeting (design
-/// `docs/plans/2026-12-06-after-meeting.md`). The raw values are the keys of
+/// The things Kleoth can do with a finished meeting (design
+/// `docs/plans/2026-12-06-after-meeting.md`, two more in 2026-12-08 §4–5). The raw values are the keys of
 /// `actions.json` and the CLI's `--action` values: never rename them.
 public enum AfterMeetingAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case notes, reminders, webhook, agent, prompt, command

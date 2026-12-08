@@ -217,7 +217,7 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .kleothSoftScrollEdge()
-            // The Overview's buttons (design 2026-12-08 §5): the page first,
+            // The Overview's buttons (design 2026-12-08 §6): the page first,
             // then, a turn later (the new page's form must exist), its section.
             .onAppear { scrollToRequestedAnchor(on: page, proxy: proxy) }
             .onChange(of: routing.request) { _, _ in scrollToRequestedAnchor(on: page, proxy: proxy) }

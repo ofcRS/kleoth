@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import KleothCore
 
-/// Settings → Overview (design 2026-12-08 §5): one plain line per feature,
+/// Settings → Overview (design 2026-12-08 §6): one plain line per feature,
 /// Ready / Off / Needs X, and where its control is.
 @Suite struct SetupOverviewTests {
     func facts(

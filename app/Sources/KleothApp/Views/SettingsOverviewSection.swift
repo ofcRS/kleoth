@@ -2,7 +2,7 @@ import KleothCapture
 import KleothCore
 import SwiftUI
 
-/// Settings → Overview (design 2026-12-08 §5): what Kleoth will do, one
+/// Settings → Overview (design 2026-12-08 §6): what Kleoth will do, one
 /// plain line per feature — Ready, Off, or what it needs — and one button to
 /// the exact control. The words come from `SetupOverview` (KleothCore).
 struct SettingsOverviewSection: View {

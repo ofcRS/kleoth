@@ -14,7 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// The UserDefaults key of the page Settings remembers across openings.
     static let storageKey = "dev.kleoth.settings.page"
 
-    /// The sidebar groups: the Overview on top (design 2026-12-08 §5), the
+    /// The sidebar groups: the Overview on top (design 2026-12-08 §6), the
     /// features, then the app. After a Meeting and AI Apps sit under
     /// Meetings: Meetings is already seven sections long.
     static let top: [SettingsPage] = [.overview]

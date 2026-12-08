@@ -3,7 +3,7 @@ import KleothCore
 import SwiftUI
 
 /// The ids of the Settings sections the Overview's buttons go to (design
-/// 2026-12-08 §5): each section carries one with `.id(_:)`, and
+/// 2026-12-08 §6): each section carries one with `.id(_:)`, and
 /// `SettingsView` scrolls to it once its page shows.
 enum SettingsAnchor {
     static func afterMeeting(_ action: AfterMeetingAction) -> String { "afterMeeting.\(action.rawValue)" }

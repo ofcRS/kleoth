@@ -1,6 +1,6 @@
 import Foundation
 
-/// A finished meeting as quoted data (design 2026-12-08 §4, §6): the blocks
+/// A finished meeting as quoted data (design 2026-12-08 §4.2): the blocks
 /// "Your prompt" sends to the summary provider and "Send to my agent" sends
 /// to T3. The fencing is Check that's (`LiveCheckPrompt`): a per-message
 /// code in the fence lines, `| ` before every quoted line, the code taken out

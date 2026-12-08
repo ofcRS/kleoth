@@ -30,7 +30,7 @@ swift run kleoth summarize <dir> --model <slug> --provider claude-code|codex|loc
 swift run kleoth illustrate <dir>... [--engine codex|openrouter|local] [--style …] [--dry-run] [--force]   # meeting covers
 swift run kleoth list|show <meeting>|search <words> [--dir d] [--json]   # read only; search --stats; KLEOTH_SEARCH_CACHE=<dir> moves the cache
 swift run kleoth mcp [--dir d]                   # read-only MCP server on stdio; test with a scripted client over pipes, NEVER by adding it to the owner's AI app config
-swift run kleoth actions status|run <meeting> --action notes|webhook|command|test   # after-meeting actions headless; probe with CFFIXED_USER_HOME=<scratch> (config.json) + --dir, invented folders, never the owner's scripts
+swift run kleoth actions status|run <meeting> --action notes|webhook|agent|prompt|command|test   # after-meeting actions headless (prompt: a stub OpenAI-compatible server on 127.0.0.1; agent: never a real host); probe with CFFIXED_USER_HOME=<scratch> (config.json) + --dir, invented folders, never the owner's scripts
 
 # Headless probes (use --product, not --target — --target links no binary)
 swift build --package-path app --product localtranscribe && app/.build/debug/localtranscribe <meeting-dir> [scribe]
@@ -85,7 +85,10 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `actions.json`, `AfterMeetingRetry` + `AfterMeetingPlan` = the pure decisions, `AfterMeetingCommand`,
   `AfterMeetingReminders` behind `RemindersBackend`, `AfterMeetingNote`, `AfterMeetingWebhook`, `AfterMeetingEngine` =
   one attempt recorded, `AfterMeetingMeeting` + `AfterMeetingLink` (`kleoth://meeting/<id>`), `AfterMeetingSample`,
-  `AfterMeetingScan`).
+  `AfterMeetingScan`, `AfterMeetingSetup` = readiness (`readyActions`, legacy "not set" failures), `AfterMeetingQuoted`
+  = the meeting as fenced blocks, `AfterMeetingPrompt` + `AfterMeetingPromptPreset`, `AfterMeetingAgent` +
+  `AfterMeetingAgentLink`), `Setup/` (`FeatureReadiness`, `SetupOverview` = the Overview's rows), `Connect/`
+  (`AIAppConnector` = status/connect/disconnect per AI app, `MCPJSONConfig`, `AIAppEnvironment` = injected paths).
 - `kleoth` CLI: `transcribe`, `summarize` (`--no-context`), `rename`, `render`, `illustrate`, `list`, `show`, `search`, `mcp`,
   `context preview|people`, `actions status|run|test`. `KleothCoreTests`; `KleothCLITests`
   (`@testable import kleoth`: what a command sends and records).
@@ -108,9 +111,10 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   in front of the pill: dictation, screen recording, meetings), `Meetings/` (`MeetingCaptureTypes`,
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
-  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch` + `SettingsMeetingsMCPSection`, `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`,
+  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection` =
+  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
-  `CalendarStore` idiom, `SettingsAfterMeetingSection`, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
+  `CalendarStore` idiom, `SettingsAfterMeetingSection`, `PromptTurnOnSheet`, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
   Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar over
   `SettingsPage`, `SettingsCoversSection`, `SettingsPersonalContextSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
@@ -124,7 +128,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 `docs/plans/2026-09-24-meeting-illustrations.md`, `docs/plans/2026-09-24-dictation-context.md`,
 `docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`,
 `docs/plans/2026-12-06-meetings-mcp.md`, `docs/plans/2026-12-06-personal-context.md`, `docs/plans/2026-12-06-after-meeting.md`,
-`docs/plans/2026-12-07-unfinished-meetings.md` (quit/crash/kill during a meeting).
+`docs/plans/2026-12-07-unfinished-meetings.md` (quit/crash/kill during a meeting), `docs/plans/2026-12-08-connect-ai.md`
+(AI apps, readiness + Overview, Your prompt, Your agent).
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
@@ -179,7 +184,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   as the STRING `"true"`: an absent key is off, so an update opts nobody in; Settings' main switch on writes both);
   UserDefaults `KeyboardShortcuts_liveCheck`; ssh sockets (0700) in `~/Library/Caches/dev.kleoth.app/ssh` only when
   that dir is ≤ 45 bytes (a home name ≤ 4 chars), else `/tmp/kleoth-ssh-<uid>`.
-- After a meeting: `actions.json` in the meeting folder (`version` 1, `actions.<notes|reminders|webhook|command>` =
+- After a meeting: `actions.json` in the meeting folder (`version` 1, `actions.<notes|reminders|webhook|agent|prompt|command>` =
   `state` pending/done/failed, `trigger` automatic/by_hand, `attempts`, `queued_at`, `last_attempt_at`,
   `next_attempt_at`, `finished_at`, `last_error`, `detail`, `reminders` [`item_key` = 16 hex of SHA-256 of the task,
   `reminder_id`], `note_file`, `note_hash`, `delivery_id` (a UUID per webhook round), `dismissed_at`; never content —
@@ -189,9 +194,16 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `after_meeting_{command,reminders,notes,webhook}` (`"true"` opt-in), `…_command_path`, `…_command_timeout_seconds`,
   `…_reminders_list` (an EKCalendar id), `…_reminders_everyone`, `…_notes_folder`, `…_notes_file_name`,
   `…_notes_transcript`, `…_webhook_url`, `…_webhook_transcript`, `…_webhook_secret` (a credential: Keychain item /
-  config.json, never printed or logged). The app's Keychain value wins for every key it ever set (`"false"` and a
+  config.json, never printed or logged), `after_meeting_{prompt,agent}` (`"true"` opt-in), `…_prompt_text`,
+  `…_prompt_name`, `…_agent_thread` (empty = a new thread per meeting), `…_agent_instructions` (the agent uses Check
+  that's `live_check_*` connection). The app's Keychain value wins for every key it ever set (`"false"` and a
   cleared field = `AfterMeetingSettings.clearedValue`, a single space, included); config.json shows only for a key
-  never set in the app.
+  never set in the app. Your prompt writes `prompt-answer.md` (front matter + answer) and `prompt-answer.json`
+  (prompt name, provider, model, `written_at`, `cost`, `transcript_cut`, `cut_off`; no text; Usage sums `cost`).
+- AI apps (Settings → AI Apps): Claude Code via `claude mcp add|remove --scope user kleoth` (state read from
+  `~/.claude.json` `mcpServers.kleoth`), Codex via `codex mcp add|get --json|remove kleoth` (`CODEX_HOME` passed),
+  Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`
+  edited in place (first version kept once as `<file>.kleoth-backup`, 0600; non-JSON refused untouched).
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
   account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
@@ -414,7 +426,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
   2025-03-26/2024-11-05 sessions; one text block, no `structuredContent`; the cap counts escapes; lines ≤ 8 MB;
   duration from the audio file; cache format 2 (second base forms, `ё` tries); the app unquarantines its own helper
-  at launch (`BundledTool`); Settings copies `claude mcp add --scope user …`. Personal context stays local:
+  at launch (`BundledTool`); Settings → AI Apps connects it (2026-12-08). Personal context stays local:
   `get_meeting`'s `meta` keeps only `calendar_title`/`_start`/`_end`/`_other_attendees` of the `calendar_*` keys (no
   ids, attendees with addresses, organizer, calendar name or notes), and `context/` and `context.json` are never read.
   Design: `docs/plans/2026-12-06-meetings-mcp.md`.
@@ -469,6 +481,19 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   with its switch. Everything that leaves or lands in a note goes through `AfterMeetingMeeting.shareable`: every
   address → its local part (`Summarizer.participantName`), metadata = title/date/start/participants/language/tier
   only (no calendar notes/ids/attendees, cost or personal context). `actions.json` never holds content.
+- **Connect AI (2026-12-08, `feature/connect-ai`, design `docs/plans/2026-12-08-connect-ai.md`):** NO HALF-ON SWITCHES:
+  turning on a switch that needs a value asks for it (Cancel / an invalid value = stays off); an action on without its
+  value is OFF everywhere (`AfterMeetingSetup.readyActions`: no entry, no failure, no mark, Settings' "Needs X — off
+  until then"); Check that's hotkey only when `readiness` is ready; ≤ 0.7.2 "not set" failures (stem list) show as
+  never run, the file untouched. Settings → Overview first (`SetupOverview`, pure). AI APPS: the server is always the
+  RUNNING bundle's helper (+ `--dir` only when needed); Claude Code/Codex through their own CLIs, JSON apps edited
+  in place (other keys kept, sorted; one backup; non-JSON refused); never touch the owner's real configs in tests
+  (scratch home + stub runners). YOUR PROMPT (`prompt`): the summary provider, meeting = `AfterMeetingQuoted` blocks
+  (shareable, LiveCheckPrompt fencing), prompt never cut, transcript middle cut and named (600k chars cloud/CLI, 96k
+  local), answer in `prompt-answer.md`, cost only in Usage. YOUR AGENT (`agent`): Check that's connection, Check that
+  itself not required; `thread send <thread> -` or `thread start … <project> -`, never `--wait`; ≤ 110k UTF-16; a
+  timed-out send to a named thread FAILS (no duplicate), a timed-out start is looked up by its exact
+  `Kleoth meeting: …` title. Run order notes → reminders → webhook → agent → prompt → command.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -747,5 +772,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (design §10). Verified: red-first lane tests, parser equivalence, the three real failing lanes finished on copies
   (macOS 26: the bug reproduced here too), all tests, both builds. Not yet: the second Mac's left meetings at its next
   launch, a listening check, the messages by eye.
+- Unreleased (`feature/connect-ai`, 2026-12-08): no half-on switches + Overview, Settings → AI Apps, Your prompt, Your
+  agent (design §2–6). Verified: tests (core 1,283 / CLI 23; mutations red), a scratch-`CODEX_HOME` Codex probe, CLI
+  `--action prompt` against a stub local server (done / 503 → exit 75 / none), both builds, the release smoke test.
+  Not yet: anything by eye, a real `claude mcp add`, real Claude Desktop/Cursor configs, a real provider answer,
+  `t3 thread start|send` without `--wait` on a real host. The owner's launchd send script still runs: switch-over
+  steps in design §11 (the owner's to do).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
