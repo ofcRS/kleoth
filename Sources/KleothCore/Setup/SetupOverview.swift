@@ -109,6 +109,7 @@ public enum SetupOverview {
         case .notes: "Writes a Markdown note of each meeting into a folder you pick (Obsidian or any notes folder)."
         case .reminders: "Adds your action items to Reminders."
         case .webhook: "Posts each meeting as JSON to a URL you give."
+        case .agent: "Sends each meeting to your T3 Code agent over Check that's SSH connection."
         case .prompt: "Runs your own prompt on each meeting with your AI provider and keeps the answer with it."
         case .command: "Runs your own program on each meeting's folder."
         }

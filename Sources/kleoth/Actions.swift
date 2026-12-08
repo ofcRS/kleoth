@@ -96,7 +96,7 @@ struct ActionsCommand: AsyncParsableCommand {
         var meeting: String
 
         @Option(name: .long, parsing: .upToNextOption, help: ArgumentHelp(
-            "Which actions: notes, webhook, prompt, command (repeatable). Default: every one that is on.", valueName: "id"))
+            "Which actions: notes, webhook, agent, prompt, command (repeatable). Default: every one that is on.", valueName: "id"))
         var action: [String] = []
 
         @Option(name: .long, help: ArgumentHelp("The command to run (overrides after_meeting_command_path).", valueName: "path"))
@@ -113,7 +113,7 @@ struct ActionsCommand: AsyncParsableCommand {
         func validate() throws {
             for id in action {
                 guard let parsed = AfterMeetingAction(rawValue: id) else {
-                    throw ValidationError("Unknown action “\(id)”: use notes, webhook, prompt or command.")
+                    throw ValidationError("Unknown action “\(id)”: use notes, webhook, agent, prompt or command.")
                 }
                 if parsed == .reminders {
                     throw ValidationError("Reminders run only in the Kleoth app, which holds the access to them: use Run again on the meeting page.")
@@ -134,17 +134,17 @@ struct ActionsCommand: AsyncParsableCommand {
 
         /// The actions to run, in run order: the named ones, else every one
         /// that is on AND has what it needs (design 2026-12-08 §2), but Reminders.
-        func actions(settings: AfterMeetingSettings) -> [AfterMeetingAction] {
+        func actions(settings: AfterMeetingSettings, liveCheck: LiveCheckSettings = LiveCheckSettings()) -> [AfterMeetingAction] {
             let named = action.compactMap(AfterMeetingAction.init(rawValue:))
             let chosen = named.isEmpty
-                ? AfterMeetingSetup(settings: settings).readyActions.filter { $0 != .reminders } : named
+                ? AfterMeetingSetup(settings: settings, liveCheck: liveCheck).readyActions.filter { $0 != .reminders } : named
             return AfterMeetingAction.runOrder.filter(chosen.contains)
         }
 
         /// Why a NAMED action cannot run (what it lacks), one line each; the
         /// run is refused before anything is written. Empty when all can.
-        func unready(settings: AfterMeetingSettings) -> [String] {
-            let setup = AfterMeetingSetup(settings: settings)
+        func unready(settings: AfterMeetingSettings, liveCheck: LiveCheckSettings = LiveCheckSettings()) -> [String] {
+            let setup = AfterMeetingSetup(settings: settings, liveCheck: liveCheck)
             return AfterMeetingAction.runOrder.compactMap { action in
                 guard self.action.contains(action.rawValue), let need = setup.missing(action) else { return nil }
                 return "\(action.title) \(need.lowercasedFirst): \(ActionsCLI.fix(for: action))."
@@ -153,9 +153,9 @@ struct ActionsCommand: AsyncParsableCommand {
 
         /// The actions on in config.json that are skipped for lack of a
         /// value (no --action), one line each, for the run's stderr.
-        func skipped(settings: AfterMeetingSettings) -> [String] {
+        func skipped(settings: AfterMeetingSettings, liveCheck: LiveCheckSettings = LiveCheckSettings()) -> [String] {
             guard action.isEmpty else { return [] }
-            let setup = AfterMeetingSetup(settings: settings)
+            let setup = AfterMeetingSetup(settings: settings, liveCheck: liveCheck)
             return AfterMeetingAction.runOrder.compactMap { action in
                 guard action != .reminders, let need = setup.readiness(action).hint else { return nil }
                 return "\(action.title) is on but \(need.lowercasedFirst) (\(ActionsCLI.valueKey(for: action)))."
@@ -164,15 +164,20 @@ struct ActionsCommand: AsyncParsableCommand {
 
         func run() async throws {
             let listing = try ActionsCLI.resolve(meeting, in: library)
-            let settings = settings(base: Settings.load().afterMeeting)
-            let refused = unready(settings: settings)
+            let stored = Settings.load()
+            let settings = settings(base: stored.afterMeeting)
+            // "Your agent" goes over Check that's connection (live_check_* keys).
+            let liveCheck = stored.liveCheck
+            let refused = unready(settings: settings, liveCheck: liveCheck)
             guard refused.isEmpty else { throw ValidationError(refused.joined(separator: "\n")) }
-            for line in skipped(settings: settings) { LibraryFormat.stderr(line) }
-            let chosen = actions(settings: settings)
+            for line in skipped(settings: settings, liveCheck: liveCheck) { LibraryFormat.stderr(line) }
+            let chosen = actions(settings: settings, liveCheck: liveCheck)
             guard !chosen.isEmpty else {
-                throw ValidationError("No action is ready in config.json: name one with --action (notes, webhook, prompt, command).")
+                throw ValidationError("No action is ready in config.json: name one with --action (notes, webhook, agent, prompt, command).")
             }
-            let engine = AfterMeetingEngine(settings: settings, promptBackend: { try await ActionsCLI.promptBackend() })
+            let engine = AfterMeetingEngine(
+                settings: settings, promptBackend: { try await ActionsCLI.promptBackend() },
+                agentLink: .ssh(connection: liveCheck, runner: AfterMeetingCommand.runner))
             let worst = try await perform(chosen, in: listing.directory, engine: engine)
             if worst != 0 { throw ExitCode(worst) }
         }
@@ -261,6 +266,7 @@ enum ActionsCLI {
         case .notes: AfterMeetingSettings.Key.notesFolder
         case .reminders: AfterMeetingSettings.Key.reminders
         case .webhook: AfterMeetingSettings.Key.webhookURL
+        case .agent: "\(LiveCheckSettings.Key.host), \(LiveCheckSettings.Key.project) or \(AfterMeetingSettings.Key.agentThread)"
         case .prompt: AfterMeetingSettings.Key.promptText
         case .command: AfterMeetingSettings.Key.commandPath
         }
@@ -273,6 +279,7 @@ enum ActionsCLI {
         case .command: "set \(valueKey(for: action)) in config.json or pass --command"
         case .reminders: "Reminders run only in the Kleoth app"
         case .webhook, .prompt: "set \(valueKey(for: action)) in config.json"
+        case .agent: "set \(LiveCheckSettings.Key.host) and \(LiveCheckSettings.Key.project) (or \(AfterMeetingSettings.Key.agentThread)) in config.json"
         }
     }
 

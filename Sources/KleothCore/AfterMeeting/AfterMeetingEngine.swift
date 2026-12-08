@@ -20,6 +20,8 @@ public struct AfterMeetingEngine: Sendable {
     /// (it throws the `ProviderError` that says why there is none). Nil where
     /// none can be had.
     public var promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)?
+    /// How "Your agent" reaches T3 (Check that's connection); nil where none is set up.
+    public var agentLink: AfterMeetingAgentLink?
     public let store = AfterMeetingStore()
 
     /// The longest a note write or a Reminders round may take before the
@@ -36,7 +38,8 @@ public struct AfterMeetingEngine: Sendable {
         reminders: (any RemindersBackend)? = nil,
         inheritedEnvironment: [String: String] = ProcessInfo.processInfo.environment,
         now: @escaping @Sendable () -> Date = { Date() },
-        promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)? = nil
+        promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)? = nil,
+        agentLink: AfterMeetingAgentLink? = nil
     ) {
         self.settings = settings
         self.userName = userName
@@ -46,6 +49,7 @@ public struct AfterMeetingEngine: Sendable {
         self.inheritedEnvironment = inheritedEnvironment
         self.now = now
         self.promptBackend = promptBackend
+        self.agentLink = agentLink
     }
 
     /// What one call of ``run(_:in:retries:)`` came to.
@@ -220,6 +224,9 @@ public struct AfterMeetingEngine: Sendable {
                 return AfterMeetingPrompt.outcome(for: error)
             }
             return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
+        case .agent:
+            guard let agentLink else { return .permanent("Needs an SSH host (Check that's)") }
+            return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry)
         case .reminders:
             guard let reminders else {
                 return .permanent("Reminders run in the Kleoth app only: it holds the access to them.")

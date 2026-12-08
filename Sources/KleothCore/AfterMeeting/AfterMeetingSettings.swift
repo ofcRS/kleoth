@@ -4,15 +4,15 @@ import Foundation
 /// `docs/plans/2026-12-06-after-meeting.md`). The raw values are the keys of
 /// `actions.json` and the CLI's `--action` values: never rename them.
 public enum AfterMeetingAction: String, CaseIterable, Codable, Sendable, Identifiable {
-    case notes, reminders, webhook, prompt, command
+    case notes, reminders, webhook, agent, prompt, command
 
     public var id: String { rawValue }
 
     /// The order a meeting's actions run in (design §2): fast and local first,
-    /// a command (which may take its whole timeout) last. The prompt (design
-    /// 2026-12-08 §4) runs after the webhook: a model's answer can take a
-    /// minute, and nothing else waits for it.
-    public static let runOrder: [AfterMeetingAction] = [.notes, .reminders, .webhook, .prompt, .command]
+    /// a command (which may take its whole timeout) last. The agent and the
+    /// prompt (design 2026-12-08 §4–5) run after the webhook: one ssh round
+    /// trip, then a model's answer that can take a minute.
+    public static let runOrder: [AfterMeetingAction] = [.notes, .reminders, .webhook, .agent, .prompt, .command]
 
     /// The name the meeting page, Settings and the CLI show.
     public var title: String {
@@ -20,6 +20,7 @@ public enum AfterMeetingAction: String, CaseIterable, Codable, Sendable, Identif
         case .notes: "Notes folder"
         case .reminders: "Reminders"
         case .webhook: "Webhook"
+        case .agent: "Your agent"
         case .prompt: "Your prompt"
         case .command: "Command"
         }
@@ -64,6 +65,15 @@ public struct AfterMeetingSettings: Sendable, Equatable {
     /// The name the answer is saved under ("Follow-up message").
     public var promptName: String
 
+    // Send every meeting to my agent (design 2026-12-08 §5): over Check
+    // that's ssh connection (`live_check_*`), never a copy of it.
+    public var agentEnabled: Bool
+    /// The T3 thread every meeting goes to; empty = a new thread per meeting
+    /// in Check that's project.
+    public var agentThread: String
+    /// What the agent is asked to do with each meeting; empty = the default line.
+    public var agentInstructions: String
+
     public static let defaultTimeoutSeconds = 120
     public static let timeoutRange = 5...3600
     public static let defaultFileName = "{date} {title}"
@@ -86,7 +96,10 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         webhookSecret: String = "",
         promptEnabled: Bool = false,
         promptText: String = "",
-        promptName: String = AfterMeetingPromptPreset.defaultName
+        promptName: String = AfterMeetingPromptPreset.defaultName,
+        agentEnabled: Bool = false,
+        agentThread: String = "",
+        agentInstructions: String = ""
     ) {
         self.commandEnabled = commandEnabled
         self.commandPath = commandPath
@@ -105,6 +118,9 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         self.promptEnabled = promptEnabled
         self.promptText = promptText
         self.promptName = promptName
+        self.agentEnabled = agentEnabled
+        self.agentThread = agentThread
+        self.agentInstructions = agentInstructions
     }
 
     /// The stored key names, in one place for the app's Keychain overlay.
@@ -127,12 +143,16 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         public static let prompt = "after_meeting_prompt"
         public static let promptText = "after_meeting_prompt_text"
         public static let promptName = "after_meeting_prompt_name"
+        public static let agent = "after_meeting_agent"
+        public static let agentThread = "after_meeting_agent_thread"
+        public static let agentInstructions = "after_meeting_agent_instructions"
         public static let all = [
             command, commandPath, commandTimeoutSeconds,
             reminders, remindersList, remindersEveryone,
             notes, notesFolder, notesFileName, notesTranscript,
             webhook, webhookURL, webhookTranscript, webhookSecret,
             prompt, promptText, promptName,
+            agent, agentThread, agentInstructions,
         ]
 
         /// The switch that turns `action` on.
@@ -141,6 +161,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             case .notes: notes
             case .reminders: reminders
             case .webhook: webhook
+            case .agent: agent
             case .prompt: prompt
             case .command: command
             }
@@ -178,7 +199,10 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             webhookSecret: text(Key.webhookSecret),
             promptEnabled: on(Key.prompt),
             promptText: text(Key.promptText),
-            promptName: promptName.isEmpty ? AfterMeetingPromptPreset.defaultName : promptName
+            promptName: promptName.isEmpty ? AfterMeetingPromptPreset.defaultName : promptName,
+            agentEnabled: on(Key.agent),
+            agentThread: text(Key.agentThread),
+            agentInstructions: text(Key.agentInstructions)
         )
     }
 
@@ -195,6 +219,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             Key.webhook: flag(webhookEnabled), Key.webhookURL: webhookURL,
             Key.webhookTranscript: flag(webhookTranscript), Key.webhookSecret: webhookSecret,
             Key.prompt: flag(promptEnabled), Key.promptText: promptText, Key.promptName: promptName,
+            Key.agent: flag(agentEnabled), Key.agentThread: agentThread, Key.agentInstructions: agentInstructions,
         ]
     }
 
@@ -218,6 +243,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         case .notes: notesEnabled
         case .reminders: remindersEnabled
         case .webhook: webhookEnabled
+        case .agent: agentEnabled
         case .prompt: promptEnabled
         case .command: commandEnabled
         }

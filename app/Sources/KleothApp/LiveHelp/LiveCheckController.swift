@@ -117,6 +117,8 @@ final class LiveCheckController: ObservableObject {
         let wasEnabled = settings.enabled
         settings = AppConfig.settings().liveCheck
         applyHotkey()
+        // "Your agent" after a meeting goes over this connection (design 2026-12-08 §5).
+        AfterMeetingController.shared?.refreshConnection()
         // Turned off: whatever the card shows goes, a request in flight is cancelled.
         if wasEnabled, !settings.enabled, machine.phase.isInFlight || machine.cardVisible {
             perform(machine.close())

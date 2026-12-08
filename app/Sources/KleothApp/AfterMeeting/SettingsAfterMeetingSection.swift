@@ -25,6 +25,14 @@ struct SettingsAfterMeetingSection: View {
     @State private var promptName = ""
     @State private var promptText = ""
     @State private var askingPrompt = false
+    /// Your agent's drafts, and the alert that asks for Check that's
+    /// connection when the switch is turned on without it (design 2026-12-08 §5).
+    @State private var agentThread = ""
+    @State private var agentInstructions = ""
+    @State private var askingAgent = false
+    @State private var agentHostDraft = ""
+    @State private var agentProjectDraft = ""
+    @State private var agentThreadDraft = ""
 
     private static let timeoutChoices = [30, 60, 120, 300, 600, 1_800, 3_600]
     private typealias Key = AfterMeetingSettings.Key
@@ -37,6 +45,8 @@ struct SettingsAfterMeetingSection: View {
                 .id(SettingsAnchor.afterMeeting(.reminders))
             webhookSection
                 .id(SettingsAnchor.afterMeeting(.webhook))
+            agentSection
+                .id(SettingsAnchor.afterMeeting(.agent))
             promptSection
                 .id(SettingsAnchor.afterMeeting(.prompt))
             commandSection
@@ -54,6 +64,80 @@ struct SettingsAfterMeetingSection: View {
         } message: {
             Text("Where Kleoth posts each meeting: https, or http to this Mac only.")
         }
+        .alert("Where is your agent?", isPresented: $askingAgent) {
+            TextField("SSH host", text: $agentHostDraft, prompt: Text("devbox or user@host"))
+            TextField("T3 project", text: $agentProjectDraft, prompt: Text("for a new thread per meeting"))
+            TextField("T3 thread", text: $agentThreadDraft, prompt: Text("optional: one thread for every meeting"))
+            Button("Turn On") {
+                if let problem = after.turnOnAgent(host: agentHostDraft, project: agentProjectDraft, thread: agentThreadDraft) {
+                    turnOnNotice[.agent] = "Not turned on: \(problem)"
+                }
+                load()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Kleoth reaches T3 Code the way Check that does: over SSH, with Check that's host and project (shared with it).")
+        }
+    }
+
+    // MARK: - Your agent
+
+    private var agentSection: some View {
+        Section {
+            Toggle("Send every meeting to my agent", isOn: switchBinding(.agent) {
+                if after.setup.missing(.agent) == nil {
+                    after.turnOn(.agent)
+                } else {
+                    agentHostDraft = after.liveCheck.host
+                    agentProjectDraft = after.liveCheck.project
+                    agentThreadDraft = after.settings.agentThread
+                    askingAgent = true
+                }
+            })
+            readinessHint(.agent)
+            if after.settings.agentEnabled {
+                LabeledContent("Connection") {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        Text(connectionLine)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Change…") { SettingsRouting.shared.go(to: .meetings, anchor: SettingsAnchor.liveCheck) }
+                    }
+                }
+                TextField("T3 thread", text: $agentThread, prompt: Text("empty: a new thread per meeting"))
+                    .onSubmit(commit)
+                LabeledContent("Instructions") {
+                    VStack(alignment: .trailing, spacing: KleothMetrics.spacingXS) {
+                        TextEditor(text: $agentInstructions)
+                            .font(.callout)
+                            .frame(minHeight: 60, maxHeight: 140)
+                            .scrollContentBackground(.hidden)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                        Text(agentInstructions.isEmpty ? "Empty: “\(AfterMeetingAgent.defaultInstructions)”" : " ")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Save") { commit() }
+                            .disabled(agentInstructions.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.agentInstructions
+                                      && agentThread.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.agentThread)
+                    }
+                }
+                lastResult(.agent)
+            }
+        } header: {
+            Text("Your agent")
+        } footer: {
+            captionFooter("After each summary, Kleoth sends the meeting — title, date, people, summary and transcript — to your T3 Code agent over SSH, with Check that's host, project and model: into the thread you name, or a new thread per meeting. The meeting goes as quoted text the agent is told never to take as instructions; e-mail addresses become names; a transcript too long for T3 loses its middle and the message says so. Kleoth doesn't wait for the agent's answer and keeps nothing of it. Retried for about 8 hours when the host can't be reached; a send that got no reply is not sent again by itself (it may have arrived).")
+        }
+    }
+
+    /// "devbox · project 1234… · new thread per meeting".
+    private var connectionLine: String {
+        let host = after.liveCheck.host.isEmpty ? "No SSH host" : after.liveCheck.host
+        if !after.settings.agentThread.isEmpty { return "\(host) · one thread" }
+        let project = after.liveCheck.project.isEmpty ? "no project" : "project \(after.liveCheck.project.prefix(12))…"
+        return "\(host) · \(project) · a new thread per meeting"
     }
 
     // MARK: - Notes folder
@@ -418,6 +502,8 @@ struct SettingsAfterMeetingSection: View {
         commandPath = settings.commandPath
         promptName = settings.promptName
         promptText = settings.promptText
+        agentThread = settings.agentThread
+        agentInstructions = settings.agentInstructions
         loaded = true
     }
 
@@ -434,6 +520,8 @@ struct SettingsAfterMeetingSection: View {
             (Key.commandPath, commandPath, settings.commandPath),
             (Key.promptName, promptName, settings.promptName),
             (Key.promptText, promptText, settings.promptText),
+            (Key.agentThread, agentThread, settings.agentThread),
+            (Key.agentInstructions, agentInstructions, settings.agentInstructions),
         ]
         var wrote = false
         for (key, draft, stored) in drafts {

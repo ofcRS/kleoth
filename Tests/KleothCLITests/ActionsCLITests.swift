@@ -66,6 +66,24 @@ import KleothCore
         #expect(run.actions(settings: settings) == [.prompt])
     }
 
+    /// "Your agent" needs Check that's connection from config.json (design 2026-12-08 §5).
+    @Test func theAgentNeedsCheckThatsConnection() throws {
+        let run = try ActionsCommand.Run.parse(["x", "--action", "agent"])
+        var settings = AfterMeetingSettings()
+        settings.agentEnabled = true
+        #expect(run.unready(settings: settings) == [
+            "Your agent needs an SSH host (Check that's): set live_check_host and live_check_project (or after_meeting_agent_thread) in config.json.",
+        ])
+        var connection = LiveCheckSettings()
+        connection.host = "devbox.invented"
+        connection.project = "11111111-2222-3333-4444-555555555555"
+        #expect(run.unready(settings: settings, liveCheck: connection).isEmpty)
+        // Without --action, an agent on and set up runs with the others.
+        let all = try ActionsCommand.Run.parse(["x"])
+        #expect(all.actions(settings: settings, liveCheck: connection) == [.agent])
+        #expect(all.actions(settings: settings).isEmpty)
+    }
+
     /// A run from the command line leaves no retry for the app to pick up
     /// later with ITS settings: a "later" is recorded as failed, to be run
     /// again by hand, and the exit status still says 75. Invented script,

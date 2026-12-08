@@ -134,6 +134,7 @@ struct AfterMeetingActionsView: View {
         case .notes: "Write this meeting's note again (a note you edited is kept)."
         case .reminders: "Add the action items not in Reminders yet."
         case .webhook: "Send this meeting to the webhook again."
+        case .agent: "Send this meeting to your agent again (it gets it a second time)."
         case .prompt: "Run your prompt on this meeting again (the answer here is replaced)."
         case .command: "Run the command on this meeting again."
         }

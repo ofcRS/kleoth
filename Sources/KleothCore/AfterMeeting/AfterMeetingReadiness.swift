@@ -9,10 +9,15 @@ public struct AfterMeetingSetup: Sendable, Equatable {
     /// Full access to Reminders as the app sees it now. The CLI passes false:
     /// Reminders never run there.
     public var remindersAccess: Bool
+    /// Check that's settings: "Your agent" goes over its ssh connection
+    /// (host, project, provider, model, ssh options), whether Check that
+    /// itself is on or not.
+    public var liveCheck: LiveCheckSettings
 
-    public init(settings: AfterMeetingSettings, remindersAccess: Bool = false) {
+    public init(settings: AfterMeetingSettings, remindersAccess: Bool = false, liveCheck: LiveCheckSettings = LiveCheckSettings()) {
         self.settings = settings
         self.remindersAccess = remindersAccess
+        self.liveCheck = liveCheck
     }
 
     /// `action`'s state: off, ready, or on and missing something.
@@ -47,6 +52,8 @@ public struct AfterMeetingSetup: Sendable, Equatable {
                 return "Needs a webhook URL"
             }
             return "Needs an https:// URL"
+        case .agent:
+            return AfterMeetingAgent.problem(settings: settings, connection: liveCheck)
         case .prompt:
             let typed = settings.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
             return typed.isEmpty ? "Needs a prompt" : nil
