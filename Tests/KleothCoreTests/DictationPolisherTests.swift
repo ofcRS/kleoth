@@ -4,16 +4,26 @@ import Foundation
 
 /// A transport that never answers in time — used to prove `withTimeout` actually
 /// fires on the polish leg (`URLSessionTransport`'s own 1200 s request timeout
-/// never would).
+/// never would). It records being cancelled: a timed-out request must be torn
+/// down, not left running.
 private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
     let delay: TimeInterval
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var wasCancelled: Bool { lock.withLock { cancelled } }
 
     init(delay: TimeInterval) {
         self.delay = delay
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        do {
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        } catch {
+            lock.withLock { cancelled = true }
+            throw error
+        }
         let response = MockTransport.httpResponse(url: request.url!, statusCode: 200)
         return (Data("{}".utf8), response)
     }
@@ -405,14 +415,19 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
     }
 
     @Test func stalledTransportTimesOutPromptly() async {
+        let transport = SlowMockTransport(delay: 60)
         let started = Date()
-        let result = await Self.polisher(SlowMockTransport(delay: 30), timeout: 0.2)
+        let result = await Self.polisher(transport, timeout: 0.2)
             .polish(rawText: "hello there", context: DictationContext())
         let elapsed = Date().timeIntervalSince(started)
 
         #expect(result == .raw(text: "hello there", reason: "Polish timed out — pasted the raw transcript."))
-        // The 0.2 s budget, not the transport's 30 s (loose on purpose: 2.08 s under build load here).
-        #expect(elapsed < 5)
+        // Cut off by the budget, not left running: the stalled request was
+        // already cancelled when the polish came back.
+        #expect(transport.wasCancelled)
+        // The 0.2 s budget, not the transport's 60 s. The bound is wide because
+        // a loaded CI runner took 6.8 s to get here (2.08 s under build load here).
+        #expect(elapsed < 30)
     }
 
     // MARK: - Translation guard

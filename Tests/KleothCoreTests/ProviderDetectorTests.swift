@@ -119,21 +119,30 @@ import Foundation
     /// `URLSessionTransport`'s `waitsForConnectivity = true` (tuned for long
     /// Scribe uploads) — that silently ignores a short request timeout and
     /// can hang for days on a refused connection. Port 1 is always closed, so
-    /// this must fail fast with `.failure`, well under the 10 s ceiling every
-    /// other probe uses and far under a hang.
+    /// the connection is refused at once and the probe must report THAT
+    /// refusal. Asserted on what happened, not how fast (a loaded CI runner
+    /// took 5.3 s to get here): a session that waits for connectivity never
+    /// reports the refusal — it times out (`.timedOut` after its resource
+    /// timeout) or hangs, which the 30 s guard turns into a failure.
     @Test func localProbeFailsFastWhenNothingListens() async throws {
         let probes = ProviderDetector.Probes.standard(
             locator: ToolLocator(searchDirectories: []),
             runner: MockProcessRunner(stdout: ""),
             transport: URLSessionTransport())
-        let started = Date()
-        let result = await probes.localServer(URL(string: "http://127.0.0.1:1/v1")!, nil)
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 4.5)
-        guard case .failure = result else {
+        let result: Result<[String], Error>
+        do {
+            result = try await withTimeout(seconds: 30) {
+                await probes.localServer(URL(string: "http://127.0.0.1:1/v1")!, nil)
+            }
+        } catch {
+            Issue.record("the probe was still waiting after 30 s: it waits for connectivity")
+            return
+        }
+        guard case .failure(let error) = result else {
             Issue.record("expected .failure, got \(result)")
             return
         }
+        #expect((error as? URLError)?.code == .cannotConnectToHost, "expected the refusal, got \(error)")
     }
 
     /// `codex login status` prints "Logged in using ChatGPT" to stderr, not
