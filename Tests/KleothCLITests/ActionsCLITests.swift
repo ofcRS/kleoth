@@ -29,9 +29,31 @@ import KleothCore
         var settings = AfterMeetingSettings()
         #expect(run.actions(settings: settings).isEmpty)
         settings.commandEnabled = true
+        settings.commandPath = "/usr/local/bin/invented-hook"
         settings.remindersEnabled = true
         settings.webhookEnabled = true
+        settings.webhookURL = "https://hooks.example.test/k"
         #expect(run.actions(settings: settings) == [.webhook, .command])
+    }
+
+    /// No half-on switches (design 2026-12-08 §2): an action that is on
+    /// without its value is skipped, never recorded as failed; naming it is
+    /// refused before anything is written, saying which key to set.
+    @Test func anActionWithoutItsValueIsSkippedAndNamingItIsRefused() throws {
+        let run = try ActionsCommand.Run.parse(["x"])
+        var settings = AfterMeetingSettings()
+        settings.notesEnabled = true                        // no folder
+        settings.webhookEnabled = true
+        settings.webhookURL = "https://hooks.example.test/k"
+        #expect(run.actions(settings: settings) == [.webhook])
+        #expect(run.unready(settings: settings).isEmpty)    // not named: skipped, said in `skipped`
+        #expect(run.skipped(settings: settings) == ["Notes folder is on but needs a folder (after_meeting_notes_folder)."])
+
+        let named = try ActionsCommand.Run.parse(["x", "--action", "notes", "webhook"])
+        let lines = named.unready(settings: settings)
+        #expect(lines == ["Notes folder needs a folder: set after_meeting_notes_folder in config.json or pass --notes-folder."])
+        let fixed = try ActionsCommand.Run.parse(["x", "--action", "notes", "--notes-folder", "/tmp/Invented Vault"])
+        #expect(fixed.unready(settings: fixed.settings(base: settings)).isEmpty)
     }
 
     /// A run from the command line leaves no retry for the app to pick up

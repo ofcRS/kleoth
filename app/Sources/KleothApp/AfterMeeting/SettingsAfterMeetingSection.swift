@@ -14,6 +14,12 @@ struct SettingsAfterMeetingSection: View {
     @State private var webhookSecret = ""
     @State private var commandPath = ""
     @State private var loaded = false
+    /// The webhook switch was turned on without a URL: the URL is asked for
+    /// (design 2026-12-08 §2); Cancel or a URL that can't work leaves it off.
+    @State private var askingWebhookURL = false
+    @State private var webhookDraft = ""
+    /// Why the last turn-on was refused, by action, under its switch.
+    @State private var turnOnNotice: [AfterMeetingAction: String] = [:]
 
     private static let timeoutChoices = [30, 60, 120, 300, 600, 1_800, 3_600]
     private typealias Key = AfterMeetingSettings.Key
@@ -21,22 +27,37 @@ struct SettingsAfterMeetingSection: View {
     var body: some View {
         Group {
             notesSection
+                .id(SettingsAnchor.afterMeeting(.notes))
             remindersSection
+                .id(SettingsAnchor.afterMeeting(.reminders))
             webhookSection
+                .id(SettingsAnchor.afterMeeting(.webhook))
             commandSection
+                .id(SettingsAnchor.afterMeeting(.command))
         }
         .onAppear {
             load()
             after.refreshReminderLists()
         }
         .onDisappear(perform: commit)
+        .alert("Webhook URL", isPresented: $askingWebhookURL) {
+            TextField("URL", text: $webhookDraft, prompt: Text("https://…"))
+            Button("Turn On") { turnOnWebhook(with: webhookDraft) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Where Kleoth posts each meeting: https, or http to this Mac only.")
+        }
     }
 
     // MARK: - Notes folder
 
     private var notesSection: some View {
         Section {
-            Toggle("Write a note for each meeting", isOn: flag(\.notesEnabled, Key.notes))
+            Toggle("Write a note for each meeting", isOn: switchBinding(.notes) {
+                // Asks for the folder when there is none: no folder, no switch.
+                if after.setup.missing(.notes) == nil { after.turnOn(.notes) } else { chooseNotesFolder(turningOn: true) }
+            })
+            readinessHint(.notes)
             if after.settings.notesEnabled {
                 LabeledContent("Folder") {
                     HStack(spacing: KleothMetrics.spacingS) {
@@ -44,7 +65,7 @@ struct SettingsAfterMeetingSection: View {
                             .foregroundStyle(after.settings.notesFolder.isEmpty ? .secondary : .primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Button("Choose…") { chooseNotesFolder() }
+                        Button("Choose…") { chooseNotesFolder(turningOn: false) }
                     }
                 }
                 if !after.settings.notesFolder.isEmpty, let problem = after.settings.notesFolderProblem {
@@ -76,6 +97,8 @@ struct SettingsAfterMeetingSection: View {
                 Label(notice, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(KleothPalette.failureTint)
                     .font(.callout)
+            } else {
+                readinessHint(.reminders)
             }
             if after.settings.remindersEnabled {
                 Picker("List", selection: Binding(
@@ -105,7 +128,15 @@ struct SettingsAfterMeetingSection: View {
 
     private var webhookSection: some View {
         Section {
-            Toggle("Send each meeting to a webhook", isOn: flag(\.webhookEnabled, Key.webhook))
+            Toggle("Send each meeting to a webhook", isOn: switchBinding(.webhook) {
+                if after.setup.missing(.webhook) == nil {
+                    after.turnOn(.webhook)
+                } else {
+                    webhookDraft = after.settings.webhookURL
+                    askingWebhookURL = true
+                }
+            })
+            readinessHint(.webhook)
             if after.settings.webhookEnabled {
                 TextField("URL", text: $webhookURL, prompt: Text("https://…"))
                     .onSubmit(commit)
@@ -147,14 +178,17 @@ struct SettingsAfterMeetingSection: View {
 
     private var commandSection: some View {
         Section {
-            Toggle("Run a command", isOn: flag(\.commandEnabled, Key.command))
+            Toggle("Run a command", isOn: switchBinding(.command) {
+                if after.setup.missing(.command) == nil { after.turnOn(.command) } else { chooseCommand(turningOn: true) }
+            })
+            readinessHint(.command)
             if after.settings.commandEnabled {
                 LabeledContent("Program") {
                     HStack(spacing: KleothMetrics.spacingS) {
                         TextField("Program", text: $commandPath, prompt: Text("/path/to/script"))
                             .labelsHidden()
                             .onSubmit(commit)
-                        Button("Choose…") { chooseCommand() }
+                        Button("Choose…") { chooseCommand(turningOn: false) }
                     }
                 }
                 if !after.settings.commandPath.isEmpty, let problem = AfterMeetingCommand.problem(path: after.settings.commandPath) {
@@ -235,33 +269,86 @@ struct SettingsAfterMeetingSection: View {
         )
     }
 
+    /// An action's switch (design 2026-12-08 §2): off writes "false"; on runs
+    /// `turnOn`, which asks for what the action needs and writes the switch
+    /// only once it has it (the binding reads the stored value, so a Cancel
+    /// leaves the switch off).
+    private func switchBinding(_ action: AfterMeetingAction, turnOn: @escaping () -> Void) -> Binding<Bool> {
+        Binding(
+            get: { after.settings.isEnabled(action) },
+            set: { on in
+                turnOnNotice[action] = nil
+                if on { turnOn() } else { after.set("false", for: Key.enabled(action)) }
+            }
+        )
+    }
+
+    /// The quiet line under a switch that is on but lacks something ("Needs a
+    /// folder"): it runs as if off until then; nothing fails. Or why the last
+    /// turn-on was refused.
+    @ViewBuilder
+    private func readinessHint(_ action: AfterMeetingAction) -> some View {
+        if let notice = turnOnNotice[action] {
+            Label(notice, systemImage: "info.circle")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+        } else if let hint = after.readiness(action).hint {
+            Label("\(hint) — off until then", systemImage: "circle.dashed")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+        }
+    }
+
     private func abbreviated(_ path: String) -> String {
         (path as NSString).abbreviatingWithTildeInPath
     }
 
-    private func chooseNotesFolder() {
+    /// `turningOn`: the switch was turned on without a folder; a choice turns
+    /// it on with it, Cancel leaves it off.
+    private func chooseNotesFolder(turningOn: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = turningOn ? "Turn On" : "Choose"
         panel.message = "The folder Kleoth writes a note into for each meeting."
         if !after.settings.notesFolder.isEmpty, let url = after.settings.notesFolderURL { panel.directoryURL = url }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        after.set(url.path, for: Key.notesFolder)
+        if turningOn {
+            after.turnOn(.notes, value: url.path, for: Key.notesFolder)
+        } else {
+            after.set(url.path, for: Key.notesFolder)
+        }
     }
 
-    private func chooseCommand() {
+    private func chooseCommand(turningOn: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         panel.treatsFilePackagesAsDirectories = true
-        panel.prompt = "Choose"
+        panel.prompt = turningOn ? "Turn On" : "Choose"
         panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        after.set(url.path, for: Key.commandPath)
+        if turningOn {
+            after.turnOn(.command, value: url.path, for: Key.commandPath)
+        } else {
+            after.set(url.path, for: Key.commandPath)
+        }
+        load()
+    }
+
+    /// The URL asked for when the webhook switch was turned on: one that can
+    /// work turns it on; any other leaves it off and says why.
+    private func turnOnWebhook(with draft: String) {
+        let url = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        if let problem = AfterMeetingWebhook.problem(with: url) {
+            turnOnNotice[.webhook] = "Not turned on: \(problem)"
+            return
+        }
+        after.turnOn(.webhook, value: url, for: Key.webhookURL)
         load()
     }
 

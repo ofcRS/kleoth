@@ -270,9 +270,13 @@ import Testing
         let dir = try AfterMeetingFixture.folder(in: library)
         var settings = AfterMeetingSettings()
         settings.webhookEnabled = true
-        settings.webhookURL = "http://hooks.example.test/k"    // refused: fails for good
+        settings.webhookURL = "https://hooks.example.test/k"
         let clock = Clock()
-        let engine = engine(settings, clock: clock)
+        // The receiver says it has no such hook: fails for good. (A URL that
+        // could never work is no failure since 2026-12-08: the action is not ready.)
+        let transport = MockTransport(outcomes: [.success(Data(), MockTransport.httpResponse(
+            url: URL(string: settings.webhookURL)!, statusCode: 404))])
+        let engine = engine(settings, clock: clock, transport: transport)
         try engine.begin(.webhook, in: dir, trigger: .automatic)
         #expect(await engine.attempt(.webhook, in: dir)?.state == .failed)
 

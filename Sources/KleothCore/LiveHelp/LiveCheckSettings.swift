@@ -225,6 +225,23 @@ public struct LiveCheckSettings: Sendable, Equatable {
         }
         return nil
     }
+
+    /// Off, ready, or on and missing what a press needs (design 2026-12-08
+    /// §2): the hotkey is held, and the preparation and the background run,
+    /// only when ready, so a half-set Check that says nothing during a
+    /// meeting; Settings and the Overview say what it needs.
+    public func readiness(hasScribeKey: Bool) -> FeatureReadiness {
+        guard enabled else { return .off }
+        switch (host.isEmpty, project.isEmpty) {
+        case (true, true): return .needs("Needs an SSH host and a T3 project")
+        case (true, false): return .needs("Needs an SSH host")
+        case (false, true): return .needs("Needs a T3 project")
+        case (false, false): break
+        }
+        if let problem = configurationProblem { return .needs("Needs a fix: \(problem)") }
+        if !hasScribeKey { return .needs("Needs an ElevenLabs key") }
+        return .ready
+    }
 }
 
 /// The character sets everything user-supplied or model-supplied must fit

@@ -16,21 +16,25 @@ struct AfterMeetingActionsView: View {
 
     private var record: AfterMeetingRecord { after.record(for: directory) ?? AfterMeetingRecord() }
 
+    /// The actions with something to show: one that ran here, or one that is
+    /// READY. An action on without its value is off here too (design
+    /// 2026-12-08 §2): no row, no message; Settings says what it needs.
     private var actions: [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { entry($0) != nil || after.settings.isEnabled($0) }
+        AfterMeetingAction.runOrder.filter { entry($0) != nil || after.readiness($0).isReady }
     }
 
     /// The action's entry, or the one a newer Kleoth wrote that this one
-    /// can't read (shown as failed, kept as it is on disk).
+    /// can't read (shown as failed, kept as it is on disk). An old "not set"
+    /// failure is shown as never run (`AfterMeetingRecord.shown`).
     private func entry(_ action: AfterMeetingAction) -> AfterMeetingEntry? {
-        record[action] ?? record.unreadable[action]
+        record.shown(action)
     }
 
     /// Open by default when something needs a look: a failure, a wait, a run.
     private var needsAttention: Bool {
         actions.contains { action in
             after.isRunning(action, at: directory)
-                || record[action].map { $0.state != .done && $0.dismissedAt == nil } ?? false
+                || (record[action] != nil && entry(action).map { $0.state != .done && $0.dismissedAt == nil } ?? false)
         }
     }
 
@@ -72,9 +76,9 @@ struct AfterMeetingActionsView: View {
 
     private func row(_ action: AfterMeetingAction) -> some View {
         let entry = entry(action)
-        let readable = record[action] != nil
+        let readable = record[action] != nil && entry != nil
         let running = after.isRunning(action, at: directory)
-        let enabled = after.settings.isEnabled(action)
+        let enabled = after.readiness(action).isReady
         return HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             icon(entry: entry, running: running)
                 .frame(width: 16)
@@ -100,7 +104,7 @@ struct AfterMeetingActionsView: View {
             }
             .controlSize(.small)
             .disabled(running || !enabled || after.isQueued(directory))
-            .help(enabled ? runHelp(action) : "Turn it on in Settings → After a Meeting.")
+            .help(enabled ? runHelp(action) : offHelp(action))
         }
     }
 
@@ -110,6 +114,11 @@ struct AfterMeetingActionsView: View {
         if entry.state == .pending, !enabled { return "Off in Settings — waits until it is on again" }
         if entry.state == .failed, entry.dismissedAt != nil { return "\(AfterMeetingScan.describe(entry)) · Dismissed" }
         return AfterMeetingScan.describe(entry)
+    }
+
+    private func offHelp(_ action: AfterMeetingAction) -> String {
+        if let hint = after.readiness(action).hint { return "\(hint): set it in Settings → After a Meeting." }
+        return "Turn it on in Settings → After a Meeting."
     }
 
     private func runHelp(_ action: AfterMeetingAction) -> String {

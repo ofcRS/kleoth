@@ -133,6 +133,8 @@ struct SettingsView: View {
     /// The selected sidebar page, remembered across openings.
     @AppStorage(SettingsPage.storageKey) private var pageId: String = SettingsPage.meetings.rawValue
     @EnvironmentObject private var screenRecording: ScreenRecordingController
+    /// The Overview's "go there" requests.
+    @ObservedObject private var routing = SettingsRouting.shared
 
     private var page: SettingsPage { SettingsPage(rawValue: pageId) ?? .meetings }
     private var pageSelection: Binding<SettingsPage?> {
@@ -202,17 +204,38 @@ struct SettingsView: View {
     /// navigation bar. A banner-per-page cut with a serif title was rejected on
     /// sight (2026-09-10) — this window stays undecorated.
     private func detail(for page: SettingsPage) -> some View {
-        Form {
-            pageSections(page)
+        ScrollViewReader { proxy in
+            Form {
+                pageSections(page)
+            }
+            .formStyle(.grouped)
+            .kleothSoftScrollEdge()
+            // The Overview's buttons (design 2026-12-08 §5): the page first,
+            // then, a turn later (the new page's form must exist), its section.
+            .onAppear { scrollToRequestedAnchor(on: page, proxy: proxy) }
+            .onChange(of: routing.request) { _, _ in scrollToRequestedAnchor(on: page, proxy: proxy) }
         }
-        .formStyle(.grouped)
-        .kleothSoftScrollEdge()
         .id(page)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Switching provider (or Automatic landing somewhere else) changes what
         // the model controls below are editing — re-seed them from the stored
         // settings so they never show the previous provider's slug.
         .onChange(of: controller.providerStatus) { _, _ in syncProviderModels() }
+    }
+
+    /// Follows a `SettingsRouting` request: switches to its page (which
+    /// rebuilds the form) or, on it already, scrolls to its section.
+    private func scrollToRequestedAnchor(on shown: SettingsPage, proxy: ScrollViewProxy) {
+        guard let request = routing.pending else { return }
+        guard request.page == shown else {
+            pageId = request.page.rawValue
+            return
+        }
+        routing.markHandled(request)
+        guard let anchor = request.anchor else { return }
+        DispatchQueue.main.async {
+            withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+        }
     }
 
     /// The provider each task resolves to (nil until the first status lands).

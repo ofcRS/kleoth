@@ -63,10 +63,22 @@ final class AfterMeetingController: ObservableObject {
     /// For Sparkle: a relaunch waits while an action runs.
     var isBusy: Bool { running != nil }
 
-    /// The meeting's FAILED actions that are on and not dismissed: History's
-    /// mark (one for an action turned off since could never be cleared).
+    /// The meeting's FAILED actions that are ready and not dismissed: History's
+    /// mark (one for an action turned off since could never be cleared, and
+    /// an old "not set" failure is none: design 2026-12-08 §2).
     func failedActions(at directory: URL) -> [AfterMeetingAction] {
-        records[Self.key(directory)]?.failedActions(among: settings.enabledActions) ?? []
+        records[Self.key(directory)]?.failedActions(among: setup.readyActions) ?? []
+    }
+
+    /// The settings with what readiness depends on outside them (Reminders
+    /// access, read live: a refusal in System Settings counts at once).
+    var setup: AfterMeetingSetup {
+        AfterMeetingSetup(settings: settings, remindersAccess: ReminderStore.access == .granted)
+    }
+
+    /// Off, ready, or on and missing something (Settings' hint, the Overview).
+    func readiness(_ action: AfterMeetingAction) -> FeatureReadiness {
+        setup.readiness(action)
     }
 
     func record(for directory: URL) -> AfterMeetingRecord? {
@@ -140,7 +152,7 @@ final class AfterMeetingController: ObservableObject {
         lastResults = AfterMeetingScan.lastResults(items)
         let now = Date()
         for item in items {
-            let due = AfterMeetingPlan.due(record: item.record, enabled: settings.enabledActions, now: now)
+            let due = AfterMeetingPlan.due(record: item.record, enabled: setup.readyActions, now: now)
             guard let first = due.first else { continue }
             schedule(Self.key(item.directory), at: first.at)
         }
@@ -158,7 +170,8 @@ final class AfterMeetingController: ObservableObject {
     /// runs, for the first time, every action turned on since.
     func summaryWritten(in directory: URL) {
         guard started, !DemoMode.isOn else { return }
-        let enabled = settings.enabledActions
+        // Only what is READY starts: an action on without its value records nothing.
+        let enabled = setup.readyActions
         guard !enabled.isEmpty else { return }
         let engine = makeEngine()
         Task {
@@ -237,7 +250,7 @@ final class AfterMeetingController: ObservableObject {
             // once per pass: a record that could not be written must not spin.
             var ran: Set<AfterMeetingAction> = []
             while true {
-                let enabled = settings.enabledActions
+                let enabled = setup.readyActions
                 let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
                 let due = AfterMeetingPlan.due(record: record, enabled: enabled, now: Date())
                 guard let next = due.first else { break }
@@ -337,6 +350,15 @@ final class AfterMeetingController: ObservableObject {
         let cleared = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         _ = Keychain.set(cleared ? AfterMeetingSettings.clearedValue : value, key)
         reload()
+    }
+
+    /// Turns `action` on with the value it needs (Settings asked for it: a
+    /// folder, a program, a URL), the value first so the switch never reads
+    /// on without it.
+    func turnOn(_ action: AfterMeetingAction, value: String? = nil, for key: String? = nil) {
+        guard !DemoMode.isOn else { return }
+        if let value, let key { _ = Keychain.set(value, key) }
+        set("true", for: AfterMeetingSettings.Key.enabled(action))
     }
 
     /// The Reminders switch: on asks for access first (the system prompt the

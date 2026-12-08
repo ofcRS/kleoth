@@ -72,7 +72,8 @@ struct ActionsCommand: AsyncParsableCommand {
                     .listing(at: item.directory)?.title ?? item.directory.lastPathComponent
                 print("\(LibraryFormat.boldOn)\(item.directory.lastPathComponent)\(LibraryFormat.boldOff)  \(title)")
                 for action in AfterMeetingAction.runOrder {
-                    guard let entry = item.record[action] else { continue }
+                    // An old "not set" failure did nothing: not listed (it stays in --json, as stored).
+                    guard let entry = item.record[action], !entry.isSetupFailure else { continue }
                     print("  \(action.title.padding(toLength: 13, withPad: " ", startingAt: 0)) \(AfterMeetingScan.describe(entry))")
                 }
             }
@@ -131,19 +132,45 @@ struct ActionsCommand: AsyncParsableCommand {
             return settings
         }
 
-        /// The actions to run, in run order.
+        /// The actions to run, in run order: the named ones, else every one
+        /// that is on AND has what it needs (design 2026-12-08 §2), but Reminders.
         func actions(settings: AfterMeetingSettings) -> [AfterMeetingAction] {
             let named = action.compactMap(AfterMeetingAction.init(rawValue:))
-            let chosen = named.isEmpty ? settings.enabledActions.filter { $0 != .reminders } : named
+            let chosen = named.isEmpty
+                ? AfterMeetingSetup(settings: settings).readyActions.filter { $0 != .reminders } : named
             return AfterMeetingAction.runOrder.filter(chosen.contains)
+        }
+
+        /// Why a NAMED action cannot run (what it lacks), one line each; the
+        /// run is refused before anything is written. Empty when all can.
+        func unready(settings: AfterMeetingSettings) -> [String] {
+            let setup = AfterMeetingSetup(settings: settings)
+            return AfterMeetingAction.runOrder.compactMap { action in
+                guard self.action.contains(action.rawValue), let need = setup.missing(action) else { return nil }
+                return "\(action.title) \(need.lowercasedFirst): \(ActionsCLI.fix(for: action))."
+            }
+        }
+
+        /// The actions on in config.json that are skipped for lack of a
+        /// value (no --action), one line each, for the run's stderr.
+        func skipped(settings: AfterMeetingSettings) -> [String] {
+            guard action.isEmpty else { return [] }
+            let setup = AfterMeetingSetup(settings: settings)
+            return AfterMeetingAction.runOrder.compactMap { action in
+                guard action != .reminders, let need = setup.readiness(action).hint else { return nil }
+                return "\(action.title) is on but \(need.lowercasedFirst) (\(ActionsCLI.valueKey(for: action)))."
+            }
         }
 
         func run() async throws {
             let listing = try ActionsCLI.resolve(meeting, in: library)
             let settings = settings(base: Settings.load().afterMeeting)
+            let refused = unready(settings: settings)
+            guard refused.isEmpty else { throw ValidationError(refused.joined(separator: "\n")) }
+            for line in skipped(settings: settings) { LibraryFormat.stderr(line) }
             let chosen = actions(settings: settings)
             guard !chosen.isEmpty else {
-                throw ValidationError("No action is on in config.json: name one with --action (notes, webhook, command).")
+                throw ValidationError("No action is ready in config.json: name one with --action (notes, webhook, command).")
             }
             let worst = try await perform(chosen, in: listing.directory, engine: AfterMeetingEngine(settings: settings))
             if worst != 0 { throw ExitCode(worst) }
@@ -221,7 +248,32 @@ struct ActionsCommand: AsyncParsableCommand {
     }
 }
 
+private extension String {
+    /// "Needs a folder" → "needs a folder", to sit inside a sentence.
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+}
+
 enum ActionsCLI {
+    /// The config.json key that holds what `action` needs.
+    static func valueKey(for action: AfterMeetingAction) -> String {
+        switch action {
+        case .notes: AfterMeetingSettings.Key.notesFolder
+        case .reminders: AfterMeetingSettings.Key.reminders
+        case .webhook: AfterMeetingSettings.Key.webhookURL
+        case .command: AfterMeetingSettings.Key.commandPath
+        }
+    }
+
+    /// How to give `action` what it needs from the command line.
+    static func fix(for action: AfterMeetingAction) -> String {
+        switch action {
+        case .notes: "set \(valueKey(for: action)) in config.json or pass --notes-folder"
+        case .command: "set \(valueKey(for: action)) in config.json or pass --command"
+        case .reminders: "Reminders run only in the Kleoth app"
+        case .webhook: "set \(valueKey(for: action)) in config.json"
+        }
+    }
+
     static func resolve(_ meeting: String, in library: LibraryOptions) throws -> MeetingListing {
         do {
             return try library.library.resolve(meeting, allowOutside: true)

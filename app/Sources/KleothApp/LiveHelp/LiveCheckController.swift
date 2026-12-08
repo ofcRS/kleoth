@@ -153,6 +153,30 @@ final class LiveCheckController: ObservableObject {
         set(on ? "true" : "false", for: LiveCheckSettings.Key.enabled)
     }
 
+    /// Off, ready, or on and missing what a press needs (Settings' hint, the
+    /// Overview). The hotkey is held only when ready.
+    var readiness: FeatureReadiness {
+        settings.readiness(hasScribeKey: !(AppConfig.credentials().elevenLabsKey ?? "").isEmpty)
+    }
+
+    /// Settings' switch turned on without a host or project: both, checked,
+    /// then the switch (an invalid value leaves it off and says why).
+    func turnOn(host: String, project: String) -> String? {
+        guard !DemoMode.isOn else { return nil }
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let project = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try LiveCheckValidation.host(host)
+            _ = try LiveCheckValidation.project(project)
+        } catch {
+            return String(describing: error)
+        }
+        _ = Keychain.set(host, LiveCheckSettings.Key.host)
+        _ = Keychain.set(project, LiveCheckSettings.Key.project)
+        setEnabled(true)
+        return nil
+    }
+
     /// Whether a press could happen now (`LiveCheckSettings.readyForPresses`):
     /// the background sends audio and the preparation starts only then.
     private func readyForPresses() -> Bool {
@@ -174,8 +198,10 @@ final class LiveCheckController: ObservableObject {
     /// recording shortcut is re-registered last, every time.
     private func applyHotkey() {
         let shortcut = KeyboardShortcuts.getShortcut(for: .liveCheck)
+        // Held only when READY (design 2026-12-08 §2): on without a host, a
+        // project or an ElevenLabs key, a press would only say "not set" mid-meeting.
         let state = LiveCheckHotkey.state(
-            enabled: settings.enabled && started,
+            enabled: readiness.isReady && started,
             meetingRecording: RecordingController.shared?.isRecording ?? false,
             demo: DemoMode.isOn,
             shortcut: shortcut,
@@ -355,7 +381,7 @@ final class LiveCheckController: ObservableObject {
     /// whatever the card shows (an answer, a failure, a notice). Never
     /// dismisses: the card closes with its ✕ or its timer.
     func press() {
-        guard settings.enabled else { return }
+        guard readiness.isReady else { return }
         // The cheap checks only; the session is made when the press starts one.
         let problem = machine.phase.isInFlight ? nil : pressProblem()
         perform(machine.press(problem: problem))
