@@ -395,6 +395,10 @@ final class DemoDirector {
             if page == .general { expect("Record Shortcut", in: image, on: name) }
             // After a Meeting: its first switch, all off on a demo launch.
             if page == .afterMeeting { expect("Write a note for each meeting", in: image, on: name) }
+            // Overview: its rows (design 2026-12-08 §5), nothing set up on a demo launch.
+            if page == .overview { expect("Cloud transcription", in: image, on: name) }
+            // AI Apps: the four apps' rows; a demo launch reads and writes no config.
+            if page == .aiApps { expect("Claude Desktop", in: image, on: name) }
         }
         return failures
     }

@@ -131,14 +131,14 @@ struct SettingsView: View {
     ]
 
     /// The selected sidebar page, remembered across openings.
-    @AppStorage(SettingsPage.storageKey) private var pageId: String = SettingsPage.meetings.rawValue
+    @AppStorage(SettingsPage.storageKey) private var pageId: String = SettingsPage.overview.rawValue
     @EnvironmentObject private var screenRecording: ScreenRecordingController
     /// The Overview's "go there" requests.
     @ObservedObject private var routing = SettingsRouting.shared
 
-    private var page: SettingsPage { SettingsPage(rawValue: pageId) ?? .meetings }
+    private var page: SettingsPage { SettingsPage(rawValue: pageId) ?? .overview }
     private var pageSelection: Binding<SettingsPage?> {
-        Binding(get: { page }, set: { pageId = ($0 ?? .meetings).rawValue })
+        Binding(get: { page }, set: { pageId = ($0 ?? .overview).rawValue })
     }
 
     var body: some View {
@@ -181,6 +181,11 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         List(selection: pageSelection) {
+            Section {
+                ForEach(SettingsPage.top) { page in
+                    Label(page.title, systemImage: page.systemImage).tag(page)
+                }
+            }
             Section("Features") {
                 ForEach(SettingsPage.features) { page in
                     Label(page.title, systemImage: page.systemImage).tag(page)
@@ -282,8 +287,11 @@ struct SettingsView: View {
     @ViewBuilder
     private func pageSections(_ page: SettingsPage) -> some View {
         switch page {
+        case .overview:
+            SettingsOverviewSection()
         case .meetings:
             localModelSection
+                .id(SettingsAnchor.transcription)
             summarizationSection
             calendarSection
             SettingsPersonalContextSection(provider: resolvedProvider(.summary))
@@ -295,10 +303,11 @@ struct SettingsView: View {
             )
             SettingsMeetingDetectionSection()
             SettingsLiveCheckSection()
-            SettingsMeetingsMCPSection()
             historySection("Open Meetings", target: .meetings)
         case .afterMeeting:
             SettingsAfterMeetingSection()
+        case .aiApps:
+            SettingsAIAppsSection()
         case .dictation:
             SettingsDictationSection(
                 dictationModel: $dictationModel,
@@ -320,7 +329,9 @@ struct SettingsView: View {
                 localServerURL: $localServerURL,
                 localServerKey: $localServerKey
             )
+            .id(SettingsAnchor.summaries)
             credentialsSection
+                .id(SettingsAnchor.elevenLabs)
             usageSection
         case .general:
             outputSection
