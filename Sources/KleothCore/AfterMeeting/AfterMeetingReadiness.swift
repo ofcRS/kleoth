@@ -47,6 +47,9 @@ public struct AfterMeetingSetup: Sendable, Equatable {
                 return "Needs a webhook URL"
             }
             return "Needs an https:// URL"
+        case .prompt:
+            let typed = settings.promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return typed.isEmpty ? "Needs a prompt" : nil
         case .command:
             let typed = settings.commandPath.trimmingCharacters(in: .whitespacesAndNewlines)
             if typed.isEmpty { return "Needs a program" }

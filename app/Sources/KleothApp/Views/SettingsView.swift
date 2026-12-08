@@ -92,6 +92,8 @@ struct SettingsView: View {
     /// each meeting's `cover.json`. Kleoth's only tally of its own (spec
     /// §3.6): OpenRouter's per-model spend needs a management key.
     @State private var coverTally: CoverTally?
+    /// What "Your prompt" answers cost in the last 30 days (after-meeting).
+    @State private var promptTally: AfterMeetingPromptTally?
 
     /// Meeting covers (`SettingsCoversSection`): the engine ("off" or a
     /// `CoverEngine` raw value), the automatic toggle, the style ("auto" or a
@@ -573,6 +575,16 @@ struct SettingsView: View {
                 if let tally = coverTally, tally.covers > 0, tally.cost > 0 {
                     coversUsageRow(tally)
                 }
+                if let tally = promptTally, tally.answers > 0, tally.cost > 0 {
+                    VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+                        Text("Your prompt")
+                            .font(.callout.weight(.medium))
+                        Text("\(Self.money(tally.cost)) in the last 30 days (\(tally.answers) answer\(tally.answers == 1 ? "" : "s"))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, KleothMetrics.spacingXS)
+                }
                 if isLoadingUsage && elevenUsage == nil && openRouterCredits == nil {
                     HStack(spacing: KleothMetrics.spacingS) {
                         ProgressView().controlSize(.small)
@@ -608,7 +620,7 @@ struct SettingsView: View {
                 .disabled(isLoadingUsage || !hasUsageKeys)
             }
         } footer: {
-            captionFooter("Account-wide numbers reported live by ElevenLabs and OpenRouter; the covers row adds up what OpenRouter reported for each cover.")
+            captionFooter("Account-wide numbers reported live by ElevenLabs and OpenRouter; the covers and Your prompt rows add up what OpenRouter reported for each cover or answer.")
         }
     }
 
@@ -685,6 +697,12 @@ struct SettingsView: View {
         // Its row still shows only beside the provider rows: covers cost money
         // only on OpenRouter, which needs a key anyway.
         coverTally = CoverStore().tally(
+            meetingDirs: controller.recentMeetings.map(\.directory),
+            since: Date().addingTimeInterval(-30 * 86_400)
+        )
+        // "Your prompt" answers (design 2026-12-08 §4): the same kind of
+        // local tally, one small `prompt-answer.json` per meeting.
+        promptTally = AfterMeetingPrompt.tally(
             meetingDirs: controller.recentMeetings.map(\.directory),
             since: Date().addingTimeInterval(-30 * 86_400)
         )

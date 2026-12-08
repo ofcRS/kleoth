@@ -4,13 +4,15 @@ import Foundation
 /// `docs/plans/2026-12-06-after-meeting.md`). The raw values are the keys of
 /// `actions.json` and the CLI's `--action` values: never rename them.
 public enum AfterMeetingAction: String, CaseIterable, Codable, Sendable, Identifiable {
-    case notes, reminders, webhook, command
+    case notes, reminders, webhook, prompt, command
 
     public var id: String { rawValue }
 
     /// The order a meeting's actions run in (design §2): fast and local first,
-    /// a command (which may take its whole timeout) last.
-    public static let runOrder: [AfterMeetingAction] = [.notes, .reminders, .webhook, .command]
+    /// a command (which may take its whole timeout) last. The prompt (design
+    /// 2026-12-08 §4) runs after the webhook: a model's answer can take a
+    /// minute, and nothing else waits for it.
+    public static let runOrder: [AfterMeetingAction] = [.notes, .reminders, .webhook, .prompt, .command]
 
     /// The name the meeting page, Settings and the CLI show.
     public var title: String {
@@ -18,6 +20,7 @@ public enum AfterMeetingAction: String, CaseIterable, Codable, Sendable, Identif
         case .notes: "Notes folder"
         case .reminders: "Reminders"
         case .webhook: "Webhook"
+        case .prompt: "Your prompt"
         case .command: "Command"
         }
     }
@@ -54,6 +57,13 @@ public struct AfterMeetingSettings: Sendable, Equatable {
     public var webhookTranscript: Bool
     public var webhookSecret: String
 
+    // Run my prompt on every meeting (design 2026-12-08 §4).
+    public var promptEnabled: Bool
+    /// The user's instructions, as typed (several lines allowed).
+    public var promptText: String
+    /// The name the answer is saved under ("Follow-up message").
+    public var promptName: String
+
     public static let defaultTimeoutSeconds = 120
     public static let timeoutRange = 5...3600
     public static let defaultFileName = "{date} {title}"
@@ -73,7 +83,10 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         webhookEnabled: Bool = false,
         webhookURL: String = "",
         webhookTranscript: Bool = false,
-        webhookSecret: String = ""
+        webhookSecret: String = "",
+        promptEnabled: Bool = false,
+        promptText: String = "",
+        promptName: String = AfterMeetingPromptPreset.defaultName
     ) {
         self.commandEnabled = commandEnabled
         self.commandPath = commandPath
@@ -89,6 +102,9 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         self.webhookURL = webhookURL
         self.webhookTranscript = webhookTranscript
         self.webhookSecret = webhookSecret
+        self.promptEnabled = promptEnabled
+        self.promptText = promptText
+        self.promptName = promptName
     }
 
     /// The stored key names, in one place for the app's Keychain overlay.
@@ -108,11 +124,15 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         public static let webhookTranscript = "after_meeting_webhook_transcript"
         /// A secret: never printed, logged or written to `actions.json`.
         public static let webhookSecret = "after_meeting_webhook_secret"
+        public static let prompt = "after_meeting_prompt"
+        public static let promptText = "after_meeting_prompt_text"
+        public static let promptName = "after_meeting_prompt_name"
         public static let all = [
             command, commandPath, commandTimeoutSeconds,
             reminders, remindersList, remindersEveryone,
             notes, notesFolder, notesFileName, notesTranscript,
             webhook, webhookURL, webhookTranscript, webhookSecret,
+            prompt, promptText, promptName,
         ]
 
         /// The switch that turns `action` on.
@@ -121,6 +141,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             case .notes: notes
             case .reminders: reminders
             case .webhook: webhook
+            case .prompt: prompt
             case .command: command
             }
         }
@@ -139,6 +160,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             timeout = min(max(parsed, timeoutRange.lowerBound), timeoutRange.upperBound)
         }
         let pattern = text(Key.notesFileName)
+        let promptName = text(Key.promptName)
         return AfterMeetingSettings(
             commandEnabled: on(Key.command),
             commandPath: text(Key.commandPath),
@@ -153,7 +175,10 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             webhookEnabled: on(Key.webhook),
             webhookURL: text(Key.webhookURL),
             webhookTranscript: on(Key.webhookTranscript),
-            webhookSecret: text(Key.webhookSecret)
+            webhookSecret: text(Key.webhookSecret),
+            promptEnabled: on(Key.prompt),
+            promptText: text(Key.promptText),
+            promptName: promptName.isEmpty ? AfterMeetingPromptPreset.defaultName : promptName
         )
     }
 
@@ -169,6 +194,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
             Key.notesTranscript: flag(notesTranscript),
             Key.webhook: flag(webhookEnabled), Key.webhookURL: webhookURL,
             Key.webhookTranscript: flag(webhookTranscript), Key.webhookSecret: webhookSecret,
+            Key.prompt: flag(promptEnabled), Key.promptText: promptText, Key.promptName: promptName,
         ]
     }
 
@@ -192,6 +218,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         case .notes: notesEnabled
         case .reminders: remindersEnabled
         case .webhook: webhookEnabled
+        case .prompt: promptEnabled
         case .command: commandEnabled
         }
     }

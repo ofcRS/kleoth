@@ -1,3 +1,4 @@
+import AppKit
 import KleothCore
 import SwiftUI
 
@@ -13,6 +14,7 @@ struct AfterMeetingActionsView: View {
     let directory: URL
 
     @State private var expanded: Bool?
+    @State private var copiedAnswer = false
 
     private var record: AfterMeetingRecord { after.record(for: directory) ?? AfterMeetingRecord() }
 
@@ -47,9 +49,15 @@ struct AfterMeetingActionsView: View {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
                     ForEach(actions) { action in
                         row(action)
+                        if action == .prompt, entry(.prompt) != nil, let answer = after.promptAnswer(at: directory) {
+                            promptAnswer(answer)
+                        }
                     }
                 }
                 .padding(.top, KleothMetrics.spacingS)
+                .onAppear {
+                    if record[.prompt] != nil { after.loadPromptAnswer(at: directory) }
+                }
             } label: {
                 HStack(spacing: KleothMetrics.spacingS) {
                     Text("After this meeting")
@@ -126,8 +134,39 @@ struct AfterMeetingActionsView: View {
         case .notes: "Write this meeting's note again (a note you edited is kept)."
         case .reminders: "Add the action items not in Reminders yet."
         case .webhook: "Send this meeting to the webhook again."
+        case .prompt: "Run your prompt on this meeting again (the answer here is replaced)."
         case .command: "Run the command on this meeting again."
         }
+    }
+
+    /// Your prompt's answer (design 2026-12-08 §4): the text as the provider
+    /// wrote it, selectable, with Copy. Read by the controller, never here.
+    private func promptAnswer(_ answer: String) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+            ScrollView {
+                Text(answer)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 220)
+            HStack {
+                Spacer()
+                Button(copiedAnswer ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(answer, forType: .string)
+                    copiedAnswer = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        copiedAnswer = false
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(KleothMetrics.spacingS)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.leading, 16 + KleothMetrics.spacingS)
     }
 
     @ViewBuilder

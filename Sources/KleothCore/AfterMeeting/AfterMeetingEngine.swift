@@ -16,6 +16,10 @@ public struct AfterMeetingEngine: Sendable {
     /// The environment the command's few inherited variables come from.
     public var inheritedEnvironment: [String: String]
     public var now: @Sendable () -> Date
+    /// The summary provider for "Your prompt", resolved when the action runs
+    /// (it throws the `ProviderError` that says why there is none). Nil where
+    /// none can be had.
+    public var promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)?
     public let store = AfterMeetingStore()
 
     /// The longest a note write or a Reminders round may take before the
@@ -31,7 +35,8 @@ public struct AfterMeetingEngine: Sendable {
         transport: any HTTPTransport = AfterMeetingWebhook.transport,
         reminders: (any RemindersBackend)? = nil,
         inheritedEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)? = nil
     ) {
         self.settings = settings
         self.userName = userName
@@ -40,6 +45,7 @@ public struct AfterMeetingEngine: Sendable {
         self.reminders = reminders
         self.inheritedEnvironment = inheritedEnvironment
         self.now = now
+        self.promptBackend = promptBackend
     }
 
     /// What one call of ``run(_:in:retries:)`` came to.
@@ -205,6 +211,15 @@ public struct AfterMeetingEngine: Sendable {
             return await AfterMeetingWebhook.send(meeting, settings: settings,
                                                   deliveryId: entry.deliveryId ?? UUID().uuidString.lowercased(),
                                                   transport: transport, now: now())
+        case .prompt:
+            guard let promptBackend else { return .permanent("No AI provider available — open Settings → Accounts.") }
+            let backend: AfterMeetingPromptBackend
+            do {
+                backend = try await promptBackend()
+            } catch {
+                return AfterMeetingPrompt.outcome(for: error)
+            }
+            return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
         case .reminders:
             guard let reminders else {
                 return .permanent("Reminders run in the Kleoth app only: it holds the access to them.")

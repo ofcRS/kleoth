@@ -244,6 +244,19 @@ enum AppConfig {
         return (summarizer, selection)
     }
 
+    /// The summary provider for an after-meeting "Your prompt" (design
+    /// 2026-12-08 §4), resolved like a summary, when the action runs.
+    static func makePromptBackend() async throws -> AfterMeetingPromptBackend {
+        if DemoMode.isOn { throw CancellationError() }
+        let settings = settings()
+        let credentials = credentials()
+        let factory = factory(settings: settings, credentials: credentials)
+        let snapshot = await detector.snapshot(settings: settings.effectiveProviderSettings, openRouterKey: credentials.openRouterKey)
+        let selection = try factory.select(task: .summary, snapshot: snapshot).get()
+        return AfterMeetingPromptBackend(client: try factory.client(for: selection.provider), model: selection.model,
+                                         provider: selection.provider)
+    }
+
     /// The dictation polisher for the current settings, or the `ProviderError`
     /// that says why there is none.
     static func makePolisher() async throws -> (DictationPolisher, ProviderFactory.Selection) {

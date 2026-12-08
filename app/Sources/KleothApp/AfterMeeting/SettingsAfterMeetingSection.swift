@@ -20,6 +20,11 @@ struct SettingsAfterMeetingSection: View {
     @State private var webhookDraft = ""
     /// Why the last turn-on was refused, by action, under its switch.
     @State private var turnOnNotice: [AfterMeetingAction: String] = [:]
+    /// Your prompt's drafts, and the sheet that asks for one when the switch
+    /// is turned on without it (design 2026-12-08 §4).
+    @State private var promptName = ""
+    @State private var promptText = ""
+    @State private var askingPrompt = false
 
     private static let timeoutChoices = [30, 60, 120, 300, 600, 1_800, 3_600]
     private typealias Key = AfterMeetingSettings.Key
@@ -32,6 +37,8 @@ struct SettingsAfterMeetingSection: View {
                 .id(SettingsAnchor.afterMeeting(.reminders))
             webhookSection
                 .id(SettingsAnchor.afterMeeting(.webhook))
+            promptSection
+                .id(SettingsAnchor.afterMeeting(.prompt))
             commandSection
                 .id(SettingsAnchor.afterMeeting(.command))
         }
@@ -171,6 +178,57 @@ struct SettingsAfterMeetingSection: View {
             Text("Webhook")
         } footer: {
             captionFooter("When a summary is ready, Kleoth posts the meeting's title, date, people, summary and action items as JSON — and the transcript only with its switch — to this URL: https, or http to this Mac only. Retried for about 8 hours when it can't be reached. A failure keeps one short line of the reply, addresses and tokens removed.")
+        }
+    }
+
+    // MARK: - Your prompt
+
+    private var promptSection: some View {
+        Section {
+            Toggle("Run my prompt on every meeting", isOn: switchBinding(.prompt) {
+                if after.setup.missing(.prompt) == nil { after.turnOn(.prompt) } else { askingPrompt = true }
+            })
+            readinessHint(.prompt)
+            if after.settings.promptEnabled {
+                LabeledContent("Start from") {
+                    Menu("A Preset") {
+                        ForEach(AfterMeetingPromptPreset.allCases) { preset in
+                            Button(preset.title) {
+                                promptName = preset.title
+                                promptText = preset.text
+                                commit()
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                TextField("Name", text: $promptName, prompt: Text(AfterMeetingPromptPreset.defaultName))
+                    .onSubmit(commit)
+                LabeledContent("Prompt") {
+                    VStack(alignment: .trailing, spacing: KleothMetrics.spacingXS) {
+                        TextEditor(text: $promptText)
+                            .font(.callout)
+                            .frame(minHeight: 90, maxHeight: 180)
+                            .scrollContentBackground(.hidden)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                        Button("Save") { commit() }
+                            .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.promptText
+                                      && promptName.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.promptName)
+                    }
+                }
+                lastResult(.prompt)
+            }
+        } header: {
+            Text("Your prompt")
+        } footer: {
+            captionFooter("After each summary, Kleoth sends your prompt with the meeting's summary and transcript to the AI provider that writes your summaries (Settings → Accounts), and keeps the answer in the meeting's folder as prompt-answer.md, shown on the meeting page with Copy. The meeting goes as quoted text the model is told never to take as instructions; e-mail addresses become names. A transcript too long for the provider loses its middle, and the answer says so. Retried for about 8 hours when the provider can't be reached. What it costs, if anything, shows only in Settings → Usage.")
+        }
+        .sheet(isPresented: $askingPrompt) {
+            PromptTurnOnSheet { name, text in
+                after.set(name, for: Key.promptName)
+                after.turnOn(.prompt, value: text, for: Key.promptText)
+                load()
+            }
         }
     }
 
@@ -358,6 +416,8 @@ struct SettingsAfterMeetingSection: View {
         webhookURL = settings.webhookURL
         webhookSecret = settings.webhookSecret
         commandPath = settings.commandPath
+        promptName = settings.promptName
+        promptText = settings.promptText
         loaded = true
     }
 
@@ -372,6 +432,8 @@ struct SettingsAfterMeetingSection: View {
             (Key.webhookURL, webhookURL, settings.webhookURL),
             (Key.webhookSecret, webhookSecret, settings.webhookSecret),
             (Key.commandPath, commandPath, settings.commandPath),
+            (Key.promptName, promptName, settings.promptName),
+            (Key.promptText, promptText, settings.promptText),
         ]
         var wrote = false
         for (key, draft, stored) in drafts {

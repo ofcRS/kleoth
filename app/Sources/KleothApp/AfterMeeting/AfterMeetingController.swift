@@ -57,6 +57,10 @@ final class AfterMeetingController: ObservableObject {
     }
 
     @Published private(set) var reminderLists: [ReminderList] = []
+    /// Standardized meeting path → its prompt answer (`prompt-answer.md`
+    /// without front matter), for the meeting page: read off the main actor
+    /// when the page asks and after each run of the prompt.
+    @Published private(set) var promptAnswers: [String: String] = [:]
     /// A line under the Reminders switch when access was refused.
     @Published private(set) var remindersNotice: String?
 
@@ -317,10 +321,29 @@ final class AfterMeetingController: ObservableObject {
         for (path, date) in waits where date <= now { enqueue(path) }
     }
 
+    /// Reads the meeting's prompt answer, if it has one (the meeting page).
+    func loadPromptAnswer(at directory: URL) {
+        let key = Self.key(directory)
+        Task {
+            let answer = await Task.detached(priority: .utility) { () -> String? in
+                let url = directory.appendingPathComponent(AfterMeetingPrompt.answerFileName)
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+                let body = AfterMeetingPrompt.answerBody(of: text)
+                return body.isEmpty ? nil : body
+            }.value
+            self.promptAnswers[key] = answer
+        }
+    }
+
+    func promptAnswer(at directory: URL) -> String? {
+        promptAnswers[Self.key(directory)]
+    }
+
     private func refreshRecord(at directory: URL) {
         let key = Self.key(directory)
         Task {
             let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
+            if record[.prompt] != nil { self.loadPromptAnswer(at: directory) }
             if record.isEmpty { self.records[key] = nil } else { self.records[key] = record }
             var latest = self.lastResults
             for (action, entry) in record.entries {
@@ -335,7 +358,8 @@ final class AfterMeetingController: ObservableObject {
         AfterMeetingEngine(
             settings: settings,
             userName: RecordingController.shared?.userName ?? "",
-            reminders: ReminderStore.shared
+            reminders: ReminderStore.shared,
+            promptBackend: { try await AppConfig.makePromptBackend() }
         )
     }
 

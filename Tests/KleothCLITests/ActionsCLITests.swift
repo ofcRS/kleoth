@@ -56,6 +56,16 @@ import KleothCore
         #expect(fixed.unready(settings: fixed.settings(base: settings)).isEmpty)
     }
 
+    /// "Your prompt" runs from the command line too (design 2026-12-08 §4).
+    @Test func thePromptIsAnActionByName() throws {
+        let run = try ActionsCommand.Run.parse(["x", "--action", "prompt"])
+        var settings = AfterMeetingSettings()
+        #expect(run.unready(settings: settings) == ["Your prompt needs a prompt: set after_meeting_prompt_text in config.json."])
+        settings.promptText = "List the invented decisions."
+        #expect(run.unready(settings: settings).isEmpty)
+        #expect(run.actions(settings: settings) == [.prompt])
+    }
+
     /// A run from the command line leaves no retry for the app to pick up
     /// later with ITS settings: a "later" is recorded as failed, to be run
     /// again by hand, and the exit status still says 75. Invented script,

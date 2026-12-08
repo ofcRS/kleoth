@@ -96,7 +96,7 @@ struct ActionsCommand: AsyncParsableCommand {
         var meeting: String
 
         @Option(name: .long, parsing: .upToNextOption, help: ArgumentHelp(
-            "Which actions: notes, webhook, command (repeatable). Default: every one that is on.", valueName: "id"))
+            "Which actions: notes, webhook, prompt, command (repeatable). Default: every one that is on.", valueName: "id"))
         var action: [String] = []
 
         @Option(name: .long, help: ArgumentHelp("The command to run (overrides after_meeting_command_path).", valueName: "path"))
@@ -113,7 +113,7 @@ struct ActionsCommand: AsyncParsableCommand {
         func validate() throws {
             for id in action {
                 guard let parsed = AfterMeetingAction(rawValue: id) else {
-                    throw ValidationError("Unknown action “\(id)”: use notes, webhook or command.")
+                    throw ValidationError("Unknown action “\(id)”: use notes, webhook, prompt or command.")
                 }
                 if parsed == .reminders {
                     throw ValidationError("Reminders run only in the Kleoth app, which holds the access to them: use Run again on the meeting page.")
@@ -170,9 +170,10 @@ struct ActionsCommand: AsyncParsableCommand {
             for line in skipped(settings: settings) { LibraryFormat.stderr(line) }
             let chosen = actions(settings: settings)
             guard !chosen.isEmpty else {
-                throw ValidationError("No action is ready in config.json: name one with --action (notes, webhook, command).")
+                throw ValidationError("No action is ready in config.json: name one with --action (notes, webhook, prompt, command).")
             }
-            let worst = try await perform(chosen, in: listing.directory, engine: AfterMeetingEngine(settings: settings))
+            let engine = AfterMeetingEngine(settings: settings, promptBackend: { try await ActionsCLI.promptBackend() })
+            let worst = try await perform(chosen, in: listing.directory, engine: engine)
             if worst != 0 { throw ExitCode(worst) }
         }
 
@@ -260,6 +261,7 @@ enum ActionsCLI {
         case .notes: AfterMeetingSettings.Key.notesFolder
         case .reminders: AfterMeetingSettings.Key.reminders
         case .webhook: AfterMeetingSettings.Key.webhookURL
+        case .prompt: AfterMeetingSettings.Key.promptText
         case .command: AfterMeetingSettings.Key.commandPath
         }
     }
@@ -270,7 +272,20 @@ enum ActionsCLI {
         case .notes: "set \(valueKey(for: action)) in config.json or pass --notes-folder"
         case .command: "set \(valueKey(for: action)) in config.json or pass --command"
         case .reminders: "Reminders run only in the Kleoth app"
-        case .webhook: "set \(valueKey(for: action)) in config.json"
+        case .webhook, .prompt: "set \(valueKey(for: action)) in config.json"
+        }
+    }
+
+    /// The summary provider for "Your prompt", resolved like `kleoth summarize`
+    /// does (config.json's provider settings and keys), when the action runs.
+    static func promptBackend() async throws -> AfterMeetingPromptBackend {
+        let settings = Settings.load()
+        switch await ProviderBootstrap.select(task: .summary, pick: nil, settings: settings, credentials: Credentials.resolve()) {
+        case .success(let (factory, selection)):
+            return AfterMeetingPromptBackend(client: try factory.client(for: selection.provider), model: selection.model,
+                                             provider: selection.provider)
+        case .failure(let error):
+            throw error
         }
     }
 
