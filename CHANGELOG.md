@@ -6,6 +6,8 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-08
+
 ### Added
 
 - **Connect Kleoth to your AI apps in one click.** A new Settings page, AI Apps, lists Claude Code, Claude Desktop, Cursor and Codex, says which are on this Mac and whether each can read your meetings, and connects or disconnects each with one button. It always points the app at this copy of Kleoth (and your meetings folder, if you moved it); "Connected to an old path" means an app still starts another copy, and Connect fixes it. Claude Code and Codex are set up through their own `mcp add`/`mcp remove` commands. Claude Desktop's and Cursor's settings files are edited in place: every other setting is kept (rewritten in key order), the file's first version is kept beside it once as `….kleoth-backup`, and a file Kleoth can't read is left alone. Each row says what to restart, and once connected you get a few questions to try. Other MCP apps: Copy JSON. This replaces Settings → Meetings → Use in AI apps.
