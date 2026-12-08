@@ -57,7 +57,9 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
     }
 
     static func requestBody(_ transport: MockTransport, at index: Int = 0) throws -> [String: Any] {
-        let request = transport.recordedRequests[index]
+        let requests = transport.recordedRequests
+        try #require(index < requests.count, "no request at index \(index)")
+        let request = requests[index]
         let body = try #require(request.httpBody)
         let object = try JSONSerialization.jsonObject(with: body)
         return try #require(object as? [String: Any])
@@ -349,10 +351,14 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
             .success(Data(Self.envelope(content: #"{"text":"Ship it.","language":"en"}"#, cost: 0.0002).utf8),
                      MockTransport.httpResponse(url: url, statusCode: 200)),
         ])
-        let result = await Self.polisher(transport).polish(rawText: "uh ship it", context: DictationContext(languageCode: "eng"))
+        // A wide budget: the fallback runs on what the primary left of it, and
+        // a loaded CI runner spent most of the default 8 s on the first two
+        // calls (the fallback was skipped, and the index below crashed the run).
+        let result = await Self.polisher(transport, timeout: 120)
+            .polish(rawText: "uh ship it", context: DictationContext(languageCode: "eng"))
 
         #expect(result == .polished(text: "Ship it.", language: "en", cost: 0.0002))
-        #expect(transport.callCount == 3)
+        try #require(transport.callCount == 3)
         #expect(try Self.requestBody(transport, at: 0)["model"] as? String == DictationDefaults.polishModel)
         #expect(try Self.requestBody(transport, at: 1)["model"] as? String == DictationDefaults.polishModel)
         let third = try Self.requestBody(transport, at: 2)

@@ -252,7 +252,7 @@ private final class AttemptLog: @unchecked Sendable {
         let task = Task {
             try await DictationTranscription.run(
                 transcriber, fileURL: clip, options: options,
-                policy: DictationTranscription.Policy(attempts: 2, budget: 5, retryDelay: 10)
+                policy: DictationTranscription.Policy(attempts: 2, budget: 60, retryDelay: 120)
             )
         }
         try? await Task.sleep(nanoseconds: 100_000_000)
@@ -265,8 +265,9 @@ private final class AttemptLog: @unchecked Sendable {
             #expect(DictationTranscription.isCancellation(error))
         }
         #expect(await script.calls == 1)
-        // Not the 5 s budget nor the 10 s retry delay: the cancel ended it.
-        #expect(Date().timeIntervalSince(started) < 4)
+        // Not the 60 s budget nor the 120 s retry delay: the cancel ended it.
+        // The bound is wide because a loaded CI runner took 4.3 s to get here.
+        #expect(Date().timeIntervalSince(started) < 30)
     }
 
     // MARK: - Classification
