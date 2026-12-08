@@ -123,16 +123,31 @@ public struct AfterMeetingRecord: Sendable, Equatable {
     public var isEmpty: Bool { entries.isEmpty && unreadable.isEmpty }
 
     /// Whether `action` has an entry at all, readable or not: it ran (or waits).
+    /// An old "not set" failure (``AfterMeetingEntry/isSetupFailure``) did
+    /// nothing and does not count: the next summary the app writes runs it.
     public func hasRun(_ action: AfterMeetingAction) -> Bool {
-        entries[action] != nil || unreadable[action] != nil
+        shown(action) != nil
     }
 
-    /// The actions whose round ended in failure and was not dismissed, in run order.
+    /// The entry the meeting page and Settings show for `action`: the
+    /// readable one, else one Kleoth can't read (shown as failed); nil when
+    /// none, or when it is an old "not set" failure (shown as never run).
+    public func shown(_ action: AfterMeetingAction) -> AfterMeetingEntry? {
+        if let entry = entries[action] { return entry.isSetupFailure ? nil : entry }
+        return unreadable[action]
+    }
+
+    /// The actions whose round ended in failure and was not dismissed, in run
+    /// order. An old "not set" failure is none.
     public var failedActions: [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { entries[$0]?.state == .failed && entries[$0]?.dismissedAt == nil }
+        AfterMeetingAction.runOrder.filter {
+            guard let entry = entries[$0] else { return false }
+            return entry.state == .failed && entry.dismissedAt == nil && !entry.isSetupFailure
+        }
     }
 
-    /// ``failedActions`` among `enabled`: History marks only a failure the
+    /// ``failedActions`` among `enabled` (the READY actions,
+    /// `AfterMeetingSetup.readyActions`): History marks only a failure the
     /// user can still act on (review item 11).
     public func failedActions(among enabled: [AfterMeetingAction]) -> [AfterMeetingAction] {
         failedActions.filter(enabled.contains)

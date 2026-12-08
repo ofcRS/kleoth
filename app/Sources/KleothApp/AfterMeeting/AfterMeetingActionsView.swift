@@ -1,3 +1,4 @@
+import AppKit
 import KleothCore
 import SwiftUI
 
@@ -13,24 +14,29 @@ struct AfterMeetingActionsView: View {
     let directory: URL
 
     @State private var expanded: Bool?
+    @State private var copiedAnswer = false
 
     private var record: AfterMeetingRecord { after.record(for: directory) ?? AfterMeetingRecord() }
 
+    /// The actions with something to show: one that ran here, or one that is
+    /// READY. An action on without its value is off here too (design
+    /// 2026-12-08 §2): no row, no message; Settings says what it needs.
     private var actions: [AfterMeetingAction] {
-        AfterMeetingAction.runOrder.filter { entry($0) != nil || after.settings.isEnabled($0) }
+        AfterMeetingAction.runOrder.filter { entry($0) != nil || after.readiness($0).isReady }
     }
 
     /// The action's entry, or the one a newer Kleoth wrote that this one
-    /// can't read (shown as failed, kept as it is on disk).
+    /// can't read (shown as failed, kept as it is on disk). An old "not set"
+    /// failure is shown as never run (`AfterMeetingRecord.shown`).
     private func entry(_ action: AfterMeetingAction) -> AfterMeetingEntry? {
-        record[action] ?? record.unreadable[action]
+        record.shown(action)
     }
 
     /// Open by default when something needs a look: a failure, a wait, a run.
     private var needsAttention: Bool {
         actions.contains { action in
             after.isRunning(action, at: directory)
-                || record[action].map { $0.state != .done && $0.dismissedAt == nil } ?? false
+                || (record[action] != nil && entry(action).map { $0.state != .done && $0.dismissedAt == nil } ?? false)
         }
     }
 
@@ -43,9 +49,15 @@ struct AfterMeetingActionsView: View {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
                     ForEach(actions) { action in
                         row(action)
+                        if action == .prompt, entry(.prompt) != nil, let answer = after.promptAnswer(at: directory) {
+                            promptAnswer(answer)
+                        }
                     }
                 }
                 .padding(.top, KleothMetrics.spacingS)
+                .onAppear {
+                    if record[.prompt] != nil { after.loadPromptAnswer(at: directory) }
+                }
             } label: {
                 HStack(spacing: KleothMetrics.spacingS) {
                     Text("After this meeting")
@@ -72,9 +84,9 @@ struct AfterMeetingActionsView: View {
 
     private func row(_ action: AfterMeetingAction) -> some View {
         let entry = entry(action)
-        let readable = record[action] != nil
+        let readable = record[action] != nil && entry != nil
         let running = after.isRunning(action, at: directory)
-        let enabled = after.settings.isEnabled(action)
+        let enabled = after.readiness(action).isReady
         return HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             icon(entry: entry, running: running)
                 .frame(width: 16)
@@ -100,7 +112,7 @@ struct AfterMeetingActionsView: View {
             }
             .controlSize(.small)
             .disabled(running || !enabled || after.isQueued(directory))
-            .help(enabled ? runHelp(action) : "Turn it on in Settings → After a Meeting.")
+            .help(enabled ? runHelp(action) : offHelp(action))
         }
     }
 
@@ -112,13 +124,50 @@ struct AfterMeetingActionsView: View {
         return AfterMeetingScan.describe(entry)
     }
 
+    private func offHelp(_ action: AfterMeetingAction) -> String {
+        if let hint = after.readiness(action).hint { return "\(hint): set it in Settings → After a Meeting." }
+        return "Turn it on in Settings → After a Meeting."
+    }
+
     private func runHelp(_ action: AfterMeetingAction) -> String {
         switch action {
         case .notes: "Write this meeting's note again (a note you edited is kept)."
         case .reminders: "Add the action items not in Reminders yet."
         case .webhook: "Send this meeting to the webhook again."
+        case .agent: "Send this meeting to your agent again (it gets it a second time)."
+        case .prompt: "Run your prompt on this meeting again (the answer here is replaced)."
         case .command: "Run the command on this meeting again."
         }
+    }
+
+    /// Your prompt's answer (design 2026-12-08 §4): the text as the provider
+    /// wrote it, selectable, with Copy. Read by the controller, never here.
+    private func promptAnswer(_ answer: String) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+            ScrollView {
+                Text(answer)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 220)
+            HStack {
+                Spacer()
+                Button(copiedAnswer ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(answer, forType: .string)
+                    copiedAnswer = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        copiedAnswer = false
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(KleothMetrics.spacingS)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.leading, 16 + KleothMetrics.spacingS)
     }
 
     @ViewBuilder

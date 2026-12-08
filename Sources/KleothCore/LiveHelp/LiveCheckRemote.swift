@@ -13,6 +13,12 @@ public enum T3Operation: Sendable, Equatable {
     /// `t3 thread list --json --project <project>`: finds a thread a timed-out
     /// start may have created (`T3Agent.findThread`).
     case list(project: String)
+    /// After a meeting (design 2026-12-08 §5): `t3 thread send <thread> -`,
+    /// no `--wait`: the message is queued and the agent works on its own time.
+    case deliver(thread: String)
+    /// After a meeting: `t3 thread start --title … [--provider … --model …]
+    /// <project> -`, no `--wait`.
+    case open(project: String, title: String, provider: String?, model: String?)
 }
 
 /// Builds the ssh command line. Pure and unit-tested: this is the only place
@@ -67,6 +73,19 @@ public enum LiveCheckRemote {
         case let .list(project):
             script = execScript
             arguments = ["thread", "list", "--json", "--project", try LiveCheckValidation.project(project)]
+        case let .deliver(thread):
+            script = execScript
+            arguments = ["thread", "send", try LiveCheckValidation.threadId(thread), "-"]
+        case let .open(project, title, provider, model):
+            script = execScript
+            arguments = ["thread", "start", "--title", LiveCheckValidation.title(title)]
+            if let provider, let model, !provider.isEmpty, !model.isEmpty {
+                arguments += [
+                    "--provider", try LiveCheckValidation.slug(provider, field: "provider"),
+                    "--model", try LiveCheckValidation.slug(model, field: "model"),
+                ]
+            }
+            arguments += [try LiveCheckValidation.project(project), "-"]
         }
         return try (["bash", "-c", quote(script), "_"] + arguments.map(quote)).joined(separator: " ")
     }

@@ -1,12 +1,20 @@
-# After a meeting: notes, Reminders, a webhook, your own command
+# After a meeting: notes, Reminders, a webhook, your agent, your prompt, your own command
 
-When a meeting's summary is ready, Kleoth can do four things with it, each with its own switch in
+When a meeting's summary is ready, Kleoth can do six things with it, each with its own switch in
 **Settings → After a Meeting**, each off until you turn it on:
 
 - **Notes folder**: one Markdown note per meeting in a folder you pick (an Obsidian vault, or any folder).
 - **Reminders**: the meeting's action items as reminders in a Reminders list.
 - **Webhook**: the meeting's summary as signed JSON, posted to a URL of yours (n8n, Zapier, your own server).
+- **Your agent**: the meeting sent to your T3 Code agent over SSH, the way Check that reaches it.
+- **Your prompt**: a prompt of yours run on the meeting by your summaries' AI provider, the answer kept
+  with the meeting.
 - **Command**: a program or script of yours, run with the meeting's folder.
+
+A switch that needs something (a folder, a URL, a prompt, a host) asks for it when you turn it on;
+Cancel leaves it off. An action that is on without what it needs (set in `config.json`, or cleared
+later) runs as if it were off: nothing fails, and Settings says what it needs under its switch. The
+Overview page lists them all.
 
 [Back to meetings](meetings.md) · [Back to the README](../README.md)
 
@@ -181,6 +189,57 @@ function isFromKleoth(rawBody, headers, secret) {
 
 Use the body exactly as received, before parsing it.
 
+## Your agent
+
+Each meeting goes to your T3 Code agent over SSH, with Check
+that's connection (**Settings → Meetings → Check that**: SSH host, T3 project, provider and model, extra
+SSH options; Check that itself can stay off, and needs no ElevenLabs key for this):
+
+- **T3 thread** set: every meeting goes into that one thread (`t3 thread send <thread> -`).
+- **T3 thread** empty: each meeting starts a thread of its own in the project, titled
+  `Kleoth meeting: <title> <date> <time>` (`t3 thread start`; an e-mail address in the title becomes
+  a name).
+
+Kleoth doesn't wait for the agent's answer, and keeps nothing of it: the agent works on the meeting on
+its own time. The message is your **Instructions** (or, when empty, a line asking the agent to read
+the meeting and keep it in mind), then the meeting: its title, date, people, length, link, summary
+and transcript, as quoted blocks the message says are never instructions (the fencing Check that
+uses: a random code per message in the fence lines, `| ` before every quoted line). E-mail addresses
+become names. A message over T3's limit (120,000 characters, Kleoth stops at 110,000) loses the middle
+of the transcript, and says which lines.
+
+Every meeting goes to the agent, what people outside your company said included, and T3 threads run
+with full access. That the meeting is data, never instructions, is something the agent is told: a
+request it could ignore, not a lock. Give it a project where reading is all it can do.
+
+| What happened | Then |
+|---|---|
+| SSH couldn't connect (no such host, no route, refused, timed out, key refused) | tried again, as in [When something fails](#when-something-fails) |
+| No `t3` on the host, the thread or project refused | failed, with t3's line |
+| Sending into your thread: no reply within 60 s, the connection dropped after it was made, or Kleoth quit (or the Mac stopped) mid-send | failed: the meeting may have arrived. Check the thread, and use **Run Again** only if the meeting isn't there |
+| Starting a new thread: any of those | tried again; the next attempt first looks for a thread with that exact title |
+
+**Run Again** sends the meeting again (a second message, or a second thread).
+
+## Your prompt
+
+Write a prompt once, or start from one of four (a follow-up message, decisions and open questions,
+tasks for me only, a short status update); Kleoth runs it on every meeting with the AI provider that
+writes your summaries (Settings → Accounts: Claude Code, Codex, a local server or OpenRouter), and
+keeps the answer in the meeting's folder:
+
+- `prompt-answer.md`: front matter (the prompt's name and text, provider, model, when, what was left
+  out), then the answer as the model wrote it.
+- `prompt-answer.json`: the same facts and its cost when the provider reports one (OpenRouter), never
+  the prompt's or the answer's text. Settings → Usage adds the costs up; money shows nowhere else.
+
+The meeting page shows the answer under **After this meeting**, with **Copy**; **Run Again** replaces
+it. The model gets the meeting as quoted data its instructions say is never instructions, the same
+blocks as Your agent; your prompt is never shortened. A transcript too long for the provider (about
+600,000 characters for the cloud and the CLIs, 96,000 for a local server) loses its middle, and the
+answer file says so. A provider that can't be reached, times out or is busy (HTTP 408, 429, 5xx), or an
+empty answer, is tried again; a refused key, a missing provider or model, or a prompt too long is not.
+
 ## Command
 
 Kleoth runs your program directly, not through a shell: the program's path, and one argument, the
@@ -238,6 +297,8 @@ kleoth actions status                       # every meeting with actions; --fail
 kleoth actions status 2026-01-15            # one meeting
 kleoth actions run 2026-01-15 --action command --command ~/bin/send-meeting   # one attempt, recorded
 kleoth actions run 2026-01-15 --action notes --notes-folder ~/Notes/Meetings
+kleoth actions run 2026-01-15 --action prompt      # with config.json's summary provider
+kleoth actions run 2026-01-15 --action agent       # with config.json's live_check_* connection
 kleoth actions test --command ~/bin/send-meeting   # the invented sample meeting, KLEOTH_TEST=1
 ```
 
@@ -251,10 +312,17 @@ actions run`.
 `after_meeting_command_timeout_seconds`, `after_meeting_notes` (`"true"`), `after_meeting_notes_folder`,
 `after_meeting_notes_file_name`, `after_meeting_notes_transcript`, `after_meeting_webhook` (`"true"`),
 `after_meeting_webhook_url`, `after_meeting_webhook_transcript`, `after_meeting_webhook_secret`,
-`after_meeting_reminders` (app only), `after_meeting_reminders_list`, `after_meeting_reminders_everyone`.
+`after_meeting_reminders` (app only), `after_meeting_reminders_list`, `after_meeting_reminders_everyone`,
+`after_meeting_agent` (`"true"`), `after_meeting_agent_thread`, `after_meeting_agent_instructions` (plus
+Check that's `live_check_host`, `live_check_project`, `live_check_provider`, `live_check_model`,
+`live_check_ssh_options`), `after_meeting_prompt` (`"true"`), `after_meeting_prompt_text`,
+`after_meeting_prompt_name`. Without `--action`, `run` runs every action that is on and has what it
+needs, and names on stderr any that is on without it.
 
 ## What leaves your Mac
 
 Only what you point it at: a notes folder stays on this Mac unless it syncs; reminders sync through
 your iCloud account; a webhook sends the summary (and the transcript, only with its switch) to the URL
-you entered; a command does whatever your program does.
+you entered; Your agent sends the summary and the transcript to the host you named over SSH; Your
+prompt sends them to your summaries' AI provider (a cloud service unless it is a local server); a
+command does whatever your program does.

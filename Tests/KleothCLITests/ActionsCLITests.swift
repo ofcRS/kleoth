@@ -29,9 +29,59 @@ import KleothCore
         var settings = AfterMeetingSettings()
         #expect(run.actions(settings: settings).isEmpty)
         settings.commandEnabled = true
+        settings.commandPath = "/usr/local/bin/invented-hook"
         settings.remindersEnabled = true
         settings.webhookEnabled = true
+        settings.webhookURL = "https://hooks.example.test/k"
         #expect(run.actions(settings: settings) == [.webhook, .command])
+    }
+
+    /// No half-on switches (design 2026-12-08 §2): an action that is on
+    /// without its value is skipped, never recorded as failed; naming it is
+    /// refused before anything is written, saying which key to set.
+    @Test func anActionWithoutItsValueIsSkippedAndNamingItIsRefused() throws {
+        let run = try ActionsCommand.Run.parse(["x"])
+        var settings = AfterMeetingSettings()
+        settings.notesEnabled = true                        // no folder
+        settings.webhookEnabled = true
+        settings.webhookURL = "https://hooks.example.test/k"
+        #expect(run.actions(settings: settings) == [.webhook])
+        #expect(run.unready(settings: settings).isEmpty)    // not named: skipped, said in `skipped`
+        #expect(run.skipped(settings: settings) == ["Notes folder is on but needs a folder (after_meeting_notes_folder)."])
+
+        let named = try ActionsCommand.Run.parse(["x", "--action", "notes", "webhook"])
+        let lines = named.unready(settings: settings)
+        #expect(lines == ["Notes folder needs a folder: set after_meeting_notes_folder in config.json or pass --notes-folder."])
+        let fixed = try ActionsCommand.Run.parse(["x", "--action", "notes", "--notes-folder", "/tmp/Invented Vault"])
+        #expect(fixed.unready(settings: fixed.settings(base: settings)).isEmpty)
+    }
+
+    /// "Your prompt" runs from the command line too (design 2026-12-08 §4).
+    @Test func thePromptIsAnActionByName() throws {
+        let run = try ActionsCommand.Run.parse(["x", "--action", "prompt"])
+        var settings = AfterMeetingSettings()
+        #expect(run.unready(settings: settings) == ["Your prompt needs a prompt: set after_meeting_prompt_text in config.json."])
+        settings.promptText = "List the invented decisions."
+        #expect(run.unready(settings: settings).isEmpty)
+        #expect(run.actions(settings: settings) == [.prompt])
+    }
+
+    /// "Your agent" needs Check that's connection from config.json (design 2026-12-08 §5).
+    @Test func theAgentNeedsCheckThatsConnection() throws {
+        let run = try ActionsCommand.Run.parse(["x", "--action", "agent"])
+        var settings = AfterMeetingSettings()
+        settings.agentEnabled = true
+        #expect(run.unready(settings: settings) == [
+            "Your agent needs an SSH host (Check that's): set live_check_host and live_check_project (or after_meeting_agent_thread) in config.json.",
+        ])
+        var connection = LiveCheckSettings()
+        connection.host = "devbox.invented"
+        connection.project = "11111111-2222-3333-4444-555555555555"
+        #expect(run.unready(settings: settings, liveCheck: connection).isEmpty)
+        // Without --action, an agent on and set up runs with the others.
+        let all = try ActionsCommand.Run.parse(["x"])
+        #expect(all.actions(settings: settings, liveCheck: connection) == [.agent])
+        #expect(all.actions(settings: settings).isEmpty)
     }
 
     /// A run from the command line leaves no retry for the app to pick up

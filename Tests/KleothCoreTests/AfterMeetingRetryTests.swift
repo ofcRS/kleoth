@@ -54,7 +54,7 @@ import Testing
         record[.notes] = AfterMeetingEntry(state: .failed, trigger: .automatic, attempts: 1, queuedAt: t0)
         record[.webhook] = AfterMeetingEntry(state: .done, trigger: .automatic, attempts: 1, queuedAt: t0)
         // A re-summarize starts neither a failed nor a done action again.
-        #expect(AfterMeetingPlan.automatic(enabled: all, record: record) == [.reminders, .command])
+        #expect(AfterMeetingPlan.automatic(enabled: all, record: record) == [.reminders, .agent, .prompt, .command])
     }
 
     @Test func dueListsPendingEnabledActionsSoonestFirst() {

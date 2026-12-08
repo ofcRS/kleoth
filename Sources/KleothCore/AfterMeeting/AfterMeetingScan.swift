@@ -41,11 +41,12 @@ public enum AfterMeetingScan {
         }
     }
 
-    /// Each action's latest entry across `items` (by its last activity).
+    /// Each action's latest entry across `items` (by its last activity). An
+    /// old "not set" failure did nothing and is skipped.
     public static func lastResults(_ items: [Item]) -> [AfterMeetingAction: LastResult] {
         var latest: [AfterMeetingAction: LastResult] = [:]
         for item in items {
-            for (action, entry) in item.record.entries {
+            for (action, entry) in item.record.entries where !entry.isSetupFailure {
                 if let known = latest[action], known.entry.lastActivity >= entry.lastActivity { continue }
                 latest[action] = LastResult(directory: item.directory, entry: entry)
             }

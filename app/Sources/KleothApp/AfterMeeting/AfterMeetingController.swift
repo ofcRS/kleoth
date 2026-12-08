@@ -42,6 +42,10 @@ final class AfterMeetingController: ObservableObject {
     }
 
     @Published private(set) var settings = AfterMeetingSettings()
+    /// Check that's settings: "Your agent" goes over its ssh connection
+    /// (design 2026-12-08 §5). Re-read by ``refreshConnection()`` whenever
+    /// Check that's settings change.
+    @Published private(set) var liveCheck = LiveCheckSettings()
     /// Standardized meeting path → its record, for every meeting that has one.
     @Published private(set) var records: [String: AfterMeetingRecord] = [:]
     /// The action running now, if any.
@@ -57,16 +61,38 @@ final class AfterMeetingController: ObservableObject {
     }
 
     @Published private(set) var reminderLists: [ReminderList] = []
+    /// Standardized meeting path → its prompt answer (`prompt-answer.md`
+    /// without front matter), for the meeting page: read off the main actor
+    /// when the page asks and after each run of the prompt.
+    @Published private(set) var promptAnswers: [String: String] = [:]
     /// A line under the Reminders switch when access was refused.
     @Published private(set) var remindersNotice: String?
 
     /// For Sparkle: a relaunch waits while an action runs.
     var isBusy: Bool { running != nil }
 
-    /// The meeting's FAILED actions that are on and not dismissed: History's
-    /// mark (one for an action turned off since could never be cleared).
+    /// The meeting's FAILED actions that are ready and not dismissed: History's
+    /// mark (one for an action turned off since could never be cleared, and
+    /// an old "not set" failure is none: design 2026-12-08 §2).
     func failedActions(at directory: URL) -> [AfterMeetingAction] {
-        records[Self.key(directory)]?.failedActions(among: settings.enabledActions) ?? []
+        records[Self.key(directory)]?.failedActions(among: setup.readyActions) ?? []
+    }
+
+    /// The settings with what readiness depends on outside them (Reminders
+    /// access, read live: a refusal in System Settings counts at once).
+    var setup: AfterMeetingSetup {
+        AfterMeetingSetup(settings: settings, remindersAccess: ReminderStore.access == .granted, liveCheck: liveCheck)
+    }
+
+    /// Check that's settings changed (`LiveCheckController.reload`): "Your
+    /// agent" may be ready now, or no longer.
+    func refreshConnection() {
+        liveCheck = AppConfig.settings().liveCheck
+    }
+
+    /// Off, ready, or on and missing something (Settings' hint, the Overview).
+    func readiness(_ action: AfterMeetingAction) -> FeatureReadiness {
+        setup.readiness(action)
     }
 
     func record(for directory: URL) -> AfterMeetingRecord? {
@@ -98,7 +124,9 @@ final class AfterMeetingController: ObservableObject {
     private let log = Logger(subsystem: "dev.kleoth", category: "AfterMeeting")
 
     private init() {
-        settings = AppConfig.settings().afterMeeting
+        let stored = AppConfig.settings()
+        settings = stored.afterMeeting
+        liveCheck = stored.liveCheck
         remindersAccess = ReminderStore.access
     }
 
@@ -122,7 +150,9 @@ final class AfterMeetingController: ObservableObject {
 
     /// Re-reads the settings and every record (after a settings write, and at launch).
     func reload() {
-        settings = AppConfig.settings().afterMeeting
+        let stored = AppConfig.settings()
+        settings = stored.afterMeeting
+        liveCheck = stored.liveCheck
         remindersAccess = ReminderStore.access
         guard started else { return }
         let root = AppConfig.settings().outputDir
@@ -140,7 +170,7 @@ final class AfterMeetingController: ObservableObject {
         lastResults = AfterMeetingScan.lastResults(items)
         let now = Date()
         for item in items {
-            let due = AfterMeetingPlan.due(record: item.record, enabled: settings.enabledActions, now: now)
+            let due = AfterMeetingPlan.due(record: item.record, enabled: setup.readyActions, now: now)
             guard let first = due.first else { continue }
             schedule(Self.key(item.directory), at: first.at)
         }
@@ -158,7 +188,8 @@ final class AfterMeetingController: ObservableObject {
     /// runs, for the first time, every action turned on since.
     func summaryWritten(in directory: URL) {
         guard started, !DemoMode.isOn else { return }
-        let enabled = settings.enabledActions
+        // Only what is READY starts: an action on without its value records nothing.
+        let enabled = setup.readyActions
         guard !enabled.isEmpty else { return }
         let engine = makeEngine()
         Task {
@@ -237,7 +268,7 @@ final class AfterMeetingController: ObservableObject {
             // once per pass: a record that could not be written must not spin.
             var ran: Set<AfterMeetingAction> = []
             while true {
-                let enabled = settings.enabledActions
+                let enabled = setup.readyActions
                 let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
                 let due = AfterMeetingPlan.due(record: record, enabled: enabled, now: Date())
                 guard let next = due.first else { break }
@@ -304,13 +335,33 @@ final class AfterMeetingController: ObservableObject {
         for (path, date) in waits where date <= now { enqueue(path) }
     }
 
+    /// Reads the meeting's prompt answer, if it has one (the meeting page).
+    func loadPromptAnswer(at directory: URL) {
+        let key = Self.key(directory)
+        Task {
+            let answer = await Task.detached(priority: .utility) { () -> String? in
+                let url = directory.appendingPathComponent(AfterMeetingPrompt.answerFileName)
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+                let body = AfterMeetingPrompt.answerBody(of: text)
+                return body.isEmpty ? nil : body
+            }.value
+            self.promptAnswers[key] = answer
+        }
+    }
+
+    func promptAnswer(at directory: URL) -> String? {
+        promptAnswers[Self.key(directory)]
+    }
+
     private func refreshRecord(at directory: URL) {
         let key = Self.key(directory)
         Task {
             let record = await Task.detached(priority: .utility) { AfterMeetingStore().load(in: directory) }.value
+            if record[.prompt] != nil { self.loadPromptAnswer(at: directory) }
             if record.isEmpty { self.records[key] = nil } else { self.records[key] = record }
             var latest = self.lastResults
-            for (action, entry) in record.entries {
+            // An old "not set" failure is no result (as in `AfterMeetingScan.lastResults`; review §14 item 4).
+            for (action, entry) in record.entries where !entry.isSetupFailure {
                 if let known = latest[action], known.entry.lastActivity > entry.lastActivity { continue }
                 latest[action] = AfterMeetingScan.LastResult(directory: directory, entry: entry)
             }
@@ -322,8 +373,37 @@ final class AfterMeetingController: ObservableObject {
         AfterMeetingEngine(
             settings: settings,
             userName: RecordingController.shared?.userName ?? "",
-            reminders: ReminderStore.shared
+            reminders: ReminderStore.shared,
+            promptBackend: { try await AppConfig.makePromptBackend() },
+            agentLink: .ssh(connection: liveCheck, runner: AfterMeetingCommand.runner)
         )
+    }
+
+    /// "Your agent" turned on without Check that's connection (design
+    /// 2026-12-08 §5): the SSH host and the T3 project or thread, checked,
+    /// written (Check that's own `live_check_host`/`_project`, Check that's
+    /// switch left as it was), then the switch. Returns why it stays off, or nil.
+    func turnOnAgent(host: String, project: String, thread: String) -> String? {
+        guard !DemoMode.isOn else { return nil }
+        var draft = settings
+        draft.agentEnabled = true
+        draft.agentThread = thread.trimmingCharacters(in: .whitespacesAndNewlines)
+        var connection = liveCheck
+        connection.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        connection.project = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let problem = AfterMeetingAgent.problem(settings: draft, connection: connection) { return problem }
+        if connection.host != liveCheck.host || connection.project != liveCheck.project {
+            if !connection.host.isEmpty { _ = Keychain.set(connection.host, LiveCheckSettings.Key.host) }
+            if !connection.project.isEmpty { _ = Keychain.set(connection.project, LiveCheckSettings.Key.project) }
+            LiveCheckController.shared?.reload()
+            refreshConnection()
+        }
+        // Always written: a thread cleared in the dialog is cleared, so the
+        // meetings go to a new thread each (review §14 item 6).
+        _ = Keychain.set(draft.agentThread.isEmpty ? AfterMeetingSettings.clearedValue : draft.agentThread,
+                         AfterMeetingSettings.Key.agentThread)
+        set("true", for: AfterMeetingSettings.Key.agent)
+        return nil
     }
 
     // MARK: - Settings
@@ -337,6 +417,15 @@ final class AfterMeetingController: ObservableObject {
         let cleared = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         _ = Keychain.set(cleared ? AfterMeetingSettings.clearedValue : value, key)
         reload()
+    }
+
+    /// Turns `action` on with the value it needs (Settings asked for it: a
+    /// folder, a program, a URL), the value first so the switch never reads
+    /// on without it.
+    func turnOn(_ action: AfterMeetingAction, value: String? = nil, for key: String? = nil) {
+        guard !DemoMode.isOn else { return }
+        if let value, let key { _ = Keychain.set(value, key) }
+        set("true", for: AfterMeetingSettings.Key.enabled(action))
     }
 
     /// The Reminders switch: on asks for access first (the system prompt the

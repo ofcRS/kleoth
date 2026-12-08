@@ -15,12 +15,27 @@ struct SettingsLiveCheckSection: View {
     @State private var sshOptions = ""
     @State private var contextFile = ""
     @State private var loaded = false
+    /// The switch was turned on without a host or project: both are asked
+    /// for (design 2026-12-08 §2); Cancel or a value that can't work leaves it off.
+    @State private var askingConnection = false
+    @State private var hostDraft = ""
+    @State private var projectDraft = ""
+    @State private var turnOnNotice: String?
 
     private static let windowChoices = [60, 120, 180, 300, 600, 900]
 
     var body: some View {
         Section {
             Toggle("Check that during a meeting", isOn: enabledBinding)
+            if let turnOnNotice {
+                Label(turnOnNotice, systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+            } else if let hint = live.readiness.hint {
+                Label("\(hint) — off until then", systemImage: "circle.dashed")
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+            }
             if live.settings.enabled {
                 TextField("SSH host", text: $host, prompt: Text("devbox or user@host"))
                     .onSubmit(commit)
@@ -81,8 +96,20 @@ struct SettingsLiveCheckSection: View {
         } footer: {
             captionFooter("Press the shortcut during a recorded meeting and Kleoth sends what the agent has not heard yet — the whole meeting so far with background transcription, else the last minutes — transcribed by ElevenLabs Scribe, with the meeting's title, start time, calendar attendees and notes and your context file, over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says in the call or wrote in the invite as quoted text, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
         }
+        .id(SettingsAnchor.liveCheck)
         .onAppear(perform: load)
         .onDisappear(perform: commit)
+        .alert("Where is your agent?", isPresented: $askingConnection) {
+            TextField("SSH host", text: $hostDraft, prompt: Text("devbox or user@host"))
+            TextField("T3 project", text: $projectDraft, prompt: Text("project id"))
+            Button("Turn On") {
+                turnOnNotice = live.turnOn(host: hostDraft, project: projectDraft).map { "Not turned on: \($0)" }
+                load()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Check that asks your T3 Code agent over SSH: the machine it runs on and its project.")
+        }
     }
 
     @ViewBuilder
@@ -107,6 +134,15 @@ struct SettingsLiveCheckSection: View {
         Binding(
             get: { live.settings.enabled },
             set: { on in
+                turnOnNotice = nil
+                let settings = live.settings
+                if on, settings.host.isEmpty || settings.project.isEmpty {
+                    // No host or project: ask for them; the switch waits.
+                    hostDraft = settings.host
+                    projectDraft = settings.project
+                    askingConnection = true
+                    return
+                }
                 live.setEnabled(on)
                 if on { load() }
             }

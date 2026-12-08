@@ -16,6 +16,12 @@ public struct AfterMeetingEngine: Sendable {
     /// The environment the command's few inherited variables come from.
     public var inheritedEnvironment: [String: String]
     public var now: @Sendable () -> Date
+    /// The summary provider for "Your prompt", resolved when the action runs
+    /// (it throws the `ProviderError` that says why there is none). Nil where
+    /// none can be had.
+    public var promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)?
+    /// How "Your agent" reaches T3 (Check that's connection); nil where none is set up.
+    public var agentLink: AfterMeetingAgentLink?
     public let store = AfterMeetingStore()
 
     /// The longest a note write or a Reminders round may take before the
@@ -31,7 +37,9 @@ public struct AfterMeetingEngine: Sendable {
         transport: any HTTPTransport = AfterMeetingWebhook.transport,
         reminders: (any RemindersBackend)? = nil,
         inheritedEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        promptBackend: (@Sendable () async throws -> AfterMeetingPromptBackend)? = nil,
+        agentLink: AfterMeetingAgentLink? = nil
     ) {
         self.settings = settings
         self.userName = userName
@@ -40,6 +48,8 @@ public struct AfterMeetingEngine: Sendable {
         self.reminders = reminders
         self.inheritedEnvironment = inheritedEnvironment
         self.now = now
+        self.promptBackend = promptBackend
+        self.agentLink = agentLink
     }
 
     /// What one call of ``run(_:in:retries:)`` came to.
@@ -125,10 +135,17 @@ public struct AfterMeetingEngine: Sendable {
     private func attemptHoldingRunLock(_ action: AfterMeetingAction, in dir: URL, retries: Bool) async -> Attempt {
         // Count the attempt (or fail an exhausted round), under the write lock.
         var exhausted = false
+        // An earlier attempt of this round was counted and never recorded an
+        // outcome (a quit, a crash, a force quit, a power cut mid-run): every
+        // outcome either ends the round or, for a "later", sets
+        // `nextAttemptAt`; only `newRound` (no attempts) and the count below
+        // leave a pending entry without one (review §14 item 1).
+        var interrupted = false
         let counted: AfterMeetingEntry?
         do {
             counted = try store.update(action, in: dir) { record in
                 guard var entry = record[action], entry.state == .pending else { return nil }
+                interrupted = entry.attempts > 0 && entry.nextAttemptAt == nil
                 entry.nextAttemptAt = nil
                 if AfterMeetingRetry.isExhausted(entry) {
                     exhausted = true
@@ -151,7 +168,7 @@ public struct AfterMeetingEngine: Sendable {
         let outcome: AfterMeetingOutcome
         do {
             let meeting = try AfterMeetingMeeting.load(from: dir)
-            outcome = await perform(action, on: meeting, entry: &entry, dir: dir)
+            outcome = await perform(action, on: meeting, entry: &entry, dir: dir, interrupted: interrupted)
         } catch AfterMeetingMeeting.LoadError.missing {
             return .nothingPending
         } catch {
@@ -178,7 +195,8 @@ public struct AfterMeetingEngine: Sendable {
     // MARK: - Private
 
     private func perform(
-        _ action: AfterMeetingAction, on meeting: AfterMeetingMeeting, entry: inout AfterMeetingEntry, dir: URL
+        _ action: AfterMeetingAction, on meeting: AfterMeetingMeeting, entry: inout AfterMeetingEntry, dir: URL,
+        interrupted: Bool
     ) async -> AfterMeetingOutcome {
         switch action {
         case .command:
@@ -205,6 +223,19 @@ public struct AfterMeetingEngine: Sendable {
             return await AfterMeetingWebhook.send(meeting, settings: settings,
                                                   deliveryId: entry.deliveryId ?? UUID().uuidString.lowercased(),
                                                   transport: transport, now: now())
+        case .prompt:
+            guard let promptBackend else { return .permanent("No AI provider available — open Settings → Accounts.") }
+            let backend: AfterMeetingPromptBackend
+            do {
+                backend = try await promptBackend()
+            } catch {
+                return AfterMeetingPrompt.outcome(for: error)
+            }
+            return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
+        case .agent:
+            guard let agentLink else { return .permanent("Needs an SSH host (Check that's)") }
+            return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry,
+                                               interrupted: interrupted)
         case .reminders:
             guard let reminders else {
                 return .permanent("Reminders run in the Kleoth app only: it holds the access to them.")

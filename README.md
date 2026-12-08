@@ -131,8 +131,8 @@ with their own login; the local server and Apple's model never leave the machine
 ## Install
 
 <!-- release:start — generated from app/bundle/Info.plist + app/dist by `bun marketing/sync.ts apply` -->
-**[⬇ Download Kleoth-0.7.2.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.7.2/Kleoth-0.7.2.dmg)**
-(13.0 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.7.2/Kleoth-0.7.2.dmg.sha256))
+**[⬇ Download Kleoth-0.8.0.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.8.0/Kleoth-0.8.0.dmg)**
+(13.3 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.8.0/Kleoth-0.8.0.dmg.sha256))
 — or browse all [Releases](../../releases).
 <!-- release:end -->
 
@@ -285,10 +285,16 @@ your Mac, and it starts only when the AI app starts it. Its tools:
 | `get_transcript` | the transcript as `[hh:mm:ss] Speaker: words`, by window, time range or speaker |
 | `list_action_items` | action items across meetings, by date, participant or owner |
 
-**Where the tool is.** The app carries it at `/Applications/Kleoth.app/Contents/Helpers/kleoth`.
-**Settings → Meetings → Use in AI apps** copies the command or the JSON below with the right path (and
-your meetings folder, if you moved it). From a clone of this repo, use the path that
-`swift build -c release --product kleoth` prints under `.build/release/kleoth`.
+**Connect in one click.** **Settings → AI Apps** lists Claude Code, Claude Desktop, Cursor and Codex,
+says which are installed and connected, and connects or disconnects each with one button (with the
+right path, and your meetings folder if you moved it). Claude Code and Codex are set up through their
+own `mcp add`/`mcp remove` commands; Claude Desktop's and Cursor's JSON files are edited in place, every
+other setting kept, after a one-time backup beside them (`….kleoth-backup`). A file Kleoth can't read
+as JSON is left alone. Then restart the app (or start a new Claude Code or Codex session). **Other MCP apps** copies the JSON below.
+
+**Where the tool is.** The app carries it at `/Applications/Kleoth.app/Contents/Helpers/kleoth`. From a
+clone of this repo, use the path that `swift build -c release --product kleoth` prints under
+`.build/release/kleoth`. To set it up by hand:
 
 **Claude Code:**
 

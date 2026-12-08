@@ -225,6 +225,23 @@ public struct LiveCheckSettings: Sendable, Equatable {
         }
         return nil
     }
+
+    /// Off, ready, or on and missing what a press needs (design 2026-12-08
+    /// §2): the hotkey is held, and the preparation and the background run,
+    /// only when ready, so a half-set Check that says nothing during a
+    /// meeting; Settings and the Overview say what it needs.
+    public func readiness(hasScribeKey: Bool) -> FeatureReadiness {
+        guard enabled else { return .off }
+        switch (host.isEmpty, project.isEmpty) {
+        case (true, true): return .needs("Needs an SSH host and a T3 project")
+        case (true, false): return .needs("Needs an SSH host")
+        case (false, true): return .needs("Needs a T3 project")
+        case (false, false): break
+        }
+        if let problem = configurationProblem { return .needs("Needs a fix: \(problem)") }
+        if !hasScribeKey { return .needs("Needs an ElevenLabs key") }
+        return .ready
+    }
 }
 
 /// The character sets everything user-supplied or model-supplied must fit
@@ -302,12 +319,14 @@ public enum LiveCheckValidation {
     /// ` (n)` for the meeting's n-th thread. The name is cut to fit
     /// ``titleLimit``, never the date or the part: two meetings with one long
     /// recurring title never share a thread title.
-    public static func threadTitle(name: String, startedAt: Date, timeZone: TimeZone = .current, part: Int = 1) -> String {
+    /// `prefix`: "Kleoth meeting: " for the after-meeting thread (design
+    /// 2026-12-08 §5), so its lookup never finds Check that's own.
+    public static func threadTitle(name: String, startedAt: Date, timeZone: TimeZone = .current, part: Int = 1,
+                                   prefix: String = "Kleoth: ") -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        let prefix = "Kleoth: "
         let suffix = " " + formatter.string(from: startedAt) + (part > 1 ? " (\(part))" : "")
         var cleaned = title(name)
         if cleaned.isEmpty { cleaned = "Meeting" }

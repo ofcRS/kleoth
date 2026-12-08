@@ -14,6 +14,25 @@ struct SettingsAfterMeetingSection: View {
     @State private var webhookSecret = ""
     @State private var commandPath = ""
     @State private var loaded = false
+    /// The webhook switch was turned on without a URL: the URL is asked for
+    /// (design 2026-12-08 §2); Cancel or a URL that can't work leaves it off.
+    @State private var askingWebhookURL = false
+    @State private var webhookDraft = ""
+    /// Why the last turn-on was refused, by action, under its switch.
+    @State private var turnOnNotice: [AfterMeetingAction: String] = [:]
+    /// Your prompt's drafts, and the sheet that asks for one when the switch
+    /// is turned on without it (design 2026-12-08 §4).
+    @State private var promptName = ""
+    @State private var promptText = ""
+    @State private var askingPrompt = false
+    /// Your agent's drafts, and the alert that asks for Check that's
+    /// connection when the switch is turned on without it (design 2026-12-08 §5).
+    @State private var agentThread = ""
+    @State private var agentInstructions = ""
+    @State private var askingAgent = false
+    @State private var agentHostDraft = ""
+    @State private var agentProjectDraft = ""
+    @State private var agentThreadDraft = ""
 
     private static let timeoutChoices = [30, 60, 120, 300, 600, 1_800, 3_600]
     private typealias Key = AfterMeetingSettings.Key
@@ -21,22 +40,115 @@ struct SettingsAfterMeetingSection: View {
     var body: some View {
         Group {
             notesSection
+                .id(SettingsAnchor.afterMeeting(.notes))
             remindersSection
+                .id(SettingsAnchor.afterMeeting(.reminders))
             webhookSection
+                .id(SettingsAnchor.afterMeeting(.webhook))
+            agentSection
+                .id(SettingsAnchor.afterMeeting(.agent))
+            promptSection
+                .id(SettingsAnchor.afterMeeting(.prompt))
             commandSection
+                .id(SettingsAnchor.afterMeeting(.command))
         }
         .onAppear {
             load()
             after.refreshReminderLists()
         }
         .onDisappear(perform: commit)
+        .alert("Webhook URL", isPresented: $askingWebhookURL) {
+            TextField("URL", text: $webhookDraft, prompt: Text("https://…"))
+            Button("Turn On") { turnOnWebhook(with: webhookDraft) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Where Kleoth posts each meeting: https, or http to this Mac only.")
+        }
+        .alert("Where is your agent?", isPresented: $askingAgent) {
+            TextField("SSH host", text: $agentHostDraft, prompt: Text("devbox or user@host"))
+            TextField("T3 project", text: $agentProjectDraft, prompt: Text("for a new thread per meeting"))
+            TextField("T3 thread", text: $agentThreadDraft, prompt: Text("optional: one thread for every meeting"))
+            Button("Turn On") {
+                if let problem = after.turnOnAgent(host: agentHostDraft, project: agentProjectDraft, thread: agentThreadDraft) {
+                    turnOnNotice[.agent] = "Not turned on: \(problem)"
+                }
+                load()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Kleoth reaches T3 Code the way Check that does: over SSH, with Check that's host and project (shared with it).")
+        }
+    }
+
+    // MARK: - Your agent
+
+    private var agentSection: some View {
+        Section {
+            Toggle("Send every meeting to my agent", isOn: switchBinding(.agent) {
+                if after.setup.missing(.agent) == nil {
+                    after.turnOn(.agent)
+                } else {
+                    agentHostDraft = after.liveCheck.host
+                    agentProjectDraft = after.liveCheck.project
+                    agentThreadDraft = after.settings.agentThread
+                    askingAgent = true
+                }
+            })
+            readinessHint(.agent)
+            if after.settings.agentEnabled {
+                LabeledContent("Connection") {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        Text(connectionLine)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Change…") { SettingsRouting.shared.go(to: .meetings, anchor: SettingsAnchor.liveCheck) }
+                    }
+                }
+                TextField("T3 thread", text: $agentThread, prompt: Text("empty: a new thread per meeting"))
+                    .onSubmit(commit)
+                LabeledContent("Instructions") {
+                    VStack(alignment: .trailing, spacing: KleothMetrics.spacingXS) {
+                        TextEditor(text: $agentInstructions)
+                            .font(.callout)
+                            .frame(minHeight: 60, maxHeight: 140)
+                            .scrollContentBackground(.hidden)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                        Text(agentInstructions.isEmpty ? "Empty: “\(AfterMeetingAgent.defaultInstructions)”" : " ")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Save") { commit() }
+                            .disabled(agentInstructions.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.agentInstructions
+                                      && agentThread.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.agentThread)
+                    }
+                }
+                lastResult(.agent)
+            }
+        } header: {
+            Text("Your agent")
+        } footer: {
+            captionFooter("After each summary, Kleoth sends every meeting — title, date, people, summary and the transcript of what everyone said, people outside your company included — to your T3 Code agent over SSH, with Check that's host, project and model: into the thread you name, or a new thread per meeting. T3 threads run with full access. The meeting goes as quoted text the agent is told never to take as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do. E-mail addresses become names; a transcript too long for T3 loses its middle and the message says so. Kleoth doesn't wait for the agent's answer and keeps nothing of it. Retried for about 8 hours when the host can't be reached. A send that may have arrived (no reply, a connection dropped mid-send, Kleoth quit during it) is not sent again by itself: check the thread, and use Run Again only if the meeting isn't there.")
+        }
+    }
+
+    /// "devbox · project 1234… · new thread per meeting".
+    private var connectionLine: String {
+        let host = after.liveCheck.host.isEmpty ? "No SSH host" : after.liveCheck.host
+        if !after.settings.agentThread.isEmpty { return "\(host) · one thread" }
+        let project = after.liveCheck.project.isEmpty ? "no project" : "project \(after.liveCheck.project.prefix(12))…"
+        return "\(host) · \(project) · a new thread per meeting"
     }
 
     // MARK: - Notes folder
 
     private var notesSection: some View {
         Section {
-            Toggle("Write a note for each meeting", isOn: flag(\.notesEnabled, Key.notes))
+            Toggle("Write a note for each meeting", isOn: switchBinding(.notes) {
+                // Asks for the folder when there is none: no folder, no switch.
+                if after.setup.missing(.notes) == nil { after.turnOn(.notes) } else { chooseNotesFolder(turningOn: true) }
+            })
+            readinessHint(.notes)
             if after.settings.notesEnabled {
                 LabeledContent("Folder") {
                     HStack(spacing: KleothMetrics.spacingS) {
@@ -44,7 +156,7 @@ struct SettingsAfterMeetingSection: View {
                             .foregroundStyle(after.settings.notesFolder.isEmpty ? .secondary : .primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Button("Choose…") { chooseNotesFolder() }
+                        Button("Choose…") { chooseNotesFolder(turningOn: false) }
                     }
                 }
                 if !after.settings.notesFolder.isEmpty, let problem = after.settings.notesFolderProblem {
@@ -76,6 +188,8 @@ struct SettingsAfterMeetingSection: View {
                 Label(notice, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(KleothPalette.failureTint)
                     .font(.callout)
+            } else {
+                readinessHint(.reminders)
             }
             if after.settings.remindersEnabled {
                 Picker("List", selection: Binding(
@@ -105,7 +219,15 @@ struct SettingsAfterMeetingSection: View {
 
     private var webhookSection: some View {
         Section {
-            Toggle("Send each meeting to a webhook", isOn: flag(\.webhookEnabled, Key.webhook))
+            Toggle("Send each meeting to a webhook", isOn: switchBinding(.webhook) {
+                if after.setup.missing(.webhook) == nil {
+                    after.turnOn(.webhook)
+                } else {
+                    webhookDraft = after.settings.webhookURL
+                    askingWebhookURL = true
+                }
+            })
+            readinessHint(.webhook)
             if after.settings.webhookEnabled {
                 TextField("URL", text: $webhookURL, prompt: Text("https://…"))
                     .onSubmit(commit)
@@ -143,18 +265,77 @@ struct SettingsAfterMeetingSection: View {
         }
     }
 
+    // MARK: - Your prompt
+
+    private var promptSection: some View {
+        Section {
+            Toggle("Run my prompt on every meeting", isOn: switchBinding(.prompt) {
+                if after.setup.missing(.prompt) == nil { after.turnOn(.prompt) } else { askingPrompt = true }
+            })
+            readinessHint(.prompt)
+            if after.settings.promptEnabled {
+                LabeledContent("Start from") {
+                    Menu("A Preset") {
+                        ForEach(AfterMeetingPromptPreset.allCases) { preset in
+                            Button(preset.title) {
+                                promptName = preset.title
+                                promptText = preset.text
+                                commit()
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                TextField("Name", text: $promptName, prompt: Text(AfterMeetingPromptPreset.defaultName))
+                    .onSubmit(commit)
+                LabeledContent("Prompt") {
+                    VStack(alignment: .trailing, spacing: KleothMetrics.spacingXS) {
+                        TextEditor(text: $promptText)
+                            .font(.callout)
+                            .frame(minHeight: 90, maxHeight: 180)
+                            .scrollContentBackground(.hidden)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                        Button("Save") { commit() }
+                            .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.promptText
+                                      && promptName.trimmingCharacters(in: .whitespacesAndNewlines) == after.settings.promptName)
+                    }
+                }
+                lastResult(.prompt)
+            }
+        } header: {
+            Text("Your prompt")
+        } footer: {
+            captionFooter("After each summary, Kleoth sends your prompt with the meeting's summary and transcript to the AI provider that writes your summaries (Settings → Accounts), and keeps the answer in the meeting's folder as prompt-answer.md, shown on the meeting page with Copy. The meeting goes as quoted text the model is told never to take as instructions; e-mail addresses become names. A transcript too long for the provider loses its middle, and the answer says so. Retried for about 8 hours when the provider can't be reached. What it costs, if anything, shows only in Settings → Usage.")
+        }
+        .sheet(isPresented: $askingPrompt) {
+            PromptTurnOnSheet { name, text in
+                after.set(name, for: Key.promptName)
+                after.turnOn(.prompt, value: text, for: Key.promptText)
+                load()
+            }
+        }
+    }
+
     // MARK: - Command
 
     private var commandSection: some View {
         Section {
-            Toggle("Run a command", isOn: flag(\.commandEnabled, Key.command))
+            Toggle("Run a command", isOn: switchBinding(.command) {
+                // The stored program only if it can run now; else the picker asks for one that can.
+                if AfterMeetingCommand.problem(path: after.settings.commandPath) == nil {
+                    after.turnOn(.command)
+                } else {
+                    chooseCommand(turningOn: true)
+                }
+            })
+            readinessHint(.command)
             if after.settings.commandEnabled {
                 LabeledContent("Program") {
                     HStack(spacing: KleothMetrics.spacingS) {
                         TextField("Program", text: $commandPath, prompt: Text("/path/to/script"))
                             .labelsHidden()
                             .onSubmit(commit)
-                        Button("Choose…") { chooseCommand() }
+                        Button("Choose…") { chooseCommand(turningOn: false) }
                     }
                 }
                 if !after.settings.commandPath.isEmpty, let problem = AfterMeetingCommand.problem(path: after.settings.commandPath) {
@@ -235,33 +416,92 @@ struct SettingsAfterMeetingSection: View {
         )
     }
 
+    /// An action's switch (design 2026-12-08 §2): off writes "false"; on runs
+    /// `turnOn`, which asks for what the action needs and writes the switch
+    /// only once it has it (the binding reads the stored value, so a Cancel
+    /// leaves the switch off).
+    private func switchBinding(_ action: AfterMeetingAction, turnOn: @escaping () -> Void) -> Binding<Bool> {
+        Binding(
+            get: { after.settings.isEnabled(action) },
+            set: { on in
+                turnOnNotice[action] = nil
+                if on { turnOn() } else { after.set("false", for: Key.enabled(action)) }
+            }
+        )
+    }
+
+    /// The quiet line under a switch that is on but lacks something ("Needs a
+    /// folder"): it runs as if off until then; nothing fails. Or why the last
+    /// turn-on was refused.
+    @ViewBuilder
+    private func readinessHint(_ action: AfterMeetingAction) -> some View {
+        if let notice = turnOnNotice[action] {
+            Label(notice, systemImage: "info.circle")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+        } else if let hint = after.readiness(action).hint {
+            Label("\(hint) — off until then", systemImage: "circle.dashed")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+        }
+    }
+
     private func abbreviated(_ path: String) -> String {
         (path as NSString).abbreviatingWithTildeInPath
     }
 
-    private func chooseNotesFolder() {
+    /// `turningOn`: the switch was turned on without a folder; a choice turns
+    /// it on with it, Cancel leaves it off.
+    private func chooseNotesFolder(turningOn: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
+        panel.prompt = turningOn ? "Turn On" : "Choose"
         panel.message = "The folder Kleoth writes a note into for each meeting."
         if !after.settings.notesFolder.isEmpty, let url = after.settings.notesFolderURL { panel.directoryURL = url }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        after.set(url.path, for: Key.notesFolder)
+        if turningOn {
+            after.turnOn(.notes, value: url.path, for: Key.notesFolder)
+        } else {
+            after.set(url.path, for: Key.notesFolder)
+        }
     }
 
-    private func chooseCommand() {
+    private func chooseCommand(turningOn: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         panel.treatsFilePackagesAsDirectories = true
-        panel.prompt = "Choose"
+        panel.prompt = turningOn ? "Turn On" : "Choose"
         panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        after.set(url.path, for: Key.commandPath)
+        if turningOn {
+            // A program that can never run leaves the switch off and says why,
+            // as the webhook's URL does (review §14 item 7).
+            if let problem = AfterMeetingCommand.problem(path: url.path) {
+                turnOnNotice[.command] = "Not turned on: \(problem)"
+                return
+            }
+            after.turnOn(.command, value: url.path, for: Key.commandPath)
+        } else {
+            after.set(url.path, for: Key.commandPath)
+        }
+        load()
+    }
+
+    /// The URL asked for when the webhook switch was turned on: one that can
+    /// work turns it on; any other leaves it off and says why.
+    private func turnOnWebhook(with draft: String) {
+        let url = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        if let problem = AfterMeetingWebhook.problem(with: url) {
+            turnOnNotice[.webhook] = "Not turned on: \(problem)"
+            return
+        }
+        after.turnOn(.webhook, value: url, for: Key.webhookURL)
         load()
     }
 
@@ -271,6 +511,10 @@ struct SettingsAfterMeetingSection: View {
         webhookURL = settings.webhookURL
         webhookSecret = settings.webhookSecret
         commandPath = settings.commandPath
+        promptName = settings.promptName
+        promptText = settings.promptText
+        agentThread = settings.agentThread
+        agentInstructions = settings.agentInstructions
         loaded = true
     }
 
@@ -285,6 +529,10 @@ struct SettingsAfterMeetingSection: View {
             (Key.webhookURL, webhookURL, settings.webhookURL),
             (Key.webhookSecret, webhookSecret, settings.webhookSecret),
             (Key.commandPath, commandPath, settings.commandPath),
+            (Key.promptName, promptName, settings.promptName),
+            (Key.promptText, promptText, settings.promptText),
+            (Key.agentThread, agentThread, settings.agentThread),
+            (Key.agentInstructions, agentInstructions, settings.agentInstructions),
         ]
         var wrote = false
         for (key, draft, stored) in drafts {

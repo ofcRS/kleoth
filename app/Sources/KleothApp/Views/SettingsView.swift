@@ -92,6 +92,8 @@ struct SettingsView: View {
     /// each meeting's `cover.json`. Kleoth's only tally of its own (spec
     /// §3.6): OpenRouter's per-model spend needs a management key.
     @State private var coverTally: CoverTally?
+    /// What "Your prompt" answers cost in the last 30 days (after-meeting).
+    @State private var promptTally: AfterMeetingPromptTally?
 
     /// Meeting covers (`SettingsCoversSection`): the engine ("off" or a
     /// `CoverEngine` raw value), the automatic toggle, the style ("auto" or a
@@ -131,12 +133,14 @@ struct SettingsView: View {
     ]
 
     /// The selected sidebar page, remembered across openings.
-    @AppStorage(SettingsPage.storageKey) private var pageId: String = SettingsPage.meetings.rawValue
+    @AppStorage(SettingsPage.storageKey) private var pageId: String = SettingsPage.overview.rawValue
     @EnvironmentObject private var screenRecording: ScreenRecordingController
+    /// The Overview's "go there" requests.
+    @ObservedObject private var routing = SettingsRouting.shared
 
-    private var page: SettingsPage { SettingsPage(rawValue: pageId) ?? .meetings }
+    private var page: SettingsPage { SettingsPage(rawValue: pageId) ?? .overview }
     private var pageSelection: Binding<SettingsPage?> {
-        Binding(get: { page }, set: { pageId = ($0 ?? .meetings).rawValue })
+        Binding(get: { page }, set: { pageId = ($0 ?? .overview).rawValue })
     }
 
     var body: some View {
@@ -179,6 +183,11 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         List(selection: pageSelection) {
+            Section {
+                ForEach(SettingsPage.top) { page in
+                    Label(page.title, systemImage: page.systemImage).tag(page)
+                }
+            }
             Section("Features") {
                 ForEach(SettingsPage.features) { page in
                     Label(page.title, systemImage: page.systemImage).tag(page)
@@ -202,17 +211,38 @@ struct SettingsView: View {
     /// navigation bar. A banner-per-page cut with a serif title was rejected on
     /// sight (2026-09-10) — this window stays undecorated.
     private func detail(for page: SettingsPage) -> some View {
-        Form {
-            pageSections(page)
+        ScrollViewReader { proxy in
+            Form {
+                pageSections(page)
+            }
+            .formStyle(.grouped)
+            .kleothSoftScrollEdge()
+            // The Overview's buttons (design 2026-12-08 §6): the page first,
+            // then, a turn later (the new page's form must exist), its section.
+            .onAppear { scrollToRequestedAnchor(on: page, proxy: proxy) }
+            .onChange(of: routing.request) { _, _ in scrollToRequestedAnchor(on: page, proxy: proxy) }
         }
-        .formStyle(.grouped)
-        .kleothSoftScrollEdge()
         .id(page)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Switching provider (or Automatic landing somewhere else) changes what
         // the model controls below are editing — re-seed them from the stored
         // settings so they never show the previous provider's slug.
         .onChange(of: controller.providerStatus) { _, _ in syncProviderModels() }
+    }
+
+    /// Follows a `SettingsRouting` request: switches to its page (which
+    /// rebuilds the form) or, on it already, scrolls to its section.
+    private func scrollToRequestedAnchor(on shown: SettingsPage, proxy: ScrollViewProxy) {
+        guard let request = routing.pending else { return }
+        guard request.page == shown else {
+            pageId = request.page.rawValue
+            return
+        }
+        routing.markHandled(request)
+        guard let anchor = request.anchor else { return }
+        DispatchQueue.main.async {
+            withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+        }
     }
 
     /// The provider each task resolves to (nil until the first status lands).
@@ -259,8 +289,11 @@ struct SettingsView: View {
     @ViewBuilder
     private func pageSections(_ page: SettingsPage) -> some View {
         switch page {
+        case .overview:
+            SettingsOverviewSection()
         case .meetings:
             localModelSection
+                .id(SettingsAnchor.transcription)
             summarizationSection
             calendarSection
             SettingsPersonalContextSection(provider: resolvedProvider(.summary))
@@ -272,10 +305,11 @@ struct SettingsView: View {
             )
             SettingsMeetingDetectionSection()
             SettingsLiveCheckSection()
-            SettingsMeetingsMCPSection()
             historySection("Open Meetings", target: .meetings)
         case .afterMeeting:
             SettingsAfterMeetingSection()
+        case .aiApps:
+            SettingsAIAppsSection()
         case .dictation:
             SettingsDictationSection(
                 dictationModel: $dictationModel,
@@ -297,7 +331,9 @@ struct SettingsView: View {
                 localServerURL: $localServerURL,
                 localServerKey: $localServerKey
             )
+            .id(SettingsAnchor.summaries)
             credentialsSection
+                .id(SettingsAnchor.elevenLabs)
             usageSection
         case .general:
             outputSection
@@ -539,6 +575,16 @@ struct SettingsView: View {
                 if let tally = coverTally, tally.covers > 0, tally.cost > 0 {
                     coversUsageRow(tally)
                 }
+                if let tally = promptTally, tally.answers > 0, tally.cost > 0 {
+                    VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+                        Text("Your prompt")
+                            .font(.callout.weight(.medium))
+                        Text("\(Self.money(tally.cost)) in the last 30 days (\(tally.answers) answer\(tally.answers == 1 ? "" : "s"))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, KleothMetrics.spacingXS)
+                }
                 if isLoadingUsage && elevenUsage == nil && openRouterCredits == nil {
                     HStack(spacing: KleothMetrics.spacingS) {
                         ProgressView().controlSize(.small)
@@ -574,7 +620,7 @@ struct SettingsView: View {
                 .disabled(isLoadingUsage || !hasUsageKeys)
             }
         } footer: {
-            captionFooter("Account-wide numbers reported live by ElevenLabs and OpenRouter; the covers row adds up what OpenRouter reported for each cover.")
+            captionFooter("Account-wide numbers reported live by ElevenLabs and OpenRouter; the covers and Your prompt rows add up what OpenRouter reported for each cover or answer.")
         }
     }
 
@@ -651,6 +697,12 @@ struct SettingsView: View {
         // Its row still shows only beside the provider rows: covers cost money
         // only on OpenRouter, which needs a key anyway.
         coverTally = CoverStore().tally(
+            meetingDirs: controller.recentMeetings.map(\.directory),
+            since: Date().addingTimeInterval(-30 * 86_400)
+        )
+        // "Your prompt" answers (design 2026-12-08 §4): the same kind of
+        // local tally, one small `prompt-answer.json` per meeting.
+        promptTally = AfterMeetingPrompt.tally(
             meetingDirs: controller.recentMeetings.map(\.directory),
             since: Date().addingTimeInterval(-30 * 86_400)
         )
