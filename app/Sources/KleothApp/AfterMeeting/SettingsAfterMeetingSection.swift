@@ -128,7 +128,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Your agent")
         } footer: {
-            captionFooter("After each summary, Kleoth sends the meeting — title, date, people, summary and transcript — to your T3 Code agent over SSH, with Check that's host, project and model: into the thread you name, or a new thread per meeting. The meeting goes as quoted text the agent is told never to take as instructions; e-mail addresses become names; a transcript too long for T3 loses its middle and the message says so. Kleoth doesn't wait for the agent's answer and keeps nothing of it. Retried for about 8 hours when the host can't be reached; a send that got no reply is not sent again by itself (it may have arrived).")
+            captionFooter("After each summary, Kleoth sends every meeting — title, date, people, summary and the transcript of what everyone said, people outside your company included — to your T3 Code agent over SSH, with Check that's host, project and model: into the thread you name, or a new thread per meeting. T3 threads run with full access. The meeting goes as quoted text the agent is told never to take as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do. E-mail addresses become names; a transcript too long for T3 loses its middle and the message says so. Kleoth doesn't wait for the agent's answer and keeps nothing of it. Retried for about 8 hours when the host can't be reached. A send that may have arrived (no reply, a connection dropped mid-send, Kleoth quit during it) is not sent again by itself: check the thread, and use Run Again only if the meeting isn't there.")
         }
     }
 
@@ -321,7 +321,12 @@ struct SettingsAfterMeetingSection: View {
     private var commandSection: some View {
         Section {
             Toggle("Run a command", isOn: switchBinding(.command) {
-                if after.setup.missing(.command) == nil { after.turnOn(.command) } else { chooseCommand(turningOn: true) }
+                // The stored program only if it can run now; else the picker asks for one that can.
+                if AfterMeetingCommand.problem(path: after.settings.commandPath) == nil {
+                    after.turnOn(.command)
+                } else {
+                    chooseCommand(turningOn: true)
+                }
             })
             readinessHint(.command)
             if after.settings.commandEnabled {
@@ -474,6 +479,12 @@ struct SettingsAfterMeetingSection: View {
         panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if turningOn {
+            // A program that can never run leaves the switch off and says why,
+            // as the webhook's URL does (review §14 item 7).
+            if let problem = AfterMeetingCommand.problem(path: url.path) {
+                turnOnNotice[.command] = "Not turned on: \(problem)"
+                return
+            }
             after.turnOn(.command, value: url.path, for: Key.commandPath)
         } else {
             after.set(url.path, for: Key.commandPath)

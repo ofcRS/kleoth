@@ -220,7 +220,9 @@ public struct AIAppConnector: Sendable {
         case .claudeCode:
             let claude = try cli(environment.claudeCode, app)
             let removed = try await run(claude, ["mcp", "remove", "--scope", "user", MCPServerLaunch.name])
-            if removed.status != 0, !(removed.stderrText + removed.stdoutText).contains("No MCP server found") {
+            // Nothing to remove = `No MCP server named "kleoth" in user scope`,
+            // exit 1 (probed with a scratch HOME, claude 2.1.339).
+            if removed.status != 0, !(removed.stderrText + removed.stdoutText).contains("No MCP server named") {
                 throw AIAppConnectError("Claude Code refused: \(Self.lastLine(removed))")
             }
         case .codex:

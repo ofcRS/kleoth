@@ -49,6 +49,28 @@ import Testing
         #expect(AfterMeetingSetup(settings: settings).readiness(.webhook) == .needs("Needs a webhook URL"))
     }
 
+    /// Review §14 item 7: a program that is there but can never run (not
+    /// executable, a folder) is not ready, instead of failing every meeting.
+    /// One that is gone (a volume not mounted) still fails when it runs.
+    @Test func aProgramThatCannotRunIsNotReady() throws {
+        let folder = try AfterMeetingFixture.temporaryFolder("readiness")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("invented-hook.sh")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: script.path)
+        var settings = AfterMeetingSettings()
+        settings.commandEnabled = true
+        settings.commandPath = script.path
+        #expect(AfterMeetingSetup(settings: settings).readiness(.command) == .needs("Needs a program that can run"))
+        settings.commandPath = folder.path
+        #expect(AfterMeetingSetup(settings: settings).readiness(.command) == .needs("Needs a program that can run"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        settings.commandPath = script.path
+        #expect(AfterMeetingSetup(settings: settings).readiness(.command) == .ready)
+        settings.commandPath = folder.appendingPathComponent("gone.sh").path
+        #expect(AfterMeetingSetup(settings: settings).readiness(.command) == .ready)
+    }
+
     @Test func readyActionsAreThoseWithEverythingTheyNeedInRunOrder() {
         var settings = AfterMeetingSettings()
         settings.commandEnabled = true

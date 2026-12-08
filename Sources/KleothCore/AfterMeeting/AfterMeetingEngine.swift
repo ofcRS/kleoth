@@ -135,10 +135,17 @@ public struct AfterMeetingEngine: Sendable {
     private func attemptHoldingRunLock(_ action: AfterMeetingAction, in dir: URL, retries: Bool) async -> Attempt {
         // Count the attempt (or fail an exhausted round), under the write lock.
         var exhausted = false
+        // An earlier attempt of this round was counted and never recorded an
+        // outcome (a quit, a crash, a force quit, a power cut mid-run): every
+        // outcome either ends the round or, for a "later", sets
+        // `nextAttemptAt`; only `newRound` (no attempts) and the count below
+        // leave a pending entry without one (review §14 item 1).
+        var interrupted = false
         let counted: AfterMeetingEntry?
         do {
             counted = try store.update(action, in: dir) { record in
                 guard var entry = record[action], entry.state == .pending else { return nil }
+                interrupted = entry.attempts > 0 && entry.nextAttemptAt == nil
                 entry.nextAttemptAt = nil
                 if AfterMeetingRetry.isExhausted(entry) {
                     exhausted = true
@@ -161,7 +168,7 @@ public struct AfterMeetingEngine: Sendable {
         let outcome: AfterMeetingOutcome
         do {
             let meeting = try AfterMeetingMeeting.load(from: dir)
-            outcome = await perform(action, on: meeting, entry: &entry, dir: dir)
+            outcome = await perform(action, on: meeting, entry: &entry, dir: dir, interrupted: interrupted)
         } catch AfterMeetingMeeting.LoadError.missing {
             return .nothingPending
         } catch {
@@ -188,7 +195,8 @@ public struct AfterMeetingEngine: Sendable {
     // MARK: - Private
 
     private func perform(
-        _ action: AfterMeetingAction, on meeting: AfterMeetingMeeting, entry: inout AfterMeetingEntry, dir: URL
+        _ action: AfterMeetingAction, on meeting: AfterMeetingMeeting, entry: inout AfterMeetingEntry, dir: URL,
+        interrupted: Bool
     ) async -> AfterMeetingOutcome {
         switch action {
         case .command:
@@ -226,7 +234,8 @@ public struct AfterMeetingEngine: Sendable {
             return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
         case .agent:
             guard let agentLink else { return .permanent("Needs an SSH host (Check that's)") }
-            return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry)
+            return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry,
+                                               interrupted: interrupted)
         case .reminders:
             guard let reminders else {
                 return .permanent("Reminders run in the Kleoth app only: it holds the access to them.")

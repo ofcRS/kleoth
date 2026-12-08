@@ -182,6 +182,35 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(AfterMeetingPrompt.answerFileName).path))
     }
 
+    /// Review §14 item 8: Run Again rewrites the record, never the money
+    /// already spent: each answer's cost stays in its history, and Usage sums it.
+    @Test func runAgainKeepsWhatTheEarlierAnswersCost() async throws {
+        let library = try LibraryFixture()
+        defer { library.remove() }
+        let dir = try AfterMeetingFixture.folder(in: library)
+        let clock = Clock()
+        let client = MockChatClient(results: [
+            .success(Self.completion("- First invented answer.", cost: 0.01)),
+            .success(Self.completion("- Second invented answer.", cost: 0.02)),
+            .success(Self.completion("- Third invented answer, from a free provider.", cost: nil)),
+        ])
+        let engine = AfterMeetingEngine(settings: settings(), now: { clock.now }, promptBackend: { self.backend(client) })
+        for _ in 0..<3 {
+            try engine.begin(.prompt, in: dir, trigger: .byHand)
+            #expect(try #require(await engine.attempt(.prompt, in: dir)).state == .done)
+            clock.advance(3_600)
+        }
+        let record = try #require(AfterMeetingPrompt.record(in: dir))
+        #expect(record.cost == nil)                                      // the latest answer's own
+        #expect(record.costs?.map(\.amount) == [0.01, 0.02])
+        let tally = AfterMeetingPrompt.tally(meetingDirs: [dir], since: AfterMeetingFixture.start.addingTimeInterval(-60))
+        #expect(tally.answers == 2)
+        #expect(abs(tally.cost - 0.03) < 0.000_001)
+        // Only the window's part counts.
+        let later = AfterMeetingPrompt.tally(meetingDirs: [dir], since: AfterMeetingFixture.start.addingTimeInterval(1_800))
+        #expect(later.answers == 1 && abs(later.cost - 0.02) < 0.000_001)
+    }
+
     @Test func usageAddsUpTheLastThirtyDays() throws {
         let library = try LibraryFixture()
         defer { library.remove() }

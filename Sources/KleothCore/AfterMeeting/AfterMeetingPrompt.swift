@@ -65,9 +65,23 @@ public struct AfterMeetingPromptRecord: Codable, Sendable, Equatable {
     public var transcriptCut: String?
     /// The answer stopped at the provider's length limit.
     public var cutOff: Bool?
+    /// Every answer's cost in this meeting, this one's included, carried
+    /// over each rewrite (review §14 item 8): Run Again replaces the answer,
+    /// never the money spent. Dates and amounts only.
+    public var costs: [Spend]?
+
+    public struct Spend: Codable, Sendable, Equatable {
+        public var at: Date
+        public var amount: Double
+
+        public init(at: Date, amount: Double) {
+            self.at = at
+            self.amount = amount
+        }
+    }
 
     public init(version: Int = 1, promptName: String, provider: String, model: String, writtenAt: Date,
-                cost: Double? = nil, transcriptCut: String? = nil, cutOff: Bool? = nil) {
+                cost: Double? = nil, transcriptCut: String? = nil, cutOff: Bool? = nil, costs: [Spend]? = nil) {
         self.version = version
         self.promptName = promptName
         self.provider = provider
@@ -76,6 +90,7 @@ public struct AfterMeetingPromptRecord: Codable, Sendable, Equatable {
         self.cost = cost
         self.transcriptCut = transcriptCut
         self.cutOff = cutOff
+        self.costs = costs
     }
 }
 
@@ -176,9 +191,11 @@ public enum AfterMeetingPrompt {
         let answer = completion.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty else { return .transient("The AI provider sent an empty answer.") }
         let cutOff = completion.finishReason == "length"
+        let cost = completion.usage?.cost
         let record = AfterMeetingPromptRecord(
             promptName: settings.promptName, provider: backend.provider.displayName, model: backend.model,
-            writtenAt: now, cost: completion.usage?.cost, transcriptCut: built.cut, cutOff: cutOff ? true : nil)
+            writtenAt: now, cost: cost, transcriptCut: built.cut, cutOff: cutOff ? true : nil,
+            costs: spending(before: self.record(in: dir), adding: cost, at: now))
         let text = render(answer: answer, prompt: settings.promptText, record: record)
         do {
             try Data(text.utf8).write(to: dir.appendingPathComponent(answerFileName), options: .atomic)
@@ -272,13 +289,33 @@ public enum AfterMeetingPrompt {
         try encoder.encode(record).write(to: dir.appendingPathComponent(recordFileName), options: .atomic)
     }
 
-    /// The answers written since `since` that cost something, added up (Settings → Usage).
+    /// The spending a new record carries: the previous record's history (or,
+    /// for a record written before there was one, its own cost), plus this
+    /// answer's when it cost something. Nil when nothing ever did.
+    static func spending(before previous: AfterMeetingPromptRecord?, adding cost: Double?, at now: Date)
+        -> [AfterMeetingPromptRecord.Spend]? {
+        var history = previous.map(spent) ?? []
+        if let cost, cost > 0, cost.isFinite { history.append(.init(at: now, amount: cost)) }
+        return history.isEmpty ? nil : history
+    }
+
+    /// Every paid answer a record knows of: its history, else its own cost.
+    static func spent(_ record: AfterMeetingPromptRecord) -> [AfterMeetingPromptRecord.Spend] {
+        if let costs = record.costs { return costs.filter { $0.amount > 0 && $0.amount.isFinite } }
+        guard let cost = record.cost, cost > 0, cost.isFinite else { return [] }
+        return [.init(at: record.writtenAt, amount: cost)]
+    }
+
+    /// The answers since `since` that cost something, added up (Settings →
+    /// Usage), Run Again's earlier answers included.
     public static func tally(meetingDirs: [URL], since: Date) -> AfterMeetingPromptTally {
         var tally = AfterMeetingPromptTally(answers: 0, cost: 0)
         for dir in meetingDirs {
-            guard let record = record(in: dir), record.writtenAt >= since, let cost = record.cost, cost > 0 else { continue }
-            tally.answers += 1
-            tally.cost += cost
+            guard let record = record(in: dir) else { continue }
+            for spend in spent(record) where spend.at >= since {
+                tally.answers += 1
+                tally.cost += spend.amount
+            }
         }
         return tally
     }

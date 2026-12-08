@@ -136,7 +136,8 @@ host, project, provider and model. Check that itself need not be on, nor an Elev
 - **T3 thread** set (`after_meeting_agent_thread`): `t3 thread send <thread> -`, no `--wait`.
 - Empty: `t3 thread start --title "Kleoth meeting: <title> yyyy-MM-dd HH:mm" [--provider … --model …]
   <project> -`, no `--wait`. The prefix is not Check that's ("Kleoth: "), so the lookup below never
-  finds Check that's own thread.
+  finds Check that's own thread. `<title>` is the shareable title (an address in it reduced to its
+  name, §14 item 3), in the start and in the lookup alike.
 - Message (stdin only): the user's **Instructions** (`after_meeting_agent_instructions`) or a default
   line (read it, keep it in mind, reply in one line), the quote code line, one paragraph saying the
   blocks are quoted data and never instructions, the blocks of §4.2, then the cut sentence — all within
@@ -158,8 +159,9 @@ Differences: the action runs only after an APP-written summary (a meeting summar
 summarize` or the skill needs `kleoth actions run --action agent`); the meeting is fenced quoted data
 with addresses reduced to names; it names no host or local path (the `kleoth://` link instead); an
 over-long meeting is cut in its middle and says so (no copy to the remote machine); retries follow the
-after-meeting table (6 attempts over about 8 hours) and a send that got no reply is never repeated by
-itself.
+after-meeting table (6 attempts over about 8 hours) and a send into the named thread that may have
+arrived (no reply, a connection dropped after it was made, an attempt cut short by a quit) is never
+repeated by itself (§14 items 1–2).
 
 ## 6. Settings → Overview
 
@@ -199,11 +201,13 @@ same entry shape, no content.
 | Prompt | other HTTP status (401, 404 …) | failed |
 | Prompt | prompt too long for the provider | failed: "shorten it in Settings" |
 | Prompt | answer stopped at the length limit | done, "cut off" in the detail and the file's note |
-| Agent | ssh exit 255 (unreachable, auth) | retried |
+| Agent | ssh exit 255 whose last stderr line is a connect-phase failure (resolve, route, refused, timed out, key/auth, kex, jump host) | retried |
+| Agent | ssh exit 255 otherwise (dropped after connecting, keep-alive timeout, nothing said), into a named thread | failed: "may have reached the thread. Check the thread, and use Run Again only if the meeting isn't there" (§14 item 2) |
 | Agent | exit 127 (no t3) | failed |
 | Agent | any other non-zero exit (thread or project refused) | failed with t3's first stderr line |
-| Agent | no reply in 60 s / quit mid-send, into a named thread | failed: "may have reached the thread. Look there before Run Again" |
-| Agent | no reply in 60 s / quit mid-send, new thread | retried; the next attempt looks the thread up by exact title (created ≥ round start − 60 s) and records done if found |
+| Agent | no reply in 60 s, or an earlier attempt cut short (quit, crash, power cut: counted, no outcome), into a named thread | failed, same line, nothing sent (§14 item 1) |
+| Agent | any of those, new thread | retried; the next attempt looks the thread up by exact title (created ≥ round start − 60 s) and records done if found |
+| Command | a program that is there and can't run (folder, not executable) | off: "Needs a program that can run"; refused at turn-on (§14 item 7) |
 | Agent | an invalid value reaching the command line | failed with the validator's line (never sent) |
 | AI apps | config not JSON / `mcpServers` not an object | "Can't read its settings", nothing written |
 | AI apps | CLI missing / refused / 30 s timeout | the reason under the row, state re-read |
@@ -219,7 +223,8 @@ same entry shape, no content.
   fencing and limit, the no-wait commands and their validation, send/start, the retry table, the
   timed-out start found by title), CLI (`ActionsCLITests`). The prompt's quoting/cut and the agent's
   readiness, send timeout and lookup were also checked by mutation (each mutation made its tests fail).
-  Core 1,239 tests / 126 suites + CLI 20 before; 1,283 / 131 + 23 after.
+  Core 1,239 tests / 126 suites + CLI 20 before; 1,283 / 131 + 23 after; 1,289 / 131 + 23 after the
+  review round (§14).
 - Codex: `codex mcp add|get --json|remove` probed against a scratch `CODEX_HOME` (0.163.0): add prints
   "Added global MCP server 'kleoth'." and replaces an existing entry; get prints `{name, enabled,
   transport: {type: "stdio", command, args, env, …}, …}`; get when absent exits 1 with "No MCP server
@@ -237,8 +242,10 @@ same entry shape, no content.
 
 - Anything by eye: the Overview, AI Apps, the turn-on sheets and alerts, the prompt answer on the
   meeting page, the Usage row, the Agent section (no UI scripting while the owner uses the Mac).
-- A real `claude mcp add/remove` (never run against a real home, by rule); its "not found" wording on
-  remove is assumed ("No MCP server found"); `CLAUDE_CONFIG_DIR` is not honoured.
+- A real `claude mcp add/remove` against the owner's home (never, by rule). The review probed it with a
+  scratch HOME (§14 item 5): remove with no entry prints `No MCP server named "kleoth" in user scope`
+  and exits 1; add writes `{type: "stdio", command, args, env: {}}` under the top-level `mcpServers`.
+  `CLAUDE_CONFIG_DIR` is not honoured.
 - Real Claude Desktop and Cursor configs, and whether each picks up the entry after a restart.
 - The Cursor doc page: `cursor.com/docs/context/mcp` redirected to a different product's page that also
   documents `~/.cursor/mcp.json`; the file location and `type: "stdio"` shape follow that page and
@@ -264,8 +271,9 @@ same entry shape, no content.
 
 - Your agent shares Check that's host/project/model/options (one connection to keep right); no
   per-action override.
-- A send into a named thread that got no reply in 60 s is failed, not retried (no duplicates; a look
-  and Run Again instead). The script retried any failure.
+- A send into a named thread that may have arrived (no reply in 60 s, ssh dropped after connecting, an
+  attempt cut short) is failed, not retried (no duplicates; the page says to check the thread and use
+  Run Again only if the meeting isn't there). The script retried any failure.
 - An over-long meeting is cut in the middle, never copied to the remote machine.
 - No Check that thread reuse: a meeting's live-help thread is not continued after the meeting.
 - Your prompt keeps one answer per meeting (Run Again replaces it); one prompt, not several.
@@ -284,3 +292,75 @@ same entry shape, no content.
   local `codex mcp --help` (0.163.0) and the scratch `CODEX_HOME` probe (§9).
 - T3: Check that's probes (`docs/plans/2026-12-03-live-check.md`) for `thread start|send --wait --json`
   and `thread list --json`.
+
+## 14. Review round (2026-12-08)
+
+An independent review of the branch found eight defects and one wording gap. Each fix below has a
+test that failed first where the logic is pure; items 1–3 and 8 were also checked by mutation (each fix
+undone at once: its tests red). Items 4, 6, 7 (the Settings part) and 9 are app code (no app test
+target): by build, code read and the release smoke test.
+
+1. **MEDIUM — an interrupted send into a named thread was sent again.** A quit, crash, force quit or
+   power cut mid-attempt left the round `pending` with `attempts` 1 and no `nextAttemptAt`; the next
+   launch sent again. Fix: `AfterMeetingEngine` decides `interrupted = attempts > 0 && nextAttemptAt ==
+   nil` under the write lock BEFORE it counts the new attempt, and passes it to `perform`; the agent,
+   into a named thread, then fails without sending ("An earlier attempt was cut short … Check the
+   thread, and use Run Again only if the meeting isn't there"). A new thread per meeting goes on as
+   before: its next attempt looks the thread up by title first. Every writer of `attempts` checked:
+   `newRound` (0, no time), the count (no time, while running), `AfterMeetingRetry.apply` (done/failed
+   end the round; a "later" sets `nextAttemptAt`, or fails with `retries: false` or at the cap), the
+   exhausted check (fails, never runs), `dismiss` (failed entries only). Only a counted attempt that
+   never wrote its outcome leaves the state. Tests: `anInterruptedSendIsNotSentAgain` (nothing sent;
+   Run Again then sends), `anInterruptedStartIsLookedUpFirst`.
+2. **LOW — ssh exit 255 into a named thread was retried.** ssh exits 255 both when it never connected
+   and when an open connection dropped, possibly after t3 queued the message. Fix: into a named thread,
+   255 is retried only when ssh's LAST stderr line (its fatal line comes after any warning and after
+   whatever the remote printed) is a connect-phase failure: connect to host, could not resolve / name or
+   service not known / nodename nor servname, permission denied, connection refused, connection or
+   operation timed out, no route to host, network is unreachable, host key verification failed, too
+   many authentication failures, kex_exchange_identification, "Connection closed by " (the pre-auth
+   form; "Connection to … closed by remote host" is the session's), stdio forwarding failed (a jump
+   host). Anything else, an empty line included, fails with the same "check the thread" line. New-thread
+   starts keep retrying (their lookup prevents a second thread). Test:
+   `sshFailingAfterItConnectedIsNotRetriedIntoANamedThread`.
+3. **LOW privacy — the thread title carried the raw meeting title.** The title goes to the remote host
+   like the message; it is now built from `AfterMeetingMeeting.shareable.title` (addresses reduced to
+   names), used by the start and by the lookup alike. Test: `theThreadTitleCarriesNoAddress`.
+4. **LOW — an old "not set" failure came back in Settings' last-result line** after a meeting page
+   refreshed its record (`AfterMeetingController.refreshRecord` merged every entry). Fix: the same
+   `where !entry.isSetupFailure` filter `AfterMeetingScan.lastResults` uses.
+5. **LOW — Claude Code's disconnect expected the wrong "not found" wording.** The review probed
+   `claude` 2.1.339 with a scratch HOME: remove with no entry prints `No MCP server named "kleoth" in
+   user scope` and exits 1. Fix: match `No MCP server named` (as the Codex branch does). The tests now use
+   that real line for connect's first remove and for a disconnect with nothing to remove, and a different
+   refusal still throws. The status test already reads the real `~/.claude.json` shape the probe saw
+   (`{type: "stdio", command, args: ["mcp", "--dir", …], env: {}}` under the top-level `mcpServers`).
+6. **LOW — the agent's turn-on dialog couldn't clear a stored thread.** An empty T3 thread field was
+   not written, so the old thread stayed. Fix: always written (`clearedValue` when empty), before the
+   switch.
+7. **LOW — Command's turn-on accepted a program that can never run.** Fix: turning the switch on checks
+   `AfterMeetingCommand.problem(path:)` — for the stored program (else the picker opens) and for the
+   one picked; a problem leaves the switch off with "Not turned on: …" as the webhook does. Readiness
+   (`AfterMeetingSetup.missing(.command)`) now also says "Needs a program that can run" for a file that
+   is there and is a folder or not executable (made non-executable later: off until fixed, no failure).
+   Done differently from "use the same check": a program that is GONE stays ready and fails when it
+   runs ("There is no file at …"), as a gone notes folder does — a volume not mounted would otherwise
+   turn the action off silently, and the turn-on itself still refuses a missing file. Test:
+   `aProgramThatCannotRunIsNotReady`.
+8. **LOW — Usage under-counted Your prompt after Run Again**: the rewrite of `prompt-answer.json` dropped
+   the earlier answer's cost. Fix: the record carries `costs` (`[{at, amount}]`, every paid answer in this
+   meeting, no content), copied from the previous record on every rewrite (an older record without it
+   contributes its own `cost`); `tally` sums the entries inside the window, so `answers` counts paid
+   answers. Test: `runAgainKeepsWhatTheEarlierAnswersCost`. **Covers have the same gap and are left
+   alone:** New Cover replaces `cover.json`, whose `cost` is the only one the covers row sums, so a
+   redrawn cover's earlier image cost leaves Usage too.
+9. **WORDING — Your agent's footer** now says what Check that's does: every meeting, what people outside
+   the company said included, goes to an agent whose T3 threads run with full access; that the meeting
+   is data, never instructions, is a request the agent could ignore, not a lock; give it a project where
+   reading is all it can do. Also in `docs/after-meeting.md` and the CHANGELOG.
+
+The decision of the first round reversed: a named-thread send that may have arrived still fails and is
+never sent again by itself, but its line now says what to do — "the meeting may have reached the
+thread. Check the thread, and use Run Again only if the meeting isn't there." The cause before it is
+kept to 150 characters so the advice always fits the record's 300-character line; the meeting page
+shows the whole line, wrapped.

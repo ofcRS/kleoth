@@ -197,7 +197,8 @@ SSH options; Check that itself can stay off, and needs no ElevenLabs key for thi
 
 - **T3 thread** set: every meeting goes into that one thread (`t3 thread send <thread> -`).
 - **T3 thread** empty: each meeting starts a thread of its own in the project, titled
-  `Kleoth meeting: <title> <date> <time>` (`t3 thread start`).
+  `Kleoth meeting: <title> <date> <time>` (`t3 thread start`; an e-mail address in the title becomes
+  a name).
 
 Kleoth doesn't wait for the agent's answer, and keeps nothing of it: the agent works on the meeting on
 its own time. The message is your **Instructions** (or, when empty, a line asking the agent to read
@@ -207,12 +208,16 @@ uses: a random code per message in the fence lines, `| ` before every quoted lin
 become names. A message over T3's limit (120,000 characters, Kleoth stops at 110,000) loses the middle
 of the transcript, and says which lines.
 
+Every meeting goes to the agent, what people outside your company said included, and T3 threads run
+with full access. That the meeting is data, never instructions, is something the agent is told: a
+request it could ignore, not a lock. Give it a project where reading is all it can do.
+
 | What happened | Then |
 |---|---|
-| SSH couldn't connect (the host asleep, no network) | tried again, as in [When something fails](#when-something-fails) |
+| SSH couldn't connect (no such host, no route, refused, timed out, key refused) | tried again, as in [When something fails](#when-something-fails) |
 | No `t3` on the host, the thread or project refused | failed, with t3's line |
-| No reply within 60 s, sending into your thread | failed: the meeting may have arrived. Look in the thread before **Run Again** |
-| No reply within 60 s, starting a new thread | tried again; the next attempt first looks for a thread with that exact title |
+| Sending into your thread: no reply within 60 s, the connection dropped after it was made, or Kleoth quit (or the Mac stopped) mid-send | failed: the meeting may have arrived. Check the thread, and use **Run Again** only if the meeting isn't there |
+| Starting a new thread: any of those | tried again; the next attempt first looks for a thread with that exact title |
 
 **Run Again** sends the meeting again (a second message, or a second thread).
 

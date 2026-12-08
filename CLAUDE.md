@@ -199,7 +199,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   that's `live_check_*` connection). The app's Keychain value wins for every key it ever set (`"false"` and a
   cleared field = `AfterMeetingSettings.clearedValue`, a single space, included); config.json shows only for a key
   never set in the app. Your prompt writes `prompt-answer.md` (front matter + answer) and `prompt-answer.json`
-  (prompt name, provider, model, `written_at`, `cost`, `transcript_cut`, `cut_off`; no text; Usage sums `cost`).
+  (prompt name, provider, model, `written_at`, `cost`, `transcript_cut`, `cut_off`, `costs` = every paid answer's
+  `{at, amount}` carried over each rewrite; no text; Usage sums `costs`, else `cost` for an older record).
 - AI apps (Settings → AI Apps): Claude Code via `claude mcp add|remove --scope user kleoth` (state read from
   `~/.claude.json` `mcpServers.kleoth`), Codex via `codex mcp add|get --json|remove kleoth` (`CODEX_HOME` passed),
   Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`
@@ -492,8 +493,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (shareable, LiveCheckPrompt fencing), prompt never cut, transcript middle cut and named (600k chars cloud/CLI, 96k
   local), answer in `prompt-answer.md`, cost only in Usage. YOUR AGENT (`agent`): Check that's connection, Check that
   itself not required; `thread send <thread> -` or `thread start … <project> -`, never `--wait`; ≤ 110k UTF-16; a
-  timed-out send to a named thread FAILS (no duplicate), a timed-out start is looked up by its exact
-  `Kleoth meeting: …` title. Run order notes → reminders → webhook → agent → prompt → command.
+  send to a named thread that MAY have arrived FAILS (no duplicate; "check the thread, Run Again only if the meeting
+  isn't there"): a timeout, ssh 255 whose last stderr line is not a connect-phase failure, an attempt cut short
+  (`interrupted` = pending, `attempts` > 0, no `nextAttemptAt`, decided in the engine before counting); a start in
+  those cases is looked up by its exact `Kleoth meeting: <shareable title> …` title. Run order notes → reminders →
+  webhook → agent → prompt → command.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
@@ -773,8 +777,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (macOS 26: the bug reproduced here too), all tests, both builds. Not yet: the second Mac's left meetings at its next
   launch, a listening check, the messages by eye.
 - Unreleased (`feature/connect-ai`, 2026-12-08): no half-on switches + Overview, Settings → AI Apps, Your prompt, Your
-  agent (design §2–6). Verified: tests (core 1,283 / CLI 23; mutations red), a scratch-`CODEX_HOME` Codex probe, CLI
+  agent (design §2–6). Verified: tests (core 1,289 / CLI 23; mutations red), a scratch-`CODEX_HOME` Codex probe, CLI
   `--action prompt` against a stub local server (done / 503 → exit 75 / none), both builds, the release smoke test.
+  Review round (design §14, 8 defects + footer wording) fixed the same day, red first by test and mutation.
   Not yet: anything by eye, a real `claude mcp add`, real Claude Desktop/Cursor configs, a real provider answer,
   `t3 thread start|send` without `--wait` on a real host. The owner's launchd send script still runs: switch-over
   steps in design §11 (the owner's to do).

@@ -34,8 +34,11 @@ public struct AfterMeetingSetup: Sendable, Equatable {
 
     /// What `action` lacks to run at all, whatever its switch says (the CLI's
     /// `--action` runs a named action that is off); nil when nothing. Checks
-    /// the values only: a folder or program that is gone from disk is a real
-    /// failure at run time, with its own line.
+    /// the values, plus one look at the program: a file that is there and can
+    /// never run (a folder, not executable) is a wrong value, like the turn-on
+    /// check that refuses it (review §14 item 7). A folder or program that is
+    /// gone from disk (a volume not mounted) is a real failure at run time,
+    /// with its own line.
     public func missing(_ action: AfterMeetingAction) -> String? {
         switch action {
         case .notes:
@@ -60,7 +63,12 @@ public struct AfterMeetingSetup: Sendable, Equatable {
         case .command:
             let typed = settings.commandPath.trimmingCharacters(in: .whitespacesAndNewlines)
             if typed.isEmpty { return "Needs a program" }
-            if AfterMeetingCommand.executableURL(path: typed) == nil { return "Needs a full path to the program" }
+            guard let url = AfterMeetingCommand.executableURL(path: typed) else { return "Needs a full path to the program" }
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+               isDirectory.boolValue || !FileManager.default.isExecutableFile(atPath: url.path) {
+                return "Needs a program that can run"
+            }
             return nil
         }
     }

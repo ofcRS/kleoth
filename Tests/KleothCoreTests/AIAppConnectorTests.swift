@@ -162,7 +162,8 @@ import Testing
     @Test func claudeCodeConnectsThroughItsCLIAtUserScope() async throws {
         let scratch = try Scratch()
         let runner = MockProcessRunner(results: [
-            .success(ProcessResult(stdout: Data(), stderr: Data("No MCP server found with name: kleoth\n".utf8), status: 1)),
+            // What `claude` 2.1.339 prints for an entry that isn't there (probed with a scratch HOME, review §14 item 5).
+            .success(ProcessResult(stdout: Data(), stderr: Data("No MCP server named \"kleoth\" in user scope\n".utf8), status: 1)),
             .success(ProcessResult(stdout: Data("Added stdio MCP server kleoth to user config\n".utf8), stderr: Data(), status: 0)),
         ])
         let connector = connector(scratch, runner: runner)
@@ -201,6 +202,16 @@ import Testing
         let runner = MockProcessRunner(stdout: "Removed MCP server kleoth from user config\n")
         try await connector(scratch, runner: runner).disconnect(.claudeCode)
         #expect(runner.calls.map(\.arguments) == [["mcp", "remove", "--scope", "user", "kleoth"]])
+        // Nothing to remove: `claude` 2.1.339 says so and exits 1, which is not a failure.
+        let absent = MockProcessRunner(results: [
+            .success(ProcessResult(stdout: Data(), stderr: Data("No MCP server named \"kleoth\" in user scope\n".utf8), status: 1)),
+        ])
+        try await connector(scratch, runner: absent).disconnect(.claudeCode)
+        // Any other refusal is one.
+        let refused = MockProcessRunner(results: [
+            .success(ProcessResult(stdout: Data(), stderr: Data("Invented failure writing the config\n".utf8), status: 1)),
+        ])
+        await #expect(throws: AIAppConnectError.self) { try await connector(scratch, runner: refused).disconnect(.claudeCode) }
     }
 
     // MARK: - Codex (its CLI reads and writes)

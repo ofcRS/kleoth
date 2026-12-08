@@ -360,7 +360,8 @@ final class AfterMeetingController: ObservableObject {
             if record[.prompt] != nil { self.loadPromptAnswer(at: directory) }
             if record.isEmpty { self.records[key] = nil } else { self.records[key] = record }
             var latest = self.lastResults
-            for (action, entry) in record.entries {
+            // An old "not set" failure is no result (as in `AfterMeetingScan.lastResults`; review §14 item 4).
+            for (action, entry) in record.entries where !entry.isSetupFailure {
                 if let known = latest[action], known.entry.lastActivity > entry.lastActivity { continue }
                 latest[action] = AfterMeetingScan.LastResult(directory: directory, entry: entry)
             }
@@ -397,7 +398,10 @@ final class AfterMeetingController: ObservableObject {
             LiveCheckController.shared?.reload()
             refreshConnection()
         }
-        if !draft.agentThread.isEmpty { _ = Keychain.set(draft.agentThread, AfterMeetingSettings.Key.agentThread) }
+        // Always written: a thread cleared in the dialog is cleared, so the
+        // meetings go to a new thread each (review §14 item 6).
+        _ = Keychain.set(draft.agentThread.isEmpty ? AfterMeetingSettings.clearedValue : draft.agentThread,
+                         AfterMeetingSettings.Key.agentThread)
         set("true", for: AfterMeetingSettings.Key.agent)
         return nil
     }
