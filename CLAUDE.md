@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1235 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1320 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -63,7 +63,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 **Root package** (macOS 13, dep: swift-argument-parser)
 - `KleothCore`: Models, `HTTPTransport` seam, `Transcription/` (`Transcriber` protocol, `ScribeClient`,
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
-  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain), `Pipeline/`,
+  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain,
+  `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsFormValues`), `Pipeline/`,
   `Dictation/` (chord machine, polisher, log store, `PillGeometry`, `PolishGate`,
   `DictationTranscription` = Scribe budget + retry policy, `DictationAudioStore` = kept clips,
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
@@ -112,7 +113,8 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
   `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection` =
-  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`,
+  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay),
+  `SettingsAccess` (the item's read off main, retries, `whenAvailable`) + `SettingsReload` (the one reload path), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `SettingsAfterMeetingSection`, `PromptTurnOnSheet`, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
@@ -206,8 +208,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`
   edited in place (first version kept once as `<file>.kleoth-backup`, 0600; non-JSON refused untouched).
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
-  account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
+  account `settings`, JSON) read once per launch, off the main thread — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
+  `dev.kleoth.settings.lastOutputDir` (the meetings folder of the last read that got through: where a meeting goes
+  while the item can't be read),
   `dev.kleoth.screenRecording.permissionRequestedAt`, `dev.kleoth.meetingAudioRepair` (folder → pass/pending/failed); Sparkle's own `SU*` keys (`SULastCheckTime`,
   `SUEnableAutomaticChecks` once toggled, `SUSkippedVersion`), downloads in `~/Library/Caches/dev.kleoth.app/org.sparkle-project.Sparkle`.
 - Sparkle EdDSA private key: this Mac's login Keychain only (service `https://sparkle-project.org`, account
@@ -498,10 +502,23 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`interrupted` = pending, `attempts` > 0, no `nextAttemptAt`, decided in the engine before counting); a start in
   those cases is looked up by its exact `Kleoth meeting: <shareable title> …` title. Run order notes → reminders →
   webhook → agent → prompt → command.
+- **Settings item unreadable (2026-12-09, `fix/settings-unavailable`, design
+  `docs/plans/2026-12-09-settings-unavailable.md`):** a failed read is UNAVAILABLE, never "no value"
+  (`SettingsReadOutcome`: only -25300 is missing); every write (set, delete, `update`) goes through one gated path
+  and is refused until a read got through. The read runs off main (`SettingsAccess`, started in `KleothMain`); until
+  it lands the app runs on config.json with every automatic feature off and the last-seen folder, decides no
+  consent/onboarding, and Settings shows the state, not a form. Recording stays possible (consent for the launch,
+  saved later). Retries: Allow Access, wake/unlock, activation ≥ 30 s apart; the read that gets through runs
+  `SettingsReload` once. Settings writes only changed fields; model maps merge into the stored map.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
 ## Gotchas
+- Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
+  first read after EVERY update prompts. Deny, Cancel, sleep or no UI (-128, -60008, -25308, -25293; a reader of
+  another cdhash with no UI got -25293 here) must read as unavailable, never empty: an empty read once opened
+  onboarding and Settings' close wrote defaults over the user's keys. Never add a Keychain read that bypasses
+  `Keychain.isAvailable`, and never read it on main. Probe only with a throwaway service, never `dev.kleoth`.
 - `AppDelegate` → `@MainActor` controllers: use `MainActor.assumeIsolated`, never a `Task` hop
   (`applicationWillTerminate` may exit first).
 - Any AVFoundation call that can raise (`installTap`, `connect`) goes through `catchingObjCExceptions`;
@@ -783,5 +800,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Not yet: anything by eye, a real `claude mcp add`, real Claude Desktop/Cursor configs, a real provider answer,
   `t3 thread start|send` without `--wait` on a real host. The owner's launchd send script still runs: switch-over
   steps in design §11 (the owner's to do).
+- 0.8.1 (`fix/settings-unavailable`, 2026-12-09): an unreadable settings item is unavailable, never empty; writes
+  refused until read; the read off main; Settings/popover say so with Allow Access; one reload path. Verified: core
+  tests red first (31 tests, 42 issues on the old behaviour), both builds, capture tests, a throwaway-item probe
+  (-25293). Not yet: anything by eye, a real Deny then Allow after an update (design §6).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
