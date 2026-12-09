@@ -278,6 +278,15 @@ final class ScreenRecordingController: ObservableObject {
             reloadRecordings()
             return
         }
+        // The key and the language are the user's settings: while they can't
+        // be read the transcription waits for them (the row shows it busy),
+        // and nothing — no "add a key" failure — is written to its sidecar.
+        guard Keychain.isAvailable else {
+            transcribingPaths.insert(path)
+            waitingForSettings.append((item, tier))
+            log.notice("transcription waits for the settings: \(path, privacy: .public)")
+            return
+        }
 
         var elevenKey: String?
         if TranscriptTier.isSOTA(tier) {
@@ -480,8 +489,25 @@ final class ScreenRecordingController: ObservableObject {
         coordinator.setRecordingLevels(.zero)
     }
 
+    /// Transcriptions asked for (or a fresh recording's automatic one) while
+    /// the settings could not be read: run by `settingsReloaded()`.
+    private var waitingForSettings: [(item: ScreenRecordingItem, tier: String)] = []
+
+    /// The settings item was read (`SettingsReload`): the list follows the
+    /// meetings folder, and the transcriptions that waited run now.
+    func settingsReloaded() {
+        reloadRecordings()
+        let waiting = waitingForSettings
+        waitingForSettings = []
+        for entry in waiting {
+            transcribingPaths.remove(entry.item.id)
+            transcribe(entry.item, tier: entry.tier)
+        }
+    }
+
     /// Launch: sweep leftover `*.recording.mp4` → `-recovered` / trash, then
-    /// `refreshPermission()`.
+    /// `refreshPermission()`. Once the settings are read
+    /// (`SettingsAccess.whenAvailable`): the folder is theirs.
     func startIfNeeded() {
         refreshPermission()
         // Async on purpose: probing a leftover file's duration is an

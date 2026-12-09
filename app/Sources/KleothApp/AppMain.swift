@@ -11,6 +11,11 @@ enum KleothMain {
         if DemoMode.isOn {
             DemoDirector.launch()
         } else {
+            // The settings item, read off the main thread before any window
+            // or controller exists (macOS may hold the read behind its
+            // "allow access" prompt for as long as nobody answers). The app
+            // comes up meanwhile; `SettingsAccess` reloads it when the read lands.
+            SettingsAccess.shared.start()
             KleothApp.main()
         }
     }

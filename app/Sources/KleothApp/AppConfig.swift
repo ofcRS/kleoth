@@ -9,19 +9,47 @@ import KleothOnDevice
 /// Extracted from `RecordingController` so `DictationController` reads the
 /// exact same overlay without depending on the recording controller. Both
 /// controllers call these on `init` and on every configuration refresh.
+///
+/// Until the settings item is read (`Keychain.isAvailable`: loading, or a
+/// prompt that was denied) there is no overlay: `settings()` is config.json's
+/// with every automatic feature off and the meetings folder last seen
+/// (`Settings.withholdingStoredOptIns`), because the item may say off and it
+/// wins (design `docs/plans/2026-12-09-settings-unavailable.md`).
 @MainActor
 enum AppConfig {
-    /// `Settings.load()` + Keychain overlay (+ retired-model migration).
+    /// `Settings.load()` + Keychain overlay (+ retired-model migration); the
+    /// withheld settings while the item can't be read.
     static func settings() -> KleothCore.Settings {
-        mergeSettingsFromKeychain(KleothCore.Settings.load())
+        let base = KleothCore.Settings.load()
+        guard Keychain.isAvailable else {
+            return base.withholdingStoredOptIns(outputDir: lastSeenOutputDir)
+        }
+        return mergeSettingsFromKeychain(base)
     }
 
-    /// `Credentials.resolve()` + Keychain overlay.
+    /// `Credentials.resolve()` + Keychain overlay (none while the item can't be read).
     static func credentials() -> Credentials {
         mergeCredentialsFromKeychain(Credentials.resolve())
     }
 
-    static func mergeCredentialsFromKeychain(_ base: Credentials) -> Credentials {
+    /// UserDefaults: the meetings folder the settings named the last time
+    /// they were read. Not a secret, and not a setting of its own: while the
+    /// item can't be read, a meeting recorded meanwhile goes where the user
+    /// looks for it, not into config.json's or the default folder.
+    static let lastSeenOutputDirKey = "dev.kleoth.settings.lastOutputDir"
+
+    static var lastSeenOutputDir: URL? {
+        guard !DemoMode.isOn, let path = UserDefaults.standard.string(forKey: lastSeenOutputDirKey), !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Remembers the folder of settings that were read (never on a demo launch).
+    static func rememberOutputDir(_ url: URL) {
+        guard !DemoMode.isOn, Keychain.isAvailable else { return }
+        UserDefaults.standard.set(url.standardizedFileURL.path, forKey: lastSeenOutputDirKey)
+    }
+
+    private static func mergeCredentialsFromKeychain(_ base: Credentials) -> Credentials {
         // A demo launch holds no keys, so nothing it runs can spend or upload.
         if DemoMode.isOn { return Credentials() }
         var merged = base
@@ -39,7 +67,7 @@ enum AppConfig {
     /// keeps a retired slug until Settings opens and persists the rewrite
     /// (`SettingsView.loadFromController`), so the app works correctly from the
     /// first launch after an update without touching the Keychain on load.
-    static func mergeSettingsFromKeychain(_ base: KleothCore.Settings) -> KleothCore.Settings {
+    private static func mergeSettingsFromKeychain(_ base: KleothCore.Settings) -> KleothCore.Settings {
         var merged = base
         if let model = Keychain.get(Keychain.Account.defaultModel), !model.isEmpty {
             merged.defaultModel = model
@@ -87,7 +115,9 @@ enum AppConfig {
         // Automatic writes the `"auto"` sentinel, not an empty string (an empty
         // write DELETES the key, which would look like "never set" and re-seed
         // here on every settings read) — see `updateAIProvider`.
-        if Keychain.get(Keychain.Account.aiProvider) == nil,
+        // Only from settings that were read: a nil from an unreadable item is not "never set".
+        if Keychain.isAvailable,
+           Keychain.get(Keychain.Account.aiProvider) == nil,
            let openRouterKey = Keychain.get(Keychain.Account.openRouterKey), !openRouterKey.isEmpty,
            Keychain.get(Keychain.Account.onboardingCompleted) == "true"
             || Keychain.get(Keychain.Account.consentAcknowledged) == "true" {

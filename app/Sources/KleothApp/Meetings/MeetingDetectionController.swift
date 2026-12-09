@@ -206,10 +206,11 @@ final class MeetingDetectionController: ObservableObject {
 
     // MARK: - Settings
 
+    /// Refused (nothing changes) while the settings can't be read.
     func setEnabled(_ on: Bool) {
-        guard on != isEnabled else { return }
+        guard on != isEnabled,
+              Keychain.set(on ? "true" : "false", Keychain.Account.meetingDetection) else { return }
         isEnabled = on
-        Keychain.set(on ? "true" : "false", Keychain.Account.meetingDetection)
         log.notice("call detection \(on ? "on" : "off", privacy: .public)")
         updateEnvironment { $0.offersEnabled = on }
         syncMonitor()
@@ -221,9 +222,30 @@ final class MeetingDetectionController: ObservableObject {
         persistIgnored()
     }
 
+    /// Writes the list; a refused write (settings that can't be read) puts
+    /// back the list as it was read, so memory never runs ahead of the item.
     private func persistIgnored() {
-        Keychain.set(MeetingDetectionIgnored.encode(ignored), Keychain.Account.meetingDetectionIgnored)
+        if !Keychain.set(MeetingDetectionIgnored.encode(ignored), Keychain.Account.meetingDetectionIgnored) {
+            ignored = AppConfig.settings().meetingDetectionIgnored
+        }
         updateEnvironment { $0.ignoredKeys = Set(ignored.keys) }
+    }
+
+    /// The settings item was read (`SettingsReload`): the switch and the
+    /// list are read again, and the monitor follows. Offers are off until
+    /// then (the withheld settings), so none was made on a guess.
+    func settingsReloaded() {
+        let settings = AppConfig.settings()
+        ignored = settings.meetingDetectionIgnored
+        if isEnabled != settings.meetingDetection {
+            isEnabled = settings.meetingDetection
+            log.notice("call detection \(self.isEnabled ? "on" : "off", privacy: .public) (settings read)")
+        }
+        updateEnvironment {
+            $0.offersEnabled = settings.meetingDetection
+            $0.ignoredKeys = Set(settings.meetingDetectionIgnored.keys)
+        }
+        syncMonitor()
     }
 
     // MARK: - Observations → sources

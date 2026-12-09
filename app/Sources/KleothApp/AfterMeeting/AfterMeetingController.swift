@@ -210,7 +210,9 @@ final class AfterMeetingController: ObservableObject {
     /// Run / Run again on the meeting page: a new round of `action`, by hand,
     /// keeping what it made before (reminders, the note's file).
     func runAgain(_ action: AfterMeetingAction, in directory: URL) {
-        guard started, !DemoMode.isOn, !isRunning(action, at: directory) else { return }
+        // Not on settings that can't be read: every action reads as off then,
+        // and a round begun now would wait in `actions.json` as pending.
+        guard started, !DemoMode.isOn, Keychain.isAvailable, !isRunning(action, at: directory) else { return }
         let engine = makeEngine()
         Task {
             let ok = await Task.detached(priority: .userInitiated) {
