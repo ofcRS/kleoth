@@ -20,15 +20,16 @@ import KleothCore
 /// asleep under it, no UI allowed — is UNAVAILABLE, never "no value"
 /// (`SettingsReadOutcome`, design `docs/plans/2026-12-09-settings-unavailable.md`):
 /// `get` then answers nil, and every write — a set or a delete, of one key or
-/// many — is refused here, in the one write path (`SettingsWriteGate`), so
-/// nothing the app showed meanwhile can replace the stored values.
+/// many — is refused in the one write path, so nothing the app showed
+/// meanwhile can replace the stored values.
 ///
-/// Legacy per-value items are migrated when the item is missing, and deleted
-/// only after their values were folded in; a legacy item that can't be read
-/// makes the settings unavailable and touches nothing. Values are never
-/// logged or printed; the log (category `Settings`) carries outcomes and
-/// `OSStatus` codes only. A demo launch never calls `SecItem*`: it starts
-/// from a fixed seed and its writes stay in memory.
+/// The decisions live in KleothCore's `SettingsStore` (tested over a fake
+/// Keychain): the read that installs nothing, the gate inside every write,
+/// writes on a serial queue off the main thread, the add-only legacy
+/// migration. This file is the thin adapter: the `SecItem*` calls and the
+/// log. Values are never logged or printed; the log (category `Settings`)
+/// carries outcomes, counts and `OSStatus` codes only. A demo launch never
+/// calls `SecItem*`: it starts from a fixed seed and its writes stay in memory.
 public enum Keychain {
     /// The Keychain service identifier shared by every Kleoth item.
     public static let service = "dev.kleoth"
@@ -121,33 +122,27 @@ public enum Keychain {
         Account.consentAcknowledged,
     ]
 
-    /// A write that did not reach the item.
-    enum WriteError: Error {
-        /// The settings could not be read: no write goes through.
-        case unavailable
-        /// A `SecItem*` call failed.
-        case keychain(OSStatus)
-        /// The values could not be encoded.
-        case encoding
-    }
-
     private static let log = Logger(subsystem: "dev.kleoth", category: "Settings")
 
-    // MARK: - State (behind `lock`)
+    /// Writes reach the item here, one at a time and in order: never on the
+    /// caller's (main) thread, so a Keychain that waits (locked, busy) can't
+    /// freeze the app the way the old main-thread read did.
+    private static let writeQueue = DispatchQueue(label: "dev.kleoth.settings-write", qos: .utility)
 
-    private static let lock = NSLock()
-    /// The stored values: set only by a read that got through (or a first
-    /// run that created the item), kept in step by every write. nil while
-    /// the settings can't be read.
-    nonisolated(unsafe) private static var cache: [String: String]? = DemoMode.isOn ? DemoMode.keychainSeed : nil
-    nonisolated(unsafe) private static var state: SettingsAvailability = DemoMode.isOn ? .available : .loading
+    /// The state machine (KleothCore, tested over a fake Keychain). A demo
+    /// launch starts available from its seed and its Keychain makes no
+    /// `SecItem*` call.
+    private static let store = SettingsStore(
+        keychain: SecItemSettingsKeychain(service: service, demo: DemoMode.isOn),
+        account: consolidatedAccount,
+        legacyAccounts: legacyAccounts,
+        writes: SerialSettingsWrites(queue: writeQueue),
+        seed: DemoMode.isOn ? DemoMode.keychainSeed : nil,
+        onEvent: logEvent
+    )
 
     /// Whether the settings were read (always on a demo launch).
-    static var availability: SettingsAvailability {
-        lock.lock()
-        defer { lock.unlock() }
-        return state
-    }
+    static var availability: SettingsAvailability { store.availability }
 
     static var isAvailable: Bool { availability.isAvailable }
 
@@ -158,225 +153,133 @@ public enum Keychain {
     /// decides anything tells apart through `isAvailable`. Never touches the
     /// Keychain, so it never blocks and never prompts.
     public static func get(_ account: String) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return cache?[account]
+        store.get(account)
     }
 
     /// One read of the item, and the legacy migration when it is missing.
     /// BLOCKS while macOS shows its prompt — for hours, if nobody answers —
     /// so it is NEVER called on the main thread (`SettingsAccess` runs it on
-    /// its own queue). The lock is not held while the Keychain is asked, so a
-    /// `get` on the main thread meanwhile answers at once. Once the settings
-    /// were read this launch, it reads nothing again.
-    static func readFromKeychain() -> SettingsAvailability {
-        let current = availability
-        if current.isAvailable { return current }
-        let outcome = readOutcome()
-        lock.lock()
-        defer { lock.unlock() }
-        switch outcome {
-        case .loaded(let values):
-            cache = values
-            state = .available
-        case .unavailable(let status):
-            state = .unavailable(status: status)
-        case .missing:
-            // `readOutcome` turns a missing item into the migration's result;
-            // never "no value" either way.
-            state = .unavailable(status: SettingsKeychainStatus.itemNotFound)
-        }
-        return state
+    /// its own queue). Installs nothing: `install(_:)`, on the main thread.
+    static func read() -> SettingsReadOutcome {
+        store.read()
     }
 
-    /// What the item holds: its values, or why it can't be read. A missing
-    /// item is a first run (or a pre-consolidation install): the legacy
-    /// items are folded into a new item, which then holds the values.
-    private static func readOutcome() -> SettingsReadOutcome {
-        let (status, data) = copyItemData(account: consolidatedAccount)
-        let outcome = SettingsReadOutcome.classify(status: status, data: data)
-        switch outcome {
-        case .loaded(let values):
-            log.notice("settings read: loaded, \(values.count, privacy: .public) keys")
-            return outcome
-        case .unavailable(let status):
-            log.error("settings read: unavailable, OSStatus \(status, privacy: .public)")
-            return outcome
-        case .missing:
-            return migrateLegacy()
-        }
-    }
-
-    /// The one-time migration from one item per value
-    /// (`SettingsLegacyMigration`): nothing is written or deleted unless
-    /// every legacy item could be read, and the legacy items go only after
-    /// the new item holds their values. A new item that can't be written
-    /// leaves the settings unavailable — it may exist after all, behind an
-    /// ACL that hid it — rather than running on an empty map.
-    private static func migrateLegacy() -> SettingsReadOutcome {
-        var reads: [(account: String, read: SettingsLegacyRead)] = []
-        for account in legacyAccounts {
-            let (status, data) = copyItemData(account: account)
-            switch status {
-            case errSecSuccess:
-                // An undecodable legacy value was never migrated; it stays skipped.
-                if let data, let string = String(data: data, encoding: .utf8) {
-                    reads.append((account, .value(string)))
-                } else {
-                    reads.append((account, .absent))
-                }
-            case errSecItemNotFound:
-                reads.append((account, .absent))
-            default:
-                reads.append((account, .unavailable(status: status)))
-            }
-        }
-        switch SettingsLegacyMigration.plan(reads) {
-        case .unavailable(let status):
-            log.error("settings read: missing, a legacy item unavailable, OSStatus \(status, privacy: .public)")
-            return .unavailable(status: status)
-        case .migrate(let values, let delete):
-            do {
-                try upsertItemData(try encode(values), account: consolidatedAccount)
-            } catch WriteError.keychain(let status) {
-                log.error("settings read: missing, the new item could not be written, OSStatus \(status, privacy: .public)")
-                return .unavailable(status: status)
-            } catch {
-                return .unavailable(status: SettingsKeychainStatus.decode)
-            }
-            // The new item owns these values; the per-value items go so they never prompt again.
-            for account in delete { deleteItem(account: account) }
-            log.notice("settings read: missing, created, \(delete.count, privacy: .public) legacy keys migrated")
-            return .loaded(values)
-        }
-    }
-
-    // MARK: - Writing (the one write path)
-
-    /// Applies `change` to the stored values and writes the item — only when
-    /// the settings were read (`SettingsWriteGate`); refused otherwise, set
-    /// or delete alike. A change that leaves the values as they are writes
-    /// nothing.
+    /// Makes a read's outcome current. Called by `SettingsAccess.finish` on
+    /// the main thread, right before every controller reloads, so nothing
+    /// sees the settings as read while the app still runs on the withheld ones.
+    @MainActor
     @discardableResult
-    private static func write(_ change: ([String: String]) -> [String: String]) throws -> [String: String] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard SettingsWriteGate.allows(state), let current = cache else {
-            if case .unavailable(let status) = state {
-                log.error("settings write refused: settings unavailable, OSStatus \(status, privacy: .public)")
-            } else {
-                log.error("settings write refused: settings not read yet")
-            }
-            throw WriteError.unavailable
-        }
-        let next = change(current)
-        guard next != current else { return current }
-        do {
-            try upsertItemData(try encode(next), account: consolidatedAccount)
-        } catch WriteError.keychain(let status) {
-            log.error("settings write failed: OSStatus \(status, privacy: .public)")
-            throw WriteError.keychain(status)
-        }
-        cache = next
-        return next
+    static func install(_ outcome: SettingsReadOutcome) -> SettingsAvailability {
+        store.install(outcome)
     }
+
+    // MARK: - Writing (the one write path: `SettingsStore`)
 
     /// Stores `value` under `account`; an empty value removes the entry
-    /// ("clear this field"). Returns whether the item now holds it: false
-    /// when the settings can't be read (nothing is written) or the Keychain
-    /// refused the write.
+    /// ("clear this field"). True when accepted: the value is current at
+    /// once and written to the item on the write queue. False when the
+    /// settings can't be read: nothing changes, nothing is written.
     @discardableResult
     public static func set(_ value: String, _ account: String) -> Bool {
-        do {
-            try write { SettingsWriteGate.applying(value, for: account, to: $0) }
-            return true
-        } catch {
-            return false
-        }
+        store.set(value, for: account)
     }
 
     /// Removes the entry under `account`; false when refused (see `set`).
     @discardableResult
     public static func delete(_ account: String) -> Bool {
-        set("", account)
+        store.delete(account)
     }
 
-    /// Read-modify-write of one key under the lock, so a value built from
-    /// the stored one (a JSON map) is merged into what the item holds NOW,
-    /// never into a copy held in memory. `transform` gets the stored value
-    /// (nil when absent) and returns the new one (empty = remove). Returns
-    /// the value written, or nil when refused.
+    /// Read-modify-write of one key, so a value built from the stored one (a
+    /// JSON map) is merged into what the item holds NOW, never into a copy
+    /// held in memory. Returns the value written, or nil when refused.
     static func update(_ account: String, _ transform: (String?) -> String) -> String? {
-        var written: String?
-        do {
-            try write { values in
-                let value = transform(values[account])
-                written = value
-                return SettingsWriteGate.applying(value, for: account, to: values)
-            }
-            return written
-        } catch {
-            return nil
+        store.update(account, transform)
+    }
+
+    /// Waits (at most `timeout`) for the writes already made to reach the
+    /// item: the quit, so a change made just before it is not lost.
+    static func flushWrites(timeout: TimeInterval = 2) {
+        let done = DispatchSemaphore(value: 0)
+        writeQueue.async { done.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            log.error("settings write: still waiting at quit")
         }
     }
 
-    // MARK: - Raw item plumbing
-
-    private static func encode(_ values: [String: String]) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(values) else { throw WriteError.encoding }
-        return data
+    /// Outcomes and `OSStatus` codes only: never a value or a key's content.
+    private static func logEvent(_ event: SettingsStore.Event) {
+        switch event {
+        case .readLoaded(let keys):
+            log.notice("settings read: loaded, \(keys, privacy: .public) keys")
+        case .readUnavailable(let status):
+            log.error("settings read: unavailable, OSStatus \(status, privacy: .public)")
+        case .created(let migrated):
+            log.notice("settings read: missing, created, \(migrated, privacy: .public) legacy keys migrated")
+        case .createFailed(let status):
+            log.error("settings read: missing, the new item could not be added, OSStatus \(status, privacy: .public)")
+        case .foundOnCreate:
+            log.notice("settings read: missing, then found when adding it; read again")
+        case .writeRefused(let availability):
+            if case .unavailable(let status) = availability {
+                log.error("settings write refused: settings unavailable, OSStatus \(status, privacy: .public)")
+            } else {
+                log.error("settings write refused: settings not read yet")
+            }
+        case .writeFailed(let status):
+            log.error("settings write failed: OSStatus \(status, privacy: .public)")
+        }
     }
+}
 
-    /// One item's status and data. Every `SecItem*` call goes through these
-    /// three functions; a demo launch makes none, even from a path the gates
-    /// above missed.
-    private static func copyItemData(account: String) -> (OSStatus, Data?) {
-        if DemoMode.isOn { return (errSecItemNotFound, nil) }
-        let query: [String: Any] = [
+/// The real Keychain for one service: the only `SecItem*` calls for the
+/// settings. A demo launch makes none (reads find nothing, writes succeed in
+/// memory), even from a path the gates missed.
+private struct SecItemSettingsKeychain: SettingsKeychain {
+    let service: String
+    let demo: Bool
+
+    private func query(_ account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+    }
+
+    func copy(account: String) -> (status: Int32, data: Data?) {
+        if demo { return (errSecItemNotFound, nil) }
+        var query = query(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         return (status, item as? Data)
     }
 
-    /// Creates or updates one keychain item with the given raw data.
-    private static func upsertItemData(_ data: Data, account: String) throws {
-        if DemoMode.isOn { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        switch updateStatus {
-        case errSecSuccess:
-            return
-        case errSecItemNotFound:
-            var addQuery = query
-            addQuery[kSecValueData as String] = data
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            guard addStatus == errSecSuccess else { throw WriteError.keychain(addStatus) }
-        default:
-            throw WriteError.keychain(updateStatus)
-        }
+    func add(account: String, data: Data) -> Int32 {
+        if demo { return errSecSuccess }
+        var query = query(account)
+        query[kSecValueData as String] = data
+        return SecItemAdd(query as CFDictionary, nil)
     }
 
-    /// Deletes one legacy item, ignoring failures (missing item, etc.).
-    private static func deleteItem(account: String) {
-        if DemoMode.isOn { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+    func update(account: String, data: Data) -> Int32 {
+        if demo { return errSecSuccess }
+        return SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    }
+
+    func delete(account: String) -> Int32 {
+        if demo { return errSecSuccess }
+        return SecItemDelete(query(account) as CFDictionary)
+    }
+}
+
+/// The settings' write queue: one serial `DispatchQueue`.
+private struct SerialSettingsWrites: SettingsWriteQueue {
+    let queue: DispatchQueue
+
+    func async(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
     }
 }

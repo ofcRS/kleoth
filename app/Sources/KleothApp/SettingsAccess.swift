@@ -13,11 +13,12 @@ import os
 /// every automatic feature off), Settings and the popover say so, and every
 /// write is refused (`Keychain`).
 ///
-/// An unavailable read is tried again from the "Allow Access…" button, when
-/// the Mac wakes or its screen unlocks, and when Kleoth becomes active
-/// (`SettingsReadRetry`: never while a read is in flight, never twice in
-/// `quietSeconds` on activation, so a Deny is not answered with the same
-/// prompt). The read that gets through reloads every controller at once
+/// An unavailable read is tried again from the "Allow Access…" button, and
+/// — unless the user denied the prompt — when the Mac wakes or its screen
+/// unlocks and when Kleoth becomes active (`SettingsReadRetry`: never while
+/// a read is in flight, never twice in `quietSeconds` on activation; after
+/// Deny only the button; an item that can't be decoded never). The read
+/// that gets through reloads every controller at once
 /// (`SettingsReload`), then runs the launch work that waited for it
 /// (`whenAvailable`). Once read, the settings stay read for the launch.
 @MainActor
@@ -91,20 +92,29 @@ final class SettingsAccess: ObservableObject {
         isReading = true
         log.notice("settings read: start (\(trigger.rawValue, privacy: .public))")
         queue.async {
-            // Blocks while the prompt waits for an answer; never the main thread.
-            let result = Keychain.readFromKeychain()
+            // Blocks while the prompt waits for an answer; never the main
+            // thread. Installs nothing: what it found becomes current in
+            // `finish`, on the main thread.
+            let outcome = Keychain.read()
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { SettingsAccess.shared.finish(result) }
+                MainActor.assumeIsolated { SettingsAccess.shared.finish(outcome) }
             }
         }
     }
 
-    private func finish(_ result: SettingsAvailability) {
+    /// The read's outcome becomes current here, on the main thread, right
+    /// before every controller reloads: no moment where the gates say "read"
+    /// while the controllers still hold the withheld settings.
+    private func finish(_ outcome: SettingsReadOutcome) {
         isReading = false
         lastAttemptEnded = Date()
         let wasAvailable = availability.isAvailable
+        let result = Keychain.install(outcome)
         availability = result
         guard result.isAvailable, !wasAvailable else { return }
+        // The folder a later unreadable launch records into: written on
+        // every read that gets through, whichever controllers exist yet.
+        AppConfig.rememberOutputDir(AppConfig.settings().outputDir)
         SettingsReload.apply()
         let work = waiting
         waiting = []
