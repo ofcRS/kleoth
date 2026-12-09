@@ -35,9 +35,22 @@ struct MenuView: View {
     @AppStorage(Self.calendarSuggestionKey) private var calendarSuggestionDismissed = false
     static let calendarSuggestionKey = "dev.kleoth.calendar.suggestionDismissed"
 
+    /// Whether the settings item could be read (the notice below the header).
+    @ObservedObject private var settingsAccess = SettingsAccess.shared
+
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
             header
+
+            SettingsUnavailableNotice(access: settingsAccess)
+
+            SettingsWriteFailureNotice(access: settingsAccess)
+
+            ForEach(controller.meetingsLeftOutside) { meeting in
+                MeetingLeftOutsideNotice(meeting: meeting) {
+                    controller.dismissMeetingLeftOutside(meeting)
+                }
+            }
 
             if !controller.consentAcknowledged {
                 ConsentView()

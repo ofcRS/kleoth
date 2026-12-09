@@ -1,27 +1,35 @@
 import Foundation
 import Security
+import os
+import KleothCore
 
-/// Thin wrapper over the macOS Keychain for storing API credentials and
-/// app settings.
+/// The macOS Keychain item that holds every app setting and credential.
 ///
-/// All values live in ONE consolidated generic-password item (service
-/// `dev.kleoth`, account `settings`) holding a JSON dictionary, loaded once per
-/// launch into an in-memory cache. One item + one read means the system's
-/// keychain-permission dialog can appear at most ONCE per launch. (Each value
-/// used to be its own item; the app reads six of them at startup, so any
-/// signature/ACL mismatch — e.g. after re-installing a self-signed build —
-/// produced a burst of 5–6 prompts on every start until each item was
-/// individually "Always Allow"ed.)
+/// All values live in ONE generic-password item (service `dev.kleoth`,
+/// account `settings`) holding a JSON object of strings, so the system's
+/// permission dialog can appear at most once per launch. (Each value used to
+/// be its own item: a burst of prompts on every start.) The item is read
+/// ONCE per launch, off the main thread (`SettingsAccess`), into an
+/// in-memory cache; every `get` answers from that cache and never touches
+/// the Keychain.
 ///
-/// When the one prompt does appear, click **Always Allow**: the ACL stores the
-/// app's designated requirement, which is anchored to the stable
-/// "Kleoth Self-Signed" certificate, so subsequent launches and rebuilds stay
-/// silent.
+/// A self-signed build has no Team ID, so the item's partition list and ACL
+/// trust only the exact build (cdhash) that last read it: the first read
+/// after every update shows macOS's "allow access" prompt. Click **Always
+/// Allow**. A read the prompt does not let through — Deny, Cancel, the Mac
+/// asleep under it, no UI allowed — is UNAVAILABLE, never "no value"
+/// (`SettingsReadOutcome`, design `docs/plans/2026-12-09-settings-unavailable.md`):
+/// `get` then answers nil, and every write — a set or a delete, of one key or
+/// many — is refused in the one write path, so nothing the app showed
+/// meanwhile can replace the stored values.
 ///
-/// Legacy per-value items are migrated into the consolidated item on first
-/// load and deleted only after their values were read successfully — a denied
-/// permission prompt never destroys a stored key (migration just retries on a
-/// later launch). Values are never logged or printed.
+/// The decisions live in KleothCore's `SettingsStore` (tested over a fake
+/// Keychain): the read that installs nothing, the gate inside every write,
+/// writes on a serial queue off the main thread, the add-only legacy
+/// migration. This file is the thin adapter: the `SecItem*` calls and the
+/// log. Values are never logged or printed; the log (category `Settings`)
+/// carries outcomes, counts and `OSStatus` codes only. A demo launch never
+/// calls `SecItem*`: it starts from a fixed seed and its writes stay in memory.
 public enum Keychain {
     /// The Keychain service identifier shared by every Kleoth item.
     public static let service = "dev.kleoth"
@@ -114,257 +122,182 @@ public enum Keychain {
         Account.consentAcknowledged,
     ]
 
-    /// Errors surfaced from Keychain operations.
-    public enum KeychainError: Error, CustomStringConvertible, Sendable {
-        /// A `SecItem*` call returned a non-success `OSStatus`.
-        case unhandled(OSStatus)
-        /// A stored item could not be decoded as UTF-8 text / JSON.
-        case malformedData
+    private static let log = Logger(subsystem: "dev.kleoth", category: "Settings")
 
-        public var description: String {
-            switch self {
-            case .unhandled(let status):
-                let message = SecCopyErrorMessageString(status, nil) as String?
-                return "Keychain error \(status): \(message ?? "unknown")"
-            case .malformedData:
-                return "Keychain item could not be decoded."
-            }
-        }
-    }
+    /// Writes reach the item here, one at a time and in order: never on the
+    /// caller's (main) thread, so a Keychain that waits (locked, busy) can't
+    /// freeze the app the way the old main-thread read did.
+    private static let writeQueue = DispatchQueue(label: "dev.kleoth.settings-write", qos: .utility)
 
-    // MARK: - In-memory cache (one keychain read per launch)
+    /// The state machine (KleothCore, tested over a fake Keychain). A demo
+    /// launch starts available from its seed and its Keychain makes no
+    /// `SecItem*` call.
+    private static let store = SettingsStore(
+        keychain: SecItemSettingsKeychain(service: service, demo: DemoMode.isOn),
+        account: consolidatedAccount,
+        legacyAccounts: legacyAccounts,
+        writes: SerialSettingsWrites(queue: writeQueue),
+        seed: DemoMode.isOn ? DemoMode.keychainSeed : nil,
+        onEvent: logEvent
+    )
 
-    private static let lock = NSLock()
-    /// Decoded contents of the consolidated item. `nil` until the first
-    /// successful load; never set after a denied/failed read, so a later access
-    /// retries instead of silently working from (and then writing back) an
-    /// empty dictionary that would clobber stored values.
-    nonisolated(unsafe) private static var cache: [String: String]?
+    /// Whether the settings were read (always on a demo launch).
+    static var availability: SettingsAvailability { store.availability }
 
-    // MARK: - Labeled API (frozen skeleton contract)
+    static var isAvailable: Bool { availability.isAvailable }
 
-    /// Stores `value` under `account`, updating the consolidated item in place.
-    ///
-    /// An empty `value` removes the entry instead, so callers can treat an
-    /// empty field as "clear this secret".
-    public static func set(_ value: String, account: String) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        var values = try loadLocked()
-        if value.isEmpty {
-            values.removeValue(forKey: account)
-        } else {
-            values[account] = value
-        }
-        try writeLocked(values)
-    }
+    // MARK: - Reading
 
-    /// Reads the value stored under `account`, if any.
-    public static func get(account: String) throws -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return try loadLocked()[account]
-    }
-
-    /// Removes any value stored under `account`. A missing entry is not an error.
-    public static func remove(account: String) throws {
-        try set("", account: account)
-    }
-
-    // MARK: - Positional convenience API (spec ergonomics)
-    //
-    // The spec describes `get(_:)`, `set(_:_:)`, `delete(_:)`. These map onto the
-    // labeled API above and never throw (they swallow errors and return nil/`false`),
-    // which suits non-throwing SwiftUI call sites.
-
-    /// Non-throwing read; returns `nil` if absent or on any Keychain error.
+    /// The value stored under `account`, from the cache: nil when there is
+    /// none — or when the settings can't be read, which a caller that
+    /// decides anything tells apart through `isAvailable`. Never touches the
+    /// Keychain, so it never blocks and never prompts.
     public static func get(_ account: String) -> String? {
-        (try? get(account: account)) ?? nil
+        store.get(account)
     }
 
-    /// Non-throwing write; returns `true` on success.
+    /// One read of the item, and the legacy migration when it is missing.
+    /// BLOCKS while macOS shows its prompt — for hours, if nobody answers —
+    /// so it is NEVER called on the main thread (`SettingsAccess` runs it on
+    /// its own queue). Installs nothing: `install(_:)`, on the main thread.
+    static func read() -> SettingsReadOutcome {
+        store.read()
+    }
+
+    /// Makes a read's outcome current. Called by `SettingsAccess.finish` on
+    /// the main thread, right before every controller reloads, so nothing
+    /// sees the settings as read while the app still runs on the withheld ones.
+    @MainActor
+    @discardableResult
+    static func install(_ outcome: SettingsReadOutcome) -> SettingsAvailability {
+        store.install(outcome)
+    }
+
+    // MARK: - Writing (the one write path: `SettingsStore`)
+
+    /// Stores `value` under `account`; an empty value removes the entry
+    /// ("clear this field"). True when accepted: the value is current at
+    /// once and written to the item on the write queue. False when the
+    /// settings can't be read: nothing changes, nothing is written.
     @discardableResult
     public static func set(_ value: String, _ account: String) -> Bool {
-        do {
-            try set(value, account: account)
-            return true
-        } catch {
-            return false
-        }
+        store.set(value, for: account)
     }
 
-    /// Non-throwing delete; returns `true` on success (including no-op delete).
+    /// Removes the entry under `account`; false when refused (see `set`).
     @discardableResult
     public static func delete(_ account: String) -> Bool {
-        do {
-            try remove(account: account)
-            return true
-        } catch {
-            return false
+        store.delete(account)
+    }
+
+    /// Read-modify-write of one key, so a value built from the stored one (a
+    /// JSON map) is merged into what the item holds NOW, never into a copy
+    /// held in memory. Returns the value written, or nil when refused.
+    static func update(_ account: String, _ transform: (String?) -> String) -> String? {
+        store.update(account, transform)
+    }
+
+    /// Waits (at most `timeout`) for the writes already made to reach the
+    /// item: the quit, so a change made just before it is not lost. Behind
+    /// the queued writes it writes once more if the item is still behind
+    /// memory (a write the Keychain refused gets one last try).
+    static func flushWrites(timeout: TimeInterval = 2) {
+        let done = DispatchSemaphore(value: 0)
+        store.writePending { done.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            log.error("settings write: still waiting at quit")
+        } else if store.isBehind {
+            log.error("settings write: a change was not saved at quit, OSStatus \(store.lastWriteStatus ?? 0, privacy: .public)")
         }
     }
 
-    // MARK: - Consolidated storage
+    /// "Try Again" after a write the Keychain refused: writes everything
+    /// memory holds once more, on the write queue.
+    static func retryWrites() {
+        store.writePending()
+    }
 
-    /// Returns the settings dictionary, reading the consolidated item once and
-    /// caching it. A missing item (first run on this scheme) triggers the
-    /// legacy migration; a *failed* read (e.g. the user denied the permission
-    /// prompt) throws instead — deliberately NOT falling through to migration,
-    /// which would replace one denied prompt with a burst of six.
-    /// Assumes `lock` is held.
-    private static func loadLocked() throws -> [String: String] {
-        if let cache { return cache }
-
-        // A demo launch never reads the real item: it starts from a fixed seed
-        // and its writes stay in memory (`writeLocked`).
-        if DemoMode.isOn {
-            let seed = DemoMode.keychainSeed
-            cache = seed
-            return seed
-        }
-
-        if let data = try readItemData(account: consolidatedAccount) {
-            guard let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
-                // Corrupted blob: fall back to migration (which also rebuilds
-                // the item from any legacy values still present).
-                let migrated = migrateLegacyLocked()
-                cache = migrated
-                return migrated
+    /// Outcomes and `OSStatus` codes only: never a value or a key's content.
+    private static func logEvent(_ event: SettingsStore.Event) {
+        switch event {
+        case .readLoaded(let keys):
+            log.notice("settings read: loaded, \(keys, privacy: .public) keys")
+        case .readUnavailable(let status):
+            log.error("settings read: unavailable, OSStatus \(status, privacy: .public)")
+        case .created(let migrated):
+            log.notice("settings read: missing, created, \(migrated, privacy: .public) legacy keys migrated")
+        case .createFailed(let status):
+            log.error("settings read: missing, the new item could not be added, OSStatus \(status, privacy: .public)")
+        case .foundOnCreate:
+            log.notice("settings read: missing, then found when adding it; read again")
+        case .writeRefused(let availability):
+            if case .unavailable(let status) = availability {
+                log.error("settings write refused: settings unavailable, OSStatus \(status, privacy: .public)")
+            } else {
+                log.error("settings write refused: settings not read yet")
             }
-            cache = decoded
-            return decoded
-        }
-
-        // No consolidated item yet → first run on this scheme: migrate.
-        let migrated = migrateLegacyLocked()
-        cache = migrated
-        return migrated
-    }
-
-    /// Persists the dictionary to the consolidated item and refreshes the cache.
-    /// Assumes `lock` is held.
-    private static func writeLocked(_ values: [String: String]) throws {
-        if DemoMode.isOn {
-            cache = values
-            return
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(values) else {
-            throw KeychainError.malformedData
-        }
-        try upsertItemData(data, account: consolidatedAccount)
-        cache = values
-    }
-
-    /// One-time migration from the legacy one-item-per-value layout: reads each
-    /// legacy item, folds the found values into the consolidated item, and only
-    /// then deletes the legacy items it could read. If any read fails (denied
-    /// prompt, transient error), nothing is written or deleted — the values
-    /// found are still returned for this launch, and migration retries next
-    /// launch. Assumes `lock` is held.
-    private static func migrateLegacyLocked() -> [String: String] {
-        var values: [String: String] = [:]
-        var migrated: [String] = []
-        var sawReadFailure = false
-
-        for account in legacyAccounts {
-            do {
-                if let data = try readItemData(account: account),
-                   let string = String(data: data, encoding: .utf8) {
-                    values[account] = string
-                    migrated.append(account)
-                }
-            } catch {
-                sawReadFailure = true
+        case .writeFailed(let status):
+            log.error("settings write failed: OSStatus \(status, privacy: .public)")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { SettingsAccess.shared.writeFailed(status: status) }
+            }
+        case .writeRecovered:
+            log.notice("settings write: saved again after a failed write")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { SettingsAccess.shared.writeRecovered() }
             }
         }
-
-        if !sawReadFailure {
-            do {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.sortedKeys]
-                let data = (try? encoder.encode(values)) ?? Data("{}".utf8)
-                try upsertItemData(data, account: consolidatedAccount)
-                // The blob now owns these values; remove the per-value items so
-                // they can never prompt again.
-                for account in migrated {
-                    deleteItem(account: account)
-                }
-            } catch {
-                // Couldn't write the consolidated item — keep the legacy items
-                // untouched and retry next launch.
-            }
-        }
-        return values
     }
+}
 
-    // MARK: - Raw item plumbing
+/// The real Keychain for one service: the only `SecItem*` calls for the
+/// settings. A demo launch makes none (reads find nothing, writes succeed in
+/// memory), even from a path the gates missed.
+private struct SecItemSettingsKeychain: SettingsKeychain {
+    let service: String
+    let demo: Bool
 
-    /// Reads the raw data of one keychain item. `nil` means the item does not
-    /// exist; any other failure throws (so callers can tell "absent" from
-    /// "denied").
-    private static func readItemData(account: String) throws -> Data? {
-        // Every `SecItem*` call goes through these three functions; a demo
-        // launch makes none, even from a path the gates above missed.
-        if DemoMode.isOn { return nil }
-        let query: [String: Any] = [
+    private func query(_ account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+    }
 
+    func copy(account: String) -> (status: Int32, data: Data?) {
+        if demo { return (errSecItemNotFound, nil) }
+        var query = query(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-        switch status {
-        case errSecSuccess:
-            guard let data = item as? Data else { throw KeychainError.malformedData }
-            return data
-        case errSecItemNotFound:
-            return nil
-        default:
-            throw KeychainError.unhandled(status)
-        }
+        return (status, item as? Data)
     }
 
-    /// Creates or updates one keychain item with the given raw data.
-    private static func upsertItemData(_ data: Data, account: String) throws {
-        if DemoMode.isOn { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-
-        switch updateStatus {
-        case errSecSuccess:
-            return
-        case errSecItemNotFound:
-            var addQuery = query
-            addQuery[kSecValueData as String] = data
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            guard addStatus == errSecSuccess else {
-                throw KeychainError.unhandled(addStatus)
-            }
-        default:
-            throw KeychainError.unhandled(updateStatus)
-        }
+    func add(account: String, data: Data) -> Int32 {
+        if demo { return errSecSuccess }
+        var query = query(account)
+        query[kSecValueData as String] = data
+        return SecItemAdd(query as CFDictionary, nil)
     }
 
-    /// Deletes one keychain item, ignoring failures (missing item, etc.).
-    private static func deleteItem(account: String) {
-        if DemoMode.isOn { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+    func update(account: String, data: Data) -> Int32 {
+        if demo { return errSecSuccess }
+        return SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    }
+
+    func delete(account: String) -> Int32 {
+        if demo { return errSecSuccess }
+        return SecItemDelete(query(account) as CFDictionary)
+    }
+}
+
+/// The settings' write queue: one serial `DispatchQueue`.
+private struct SerialSettingsWrites: SettingsWriteQueue {
+    let queue: DispatchQueue
+
+    func async(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
     }
 }

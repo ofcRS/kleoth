@@ -420,8 +420,11 @@ public final class RecordingController: ObservableObject {
     /// label, the popover, History) five times a minute for an identical value.
     public func refreshProviderStatus() async {
         // Detection spawns `claude`/`codex` and probes a local server; a demo
-        // launch shows finished meetings and needs none of it.
-        guard !DemoMode.isOn else { return }
+        // launch shows finished meetings and needs none of it. Nor do settings
+        // that can't be read: the pick and the keys are in them, and the
+        // status would name a provider the user may not use (the read that
+        // gets through refreshes it, `settingsReloaded`).
+        guard !DemoMode.isOn, Keychain.isAvailable else { return }
         let status = await AppConfig.providerStatus()
         // The Settings `.task` poll is cancelled on a page switch or when the
         // window closes — possibly mid-probe, and a cancelled probe reports
@@ -435,23 +438,18 @@ public final class RecordingController: ObservableObject {
     // MARK: - Init
 
     public init() {
-        self.settings = KleothCore.Settings.load()
-        self.credentials = Credentials.resolve()
-        // Overlay any user-edited values stored in the Keychain.
-        self.credentials = Self.mergeCredentialsFromKeychain(credentials)
-        self.settings = Self.mergeSettingsFromKeychain(settings)
-        // `-KleothSimulateFirstRun YES` reads both first-run facts as "not
-        // done" for this launch: the two Keychain reads below are skipped.
-        let simulatingFirstRun = Self.simulatesFirstRun
-        self.consentAcknowledged = !simulatingFirstRun
-            && Keychain.get(Keychain.Account.consentAcknowledged) == "true"
-        self.userName = Keychain.get(Keychain.Account.userName) ?? ""
-        // Onboard only a fresh install. An existing user who has already
-        // acknowledged consent has clearly been through the app before, so they
-        // must NEVER see the first-run flow even though they predate the
-        // `onboarding_completed` flag (which didn't exist when they installed).
-        self.needsOnboarding = simulatingFirstRun
-            || (Keychain.get(Keychain.Account.onboardingCompleted) != "true" && !consentAcknowledged)
+        // The overlay of the user's values from the Keychain — or, while the
+        // settings item is still being read (or can't be), config.json's with
+        // every automatic feature off (`AppConfig.settings()`). Never a
+        // Keychain read here: it runs off the main thread (`SettingsAccess`),
+        // and `settingsReloaded()` takes its result.
+        self.settings = AppConfig.settings()
+        self.credentials = AppConfig.credentials()
+        // Consent, the user's name and onboarding are decided only from
+        // settings that were read (`applyFirstRunFacts`): until then consent
+        // reads as not given for this launch, nothing is saved, and the
+        // welcome window does not open.
+        applyFirstRunFacts()
         loadRecentMeetings()
         startWatchingOutputDir()
         Task { await refreshProviderStatus() }
@@ -460,6 +458,222 @@ public final class RecordingController: ObservableObject {
         // Fetch the on-device transcription model in the background so a meeting
         // never waits on (or times out during) a ~600 MB first-run download.
         Task { await prewarmTranscriptionModel() }
+    }
+
+    /// Consent was acknowledged this launch while the settings could not be
+    /// read: it counts for this launch, and is saved once they can be
+    /// (`SettingsFirstRun.savesConsent`).
+    private var consentGivenWhileUnreadable = false
+    /// The first-run facts were decided from settings that were read: once
+    /// per launch, so a later reload never reopens the welcome window.
+    private var firstRunDecided = false
+
+    /// Decides consent, onboarding and the user's name from the stored
+    /// values — only once the settings item was read (`SettingsFirstRun`). A
+    /// read that failed decides nothing: an update's denied prompt never
+    /// opens the welcome window, and its Done never saves over the item.
+    /// `-KleothSimulateFirstRun YES` reads both facts as not done; its
+    /// welcome window waits for the read too, so the name it shows is the
+    /// stored one.
+    private func applyFirstRunFacts() {
+        guard !firstRunDecided,
+              let facts = SettingsFirstRun.decide(
+                  availability: Keychain.availability,
+                  storedConsent: Keychain.get(Keychain.Account.consentAcknowledged),
+                  storedOnboarding: Keychain.get(Keychain.Account.onboardingCompleted),
+                  simulating: Self.simulatesFirstRun,
+                  acknowledgedThisSession: consentGivenWhileUnreadable
+              )
+        else { return }
+        firstRunDecided = true
+        consentAcknowledged = facts.consentAcknowledged
+        userName = Keychain.get(Keychain.Account.userName) ?? ""
+        // Onboard only a fresh install. An existing user who has already
+        // acknowledged consent has clearly been through the app before, so they
+        // must NEVER see the first-run flow even though they predate the
+        // `onboarding_completed` flag (which didn't exist when they installed).
+        needsOnboarding = facts.needsOnboarding
+        if facts.savesConsent {
+            Keychain.set("true", Keychain.Account.consentAcknowledged)
+        }
+        consentGivenWhileUnreadable = false
+    }
+
+    /// The settings item was read (`SettingsReload`): at launch, or after a
+    /// read that failed. Everything this controller holds from the settings
+    /// is read again — the values, consent and onboarding, the meetings
+    /// folder and its list, the providers — and a meeting recorded while
+    /// they could not be read is brought into the meetings folder, finished
+    /// if a quit or crash cut it, and transcribed if auto-transcribe turns
+    /// out on (`bringHomeMeetingsRecordedWhileUnreadable`).
+    func settingsReloaded() {
+        let previousFolder = settings.outputDir.standardizedFileURL
+        refreshConfiguration()
+        applyFirstRunFacts()
+        // The refusals pinned meanwhile no longer hold.
+        meetingErrors = meetingErrors.filter { $0.value != Self.settingsUnreadableMessage }
+        if statusMessage == Self.settingsUnreadableMessage { statusMessage = "Idle" }
+        AppConfig.rememberOutputDir(settings.outputDir)
+        loadRecentMeetings()
+        if settings.outputDir.standardizedFileURL != previousFolder {
+            startWatchingOutputDir()
+        }
+        providerSettingsChanged()
+        // Before the launch work that waited for the read (its recovery pass
+        // then finds a moved leftover in the meetings folder).
+        bringHomeMeetingsRecordedWhileUnreadable()
+    }
+
+    // MARK: - Meetings recorded while the settings could not be read
+
+    /// UserDefaults: meeting folders (standardized paths) STARTED while the
+    /// settings could not be read, kept across launches until each is in the
+    /// meetings folder and handed on. Written at the start, so a quit or a
+    /// crash before the stop is covered too.
+    static let recordedWhileUnreadableKey = "dev.kleoth.settings.recordedWhileUnreadable"
+
+    /// A meeting recorded while the settings could not be read that could
+    /// not be moved into the meetings folder: the menu says where it is.
+    struct MeetingLeftOutside: Identifiable, Equatable {
+        let path: String
+        let reason: String
+        var id: String { path }
+        var name: String { (path as NSString).lastPathComponent }
+    }
+
+    @Published private(set) var meetingsLeftOutside: [MeetingLeftOutside] = []
+
+    private static var recordedWhileUnreadable: [String] {
+        UserDefaults.standard.stringArray(forKey: recordedWhileUnreadableKey) ?? []
+    }
+
+    private static func saveRecordedWhileUnreadable(_ paths: [String]) {
+        if paths.isEmpty {
+            UserDefaults.standard.removeObject(forKey: recordedWhileUnreadableKey)
+        } else {
+            UserDefaults.standard.set(paths, forKey: recordedWhileUnreadableKey)
+        }
+    }
+
+    /// A meeting started while the settings can't be read: it records into
+    /// the withheld settings' folder, which may not be the user's.
+    private static func noteRecordedWhileUnreadable(_ dir: URL) {
+        guard !DemoMode.isOn else { return }
+        let path = dir.standardizedFileURL.path
+        var paths = recordedWhileUnreadable
+        guard !paths.contains(path) else { return }
+        paths.append(path)
+        saveRecordedWhileUnreadable(paths)
+    }
+
+    /// "Dismiss" on a meeting left outside: Kleoth stops looking after it
+    /// (the folder stays where it is).
+    func dismissMeetingLeftOutside(_ meeting: MeetingLeftOutside) {
+        meetingsLeftOutside.removeAll { $0.path == meeting.path }
+        Self.saveRecordedWhileUnreadable(Self.recordedWhileUnreadable.filter { $0 != meeting.path })
+    }
+
+    /// Brings every meeting recorded while the settings could not be read
+    /// into the meetings folder the settings name (`SettingsRelocation`): one
+    /// rename each, never over anything, never a copy. A meeting still
+    /// recording or being saved waits for its stop; one that can't be moved
+    /// (a folder of that name already there, another disk) stays where it is
+    /// and the menu says where (`meetingsLeftOutside`). One in the folder is
+    /// then finished if a quit or crash cut it (the recovery pass, which
+    /// hands it on as a stop would) or, with auto-transcribe on, transcribed.
+    private func bringHomeMeetingsRecordedWhileUnreadable() {
+        guard Keychain.isAvailable, !DemoMode.isOn else { return }
+        let entries = Self.recordedWhileUnreadable
+        guard !entries.isEmpty else {
+            meetingsLeftOutside = []
+            return
+        }
+        let home = settings.outputDir.standardizedFileURL.path
+        var busy = Set(stopsInFlight.keys).union(processingPaths).union(recoveringFolders)
+        if let active = activeRecordingDir { busy.insert(active.standardizedFileURL.path) }
+        var keep: [String] = []
+        var left: [MeetingLeftOutside] = []
+        var arrived: [URL] = []
+        for path in entries {
+            let name = (path as NSString).lastPathComponent
+            let plan = SettingsRelocation.plan(folder: path, home: home, busy: busy) {
+                FileManager.default.fileExists(atPath: $0)
+            }
+            switch plan {
+            case .gone:
+                log.notice("recorded while unreadable: \(name, privacy: .public) is gone; forgotten")
+            case .wait:
+                keep.append(path)
+            case .home:
+                arrived.append(URL(fileURLWithPath: path, isDirectory: true))
+            case .move(let destination):
+                switch SettingsRelocation.move(path, to: destination) {
+                case .moved(let target):
+                    log.notice("recorded while unreadable: \(name, privacy: .public) moved into the meetings folder")
+                    rekeyMeetingNotes(from: path, to: target)
+                    arrived.append(URL(fileURLWithPath: target, isDirectory: true))
+                case .nameTaken:
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, the name is taken")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(
+                        path: path, reason: "Your meetings folder already has a folder with this name."))
+                case .otherVolume:
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, another disk")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(
+                        path: path, reason: "Your meetings folder is on another disk. Move it there in Finder."))
+                case .failed(let code):
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, errno \(code, privacy: .public)")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(path: path, reason: "It could not be moved (error \(code))."))
+                }
+            }
+        }
+        Self.saveRecordedWhileUnreadable(keep)
+        meetingsLeftOutside = left
+        guard !arrived.isEmpty else { return }
+        loadRecentMeetings()
+        Task { [weak self] in
+            for dir in arrived { await self?.handOnArrived(dir) }
+        }
+    }
+
+    /// A meeting's in-memory notes follow its folder.
+    private func rekeyMeetingNotes(from old: String, to new: String) {
+        if let error = meetingErrors.removeValue(forKey: old) { meetingErrors[new] = error }
+        if let note = laneNotes.removeValue(forKey: old) { laneNotes[new] = note }
+    }
+
+    /// A meeting recorded while unreadable, now in the meetings folder: a
+    /// quit's or crash's leftover goes through the recovery pass (which
+    /// hands it on once, as its stop would have); a saved one is transcribed
+    /// if auto-transcribe is on (it was withheld as off when it stopped).
+    private func handOnArrived(_ dir: URL) async {
+        let leftover = await Task.detached(priority: .utility) { UnfinishedMeetingRecovery.isCandidate(dir) }.value
+        if leftover {
+            await recoverUnfinishedMeeting(dir)
+            return
+        }
+        guard settings.autoTranscribe, !isProcessingMeeting(dir),
+              let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }),
+              !meeting.isProcessed else { return }
+        log.notice("recorded while unreadable: \(dir.lastPathComponent, privacy: .public) queued for transcription (auto-transcribe)")
+        await transcribeSaved(meeting)
+    }
+
+    /// The line a meeting action shows while the settings can't be read.
+    static let settingsUnreadableMessage =
+        "Kleoth can't read its settings yet. Choose Allow Access in the Kleoth menu, then try again."
+
+    /// While the settings can't be read, nothing that depends on them runs
+    /// (design §B): a transcript in the wrong language, a summary from a
+    /// provider the user never picked, "You" for their name, a missed cover
+    /// or after-meeting action. The action says why, on the meeting (memory
+    /// only, cleared by the next attempt), and nothing is written.
+    private func refusedUntilSettingsReadable(_ dir: URL?) -> Bool {
+        guard !Keychain.isAvailable else { return false }
+        reportMeetingError(Self.settingsUnreadableMessage, in: dir)
+        return true
     }
 
     /// Whether this launch was started with `-KleothSimulateFirstRun YES`
@@ -707,6 +921,7 @@ public final class RecordingController: ObservableObject {
     public func summarize(_ meeting: RecentMeeting) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return }
 
         let summarizer: Summarizer
         let selection: ProviderFactory.Selection
@@ -799,8 +1014,17 @@ public final class RecordingController: ObservableObject {
     // MARK: - Consent
 
     /// Records the user's acknowledgement that everyone consents to recording.
+    ///
+    /// While the settings can't be read it counts for this launch only — a
+    /// meeting can always be recorded, after the "Before you record" notice —
+    /// and is saved once they can be (`applyFirstRunFacts`). Nothing is
+    /// written meanwhile.
     public func acknowledgeConsent() {
         consentAcknowledged = true
+        guard Keychain.isAvailable else {
+            consentGivenWhileUnreadable = true
+            return
+        }
         Keychain.set("true", Keychain.Account.consentAcknowledged)
     }
 
@@ -809,17 +1033,20 @@ public final class RecordingController: ObservableObject {
     /// Persists the user's display name (trimmed) and updates in-memory state, so
     /// the next recording labels their own voice (`speaker_0`) with it. An empty
     /// name is stored as empty and falls back to "You" at speaker-map time.
+    /// Refused (nothing changes) while the settings can't be read.
     public func updateUserName(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        Keychain.set(trimmed, Keychain.Account.userName)
+        guard Keychain.set(trimmed, Keychain.Account.userName) else { return }
         userName = trimmed
     }
 
     /// Marks first-run onboarding as finished, so the welcome window never
     /// auto-opens again. Idempotent — safe to call from both the explicit "Done"
     /// path and the window's `onDisappear` (closing mid-flow counts as done).
+    /// Refused while the settings can't be read: the window then never saved
+    /// anything, and the read that gets through decides afresh.
     public func completeOnboarding() {
-        Keychain.set("true", Keychain.Account.onboardingCompleted)
+        guard Keychain.set("true", Keychain.Account.onboardingCompleted) else { return }
         needsOnboarding = false
     }
 
@@ -849,10 +1076,12 @@ public final class RecordingController: ObservableObject {
 
     // MARK: - Settings / credentials refresh
 
-    /// Re-reads credentials and settings (e.g. after the user edits them).
+    /// Re-reads credentials and settings: the user's once the settings item
+    /// was read, the withheld ones until then (`AppConfig`). Called by
+    /// `settingsReloaded()` when the read gets through.
     public func refreshConfiguration() {
-        credentials = Self.mergeCredentialsFromKeychain(Credentials.resolve())
-        settings = Self.mergeSettingsFromKeychain(KleothCore.Settings.load())
+        credentials = AppConfig.credentials()
+        settings = AppConfig.settings()
     }
 
     /// Whether an ElevenLabs key is configured — gates the SOTA "Fully transcribe".
@@ -860,23 +1089,26 @@ public final class RecordingController: ObservableObject {
         !(credentials.elevenLabsKey ?? "").isEmpty
     }
 
+    // Every `update…` below writes first and changes memory only when the
+    // write went through: while the settings item can't be read, every write
+    // is refused (`Keychain`), and the app keeps showing what is stored.
+
     /// Persists the ElevenLabs API key and updates the in-memory credentials.
     public func updateElevenLabsKey(_ key: String) {
-        Keychain.set(key, Keychain.Account.elevenLabsKey)
+        guard Keychain.set(key, Keychain.Account.elevenLabsKey) else { return }
         credentials.elevenLabsKey = key.isEmpty ? nil : key
     }
 
     /// Persists the OpenRouter API key and updates the in-memory credentials.
     public func updateOpenRouterKey(_ key: String) {
-        Keychain.set(key, Keychain.Account.openRouterKey)
+        guard Keychain.set(key, Keychain.Account.openRouterKey) else { return }
         credentials.openRouterKey = key.isEmpty ? nil : key
         providerSettingsChanged()
     }
 
     /// Persists the default model and updates the in-memory settings.
     public func updateDefaultModel(_ model: String) {
-        guard !model.isEmpty else { return }
-        Keychain.set(model, Keychain.Account.defaultModel)
+        guard !model.isEmpty, Keychain.set(model, Keychain.Account.defaultModel) else { return }
         settings.defaultModel = model
     }
 
@@ -890,7 +1122,7 @@ public final class RecordingController: ObservableObject {
     /// forever. `AIProvider.parse` already maps `"auto"` → nil on the way in.
     public func updateAIProvider(_ raw: String) {
         let pick = AIProvider.parse(raw)
-        Keychain.set(pick?.rawValue ?? "auto", Keychain.Account.aiProvider)
+        guard Keychain.set(pick?.rawValue ?? "auto", Keychain.Account.aiProvider) else { return }
         settings.providerSettings.pick = pick
         providerSettingsChanged()
     }
@@ -899,22 +1131,30 @@ public final class RecordingController: ObservableObject {
     /// unparseable falls back to `ProviderSettings.defaultLocalServerURL`).
     public func updateLocalServerURL(_ raw: String) {
         let url = ProviderSettings.normalizeServerURL(raw) ?? ProviderSettings.defaultLocalServerURL
-        Keychain.set(url.absoluteString, Keychain.Account.localServerURL)
+        guard Keychain.set(url.absoluteString, Keychain.Account.localServerURL) else { return }
         settings.providerSettings.localServerURL = url
         providerSettingsChanged()
     }
 
     /// Persists the local server's optional bearer token.
     public func updateLocalServerKey(_ key: String) {
-        Keychain.set(key, Keychain.Account.localServerKey)
+        guard Keychain.set(key, Keychain.Account.localServerKey) else { return }
         settings.providerSettings.localServerKey = key.isEmpty ? nil : key
         providerSettingsChanged()
     }
 
     /// Persists the model for `task` on `provider` (empty = the provider's default).
+    ///
+    /// Merged into the map the item holds NOW (`Keychain.update`), never a
+    /// copy held in memory: one model changes, every other stays as stored.
+    /// With nothing stored, the base is config.json's map, as before.
     public func updateProviderModel(_ model: String, for task: AIProvider.Task, on provider: AIProvider) {
-        settings.providerSettings = settings.providerSettings.settingModel(model, for: task, on: provider)
-        Keychain.set(settings.providerSettings.modelsJSON, Keychain.Account.aiModels)
+        let nothingStored = KleothCore.Settings.load().providerSettings.models
+        guard let merged = Keychain.update(Keychain.Account.aiModels, { stored in
+            ProviderSettings.modelsJSON(stored: stored, nothingStored: nothingStored,
+                                        settingModel: model, for: task, on: provider)
+        }) else { return }
+        settings.providerSettings.models = ProviderSettings.parseModels(merged)
         providerSettingsChanged()
     }
 
@@ -942,7 +1182,7 @@ public final class RecordingController: ObservableObject {
     /// an empty value and surfaced as `nil` to the engine).
     public func updateTranscriptionLanguage(_ code: String) {
         let normalized = Self.normalizedTranscriptionLanguage(code)
-        Keychain.set(normalized ?? "", Keychain.Account.transcriptionLanguage)
+        guard Keychain.set(normalized ?? "", Keychain.Account.transcriptionLanguage) else { return }
         settings.transcriptionLanguage = normalized
     }
 
@@ -950,7 +1190,7 @@ public final class RecordingController: ObservableObject {
     /// updates the in-memory settings. Off by default: stopped recordings wait
     /// as "Untranscribed" until the user picks an engine.
     public func updateAutoTranscribe(_ enabled: Bool) {
-        Keychain.set(enabled ? "true" : "false", Keychain.Account.autoTranscribe)
+        guard Keychain.set(enabled ? "true" : "false", Keychain.Account.autoTranscribe) else { return }
         settings.autoTranscribe = enabled
     }
 
@@ -959,8 +1199,8 @@ public final class RecordingController: ObservableObject {
     /// back on). Turning it on creates `context/me.md` from its template once
     /// (never overwritten, never on a demo launch).
     public func updatePersonalContext(_ enabled: Bool) {
-        guard !DemoMode.isOn else { return }
-        Keychain.set(enabled ? "true" : "false", Keychain.Account.personalContext)
+        guard !DemoMode.isOn,
+              Keychain.set(enabled ? "true" : "false", Keychain.Account.personalContext) else { return }
         settings.personalContext = enabled
         if enabled { _ = try? PersonalContextFiles(outputDir: settings.outputDir).createProfileIfMissing() }
     }
@@ -975,8 +1215,10 @@ public final class RecordingController: ObservableObject {
     /// deleted key would let a `config.json` engine back in (the
     /// `updateAIProvider` lesson).
     public func updateCoverEngine(_ engine: CoverEngine?) {
+        var next = settings.coverSettings
+        next.engine = engine
+        guard Keychain.set(next.engineStorageValue, Keychain.Account.coverEngine) else { return }
         settings.coverSettings.engine = engine
-        Keychain.set(settings.coverSettings.engineStorageValue, Keychain.Account.coverEngine)
         // Off cancels every queued and running cover (§3.2) BEFORE the views
         // learn it is Off, so none of them shows Off while a job still runs.
         if engine == nil { CoverController.shared?.cancelAll() }
@@ -985,23 +1227,30 @@ public final class RecordingController: ObservableObject {
 
     /// Persists whether a cover is drawn right after each summary is saved.
     public func updateCoverAutomatic(_ enabled: Bool) {
-        Keychain.set(enabled ? "true" : "false", Keychain.Account.coverAutomatic)
+        guard Keychain.set(enabled ? "true" : "false", Keychain.Account.coverAutomatic) else { return }
         settings.coverSettings.automatic = enabled
         CoverController.shared?.settingsChanged()
     }
 
     /// Persists the cover style (nil = Automatic, stored as `"auto"`).
     public func updateCoverStyle(_ style: CoverStyle?) {
+        var next = settings.coverSettings
+        next.style = style
+        guard Keychain.set(next.styleStorageValue, Keychain.Account.coverStyle) else { return }
         settings.coverSettings.style = style
-        Keychain.set(settings.coverSettings.styleStorageValue, Keychain.Account.coverStyle)
         CoverController.shared?.settingsChanged()
     }
 
-    /// Persists the image model for `engine` (empty = the engine's default).
+    /// Persists the image model for `engine` (empty = the engine's default),
+    /// merged into the map the item holds now (`updateProviderModel`'s rule).
     public func updateCoverModel(_ model: String, for engine: CoverEngine) {
-        settings.coverSettings = settings.coverSettings.settingModel(model, for: engine)
+        let nothingStored = KleothCore.Settings.load().coverSettings.models
         // "{}" when empty: a non-empty write keeps the key.
-        Keychain.set(settings.coverSettings.modelsJSON, Keychain.Account.coverModels)
+        guard let merged = Keychain.update(Keychain.Account.coverModels, { stored in
+            CoverSettings.modelsJSON(stored: stored, nothingStored: nothingStored,
+                                     settingModel: model, for: engine)
+        }) else { return }
+        settings.coverSettings.models = CoverSettings.parseModels(merged)
         CoverController.shared?.settingsChanged()
     }
 
@@ -1019,8 +1268,9 @@ public final class RecordingController: ObservableObject {
         guard !trimmed.isEmpty else { return }
         let expanded = (trimmed as NSString).expandingTildeInPath
         let url = URL(fileURLWithPath: expanded, isDirectory: true)
-        Keychain.set(url.path, Keychain.Account.outputDir)
+        guard Keychain.set(url.path, Keychain.Account.outputDir) else { return }
         settings.outputDir = url
+        AppConfig.rememberOutputDir(url)
         loadRecentMeetings()
         // The screen-recordings folder lives under the output dir, so the
         // Recordings list is now looking at the wrong place
@@ -1084,6 +1334,9 @@ public final class RecordingController: ObservableObject {
             // feature on (live-check design §3.2). Freed by the recorder's stop.
             recorder.liveTailSeconds = current.liveCheck.enabled ? current.liveCheck.tailSeconds : nil
             try recorder.start(outputDir: dir)
+            // Its folder is the withheld settings' (maybe not the user's):
+            // brought home once they are read.
+            if !Keychain.isAvailable { Self.noteRecordedWhileUnreadable(dir) }
             let since = Date()
             recorderBox = recorder
             activeRecordingDir = dir
@@ -1273,7 +1526,11 @@ public final class RecordingController: ObservableObject {
 
         // Saved. No `await` from here to the guard below, so `transcribing` is
         // the same `auto_transcribe` the guard reads.
-        let handsOffNow = settings.autoTranscribe && !finishedLater && !isTerminating
+        // A meeting started while the settings could not be read is handed
+        // on by `bringHomeMeetingsRecordedWhileUnreadable`, once it is in the
+        // user's meetings folder (the read may have landed while it recorded).
+        let recordedWhileUnreadable = Self.recordedWhileUnreadable.contains(stopKey)
+        let handsOffNow = settings.autoTranscribe && !finishedLater && !isTerminating && !recordedWhileUnreadable
         notifyCapture(.saved(
             directory: dir,
             seconds: stoppedAt.timeIntervalSince(startedAt),
@@ -1296,6 +1553,13 @@ public final class RecordingController: ObservableObject {
         // reads this meta.json back).
         guard handsOffNow else {
             unmarkProcessing(dir)
+            // Settings that can't be read withhold auto-transcribe (as off):
+            // the meeting waits for the read, which brings it home and
+            // transcribes it if the user's setting is on. Read while it
+            // recorded: now, on a later turn (after this stop has ended).
+            if recordedWhileUnreadable, Keychain.isAvailable, !isTerminating {
+                Task { [weak self] in self?.bringHomeMeetingsRecordedWhileUnreadable() }
+            }
             // Only claim the status line if a newer recording doesn't own it.
             if statusMessage == "Finalizing recording…" {
                 statusMessage = finishedLater ? Self.audioFinishedLaterMessage : "Recording saved."
@@ -1558,6 +1822,8 @@ public final class RecordingController: ObservableObject {
     /// Transcribes (and optionally summarizes) an existing audio file the user
     /// selected, reusing the same background pipeline as live recordings.
     public func transcribeExistingFile(_ url: URL) async {
+        // No folder yet: the refusal shows in the popover only.
+        guard !refusedUntilSettingsReadable(nil) else { return }
         let title = url.deletingPathExtension().lastPathComponent
         // Create the meeting folder up front (the pipeline would otherwise derive
         // one mid-run) so the import is marked + queued like any recording. The
@@ -2044,6 +2310,8 @@ public final class RecordingController: ObservableObject {
     /// and re-summarizes when an OpenRouter key is configured. Queued behind any
     /// in-flight pipeline work; the meeting's row spins while it waits and runs.
     public func fullyTranscribe(_ meeting: RecentMeeting) async {
+        // Before the key check: config.json's key alone is not the user's pick.
+        guard !refusedUntilSettingsReadable(meeting.directory) else { return }
         guard let elevenKey = credentials.elevenLabsKey, !elevenKey.isEmpty else {
             statusMessage = "Add an ElevenLabs API key in Settings to fully transcribe."
             return
@@ -2262,6 +2530,7 @@ public final class RecordingController: ObservableObject {
     public func transcribeOnDevice(_ meeting: RecentMeeting) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return }
         // A quit's or a crash's leftover: its lanes finished first.
         guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
         guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir) else { return }
@@ -2461,6 +2730,7 @@ public final class RecordingController: ObservableObject {
     public func transcribeSaved(_ meeting: RecentMeeting) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return }
         // A quit's or a crash's leftover: its lanes finished first.
         guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
         guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir),
@@ -3293,16 +3563,6 @@ public final class RecordingController: ObservableObject {
         let fm = FileManager.default
         return fm.fileExists(atPath: dir.appendingPathComponent("meeting.m4a").path)
             || fm.fileExists(atPath: dir.appendingPathComponent("combined.m4a").path)
-    }
-
-    // The Keychain overlay lives in `AppConfig` so `DictationController` can read
-    // the same merged configuration without depending on this class.
-    private static func mergeCredentialsFromKeychain(_ base: Credentials) -> Credentials {
-        AppConfig.mergeCredentialsFromKeychain(base)
-    }
-
-    private static func mergeSettingsFromKeychain(_ base: KleothCore.Settings) -> KleothCore.Settings {
-        AppConfig.mergeSettingsFromKeychain(base)
     }
 
     private static func isoDate() -> String {

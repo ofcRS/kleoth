@@ -10,6 +10,8 @@ struct SettingsAIProviderSection: View {
     @Binding var aiProvider: String
     @Binding var localServerURL: String
     @Binding var localServerKey: String
+    /// Tells the window a field was saved on Return (its close-time baseline).
+    var submitted: (SettingsFormValues.Field) -> Void = { _ in }
 
     private var status: ProviderStatus? { controller.providerStatus }
 
@@ -48,11 +50,17 @@ struct SettingsAIProviderSection: View {
 
             if showsServerFields {
                 TextField("Server URL", text: $localServerURL, prompt: Text(ProviderSettings.defaultLocalServerURL.absoluteString))
-                    .onSubmit { controller.updateLocalServerURL(localServerURL) }
+                    .onSubmit {
+                        controller.updateLocalServerURL(localServerURL)
+                        submitted(.localServerURL)
+                    }
                 // Never displayed and never logged: the token only ever goes to
                 // the Keychain and out as the server's `Authorization` header.
                 SecureField("Server key (optional)", text: $localServerKey)
-                    .onSubmit { controller.updateLocalServerKey(localServerKey) }
+                    .onSubmit {
+                        controller.updateLocalServerKey(localServerKey)
+                        submitted(.localServerKey)
+                    }
             }
 
             ForEach(AIProvider.allCases) { provider in

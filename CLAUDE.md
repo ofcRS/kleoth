@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1235 + 20 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1361 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -63,7 +63,10 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 **Root package** (macOS 13, dep: swift-argument-parser)
 - `KleothCore`: Models, `HTTPTransport` seam, `Transcription/` (`Transcriber` protocol, `ScribeClient`,
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
-  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain), `Pipeline/`,
+  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain,
+  `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
+  item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
+  meeting home; `SettingsFormValues`), `Pipeline/`,
   `Dictation/` (chord machine, polisher, log store, `PillGeometry`, `PolishGate`,
   `DictationTranscription` = Scribe budget + retry policy, `DictationAudioStore` = kept clips,
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
@@ -112,7 +115,9 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
   `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection` =
-  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay), `Covers/CoverController`,
+  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay),
+  `Keychain` (the `SecItem*` adapter under `SettingsStore`, writes on a serial queue), `SettingsAccess` (the item's read off
+  main, installed in `finish`, retries, `whenAvailable`) + `SettingsReload` (the one reload path), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `SettingsAfterMeetingSection`, `PromptTurnOnSheet`, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
@@ -206,8 +211,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`
   edited in place (first version kept once as `<file>.kleoth-backup`, 0600; non-JSON refused untouched).
 - Config: `~/.config/kleoth/config.json` (CLI) and ONE consolidated Keychain item (service `dev.kleoth`,
-  account `settings`, JSON) read once per launch — click **Always Allow** on the prompt.
+  account `settings`, JSON) read once per launch, off the main thread — click **Always Allow** on the prompt.
   UserDefaults: `dev.kleoth.dictation.pillPlacement`, `dev.kleoth.settings.page`,
+  `dev.kleoth.settings.lastOutputDir` (the meetings folder of the last read that got through: where a meeting goes
+  while the item can't be read), `dev.kleoth.settings.recordedWhileUnreadable` (meeting folders started while it
+  couldn't be read: moved home after the read, or shown in the popover),
   `dev.kleoth.screenRecording.permissionRequestedAt`, `dev.kleoth.meetingAudioRepair` (folder → pass/pending/failed); Sparkle's own `SU*` keys (`SULastCheckTime`,
   `SUEnableAutomaticChecks` once toggled, `SUSkippedVersion`), downloads in `~/Library/Caches/dev.kleoth.app/org.sparkle-project.Sparkle`.
 - Sparkle EdDSA private key: this Mac's login Keychain only (service `https://sparkle-project.org`, account
@@ -498,10 +506,27 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`interrupted` = pending, `attempts` > 0, no `nextAttemptAt`, decided in the engine before counting); a start in
   those cases is looked up by its exact `Kleoth meeting: <shareable title> …` title. Run order notes → reminders →
   webhook → agent → prompt → command.
+- **Settings item unreadable (2026-12-09, `fix/settings-unavailable`, design
+  `docs/plans/2026-12-09-settings-unavailable.md`):** a failed read is UNAVAILABLE, never "no value"
+  (`SettingsReadOutcome`: only -25300 is missing); every write (set, delete, `update`) goes through one gated path
+  and is refused until a read got through (`SettingsStore`, KleothCore, tested over a fake Keychain; writes on a
+  serial queue off main). The read runs off main (`SettingsAccess`, started in `KleothMain`) and installs NOTHING:
+  `finish` installs it on main right before `SettingsReload`. Until then the app runs on config.json with every
+  automatic feature off and the last-seen folder (else the one folder 0.8.0's marks name), decides no
+  consent/onboarding, and Settings shows the state, not a form. Recording stays possible (consent for the launch,
+  saved later); a meeting started meanwhile is moved home after the read (one `RENAME_EXCL` rename, never over
+  anything) and recovered or transcribed. Retries: Allow Access; wake/unlock and activation ≥ 30 s apart except
+  after Deny (-128: the button only); never for -26275. The first-run item is ADDED only (a duplicate is read
+  again). Settings writes only changed fields (a submitted field is its own baseline); model maps merge.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
 ## Gotchas
+- Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
+  first read after EVERY update prompts. Deny, Cancel, sleep or no UI (-128, -60008, -25308, -25293; a reader of
+  another cdhash with no UI got -25293 here) must read as unavailable, never empty: an empty read once opened
+  onboarding and Settings' close wrote defaults over the user's keys. Never add a Keychain read that bypasses
+  `Keychain.isAvailable`, and never read it on main. Probe only with a throwaway service, never `dev.kleoth`.
 - `AppDelegate` → `@MainActor` controllers: use `MainActor.assumeIsolated`, never a `Task` hop
   (`applicationWillTerminate` may exit first).
 - Any AVFoundation call that can raise (`installTap`, `connect`) goes through `catchingObjCExceptions`;
@@ -783,5 +808,13 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Not yet: anything by eye, a real `claude mcp add`, real Claude Desktop/Cursor configs, a real provider answer,
   `t3 thread start|send` without `--wait` on a real host. The owner's launchd send script still runs: switch-over
   steps in design §11 (the owner's to do).
+- 0.8.1 (`fix/settings-unavailable`, 2026-12-09): an unreadable settings item is unavailable, never empty; writes
+  refused until read; the read off main; Settings/popover say so with Allow Access; one reload path. Verified: core
+  tests red first (31 tests, 42 issues on the old behaviour), both builds, capture tests, a throwaway-item probe
+  (-25293). Review round (design §9, same day): `SettingsStore` in core (red first: 19 of 38 tests, 51 issues),
+  state installed in `finish`, add-only migration, writes off main (probe: an update needs no authorization),
+  meetings moved home, no retry after Deny or for -26275; re-review: a refused write is never counted as written,
+  says "Your last change wasn't saved" with Try Again, and gets one more try at quit. Not yet: anything by eye, a real Deny then Allow after an
+  update, a meeting moved home in the app (design §6, §8).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

@@ -72,6 +72,8 @@ struct SettingsDictationSection: View {
                     }
                 }
                 .onChange(of: dictationModel) { _, newValue in
+                    // Only a pick: the window's load sets the field too.
+                    guard newValue != dictation.dictationModel else { return }
                     dictation.setDictationModel(newValue)
                 }
             } else {

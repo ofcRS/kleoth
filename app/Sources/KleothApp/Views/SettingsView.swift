@@ -143,18 +143,52 @@ struct SettingsView: View {
         Binding(get: { page }, set: { pageId = ($0 ?? .overview).rawValue })
     }
 
+    /// Whether the settings item could be read. Until it can, the window shows
+    /// why and how to allow it (`SettingsUnavailableView`) instead of a form
+    /// of defaults that would look like the user's.
+    @ObservedObject private var access = SettingsAccess.shared
+    /// The free-text fields as `loadFromController()` filled them from the
+    /// user's settings: `commitAll()` writes only the ones changed since
+    /// (`SettingsFormValues.changedFields`), and nothing when this is nil —
+    /// the window never showed the user's values.
+    @State private var loadedValues: SettingsFormValues?
+
+    private var formValues: SettingsFormValues {
+        SettingsFormValues(
+            elevenLabsKey: elevenLabsKey,
+            openRouterKey: openRouterKey,
+            outputDir: outputDirPath,
+            defaultModel: selectedModel,
+            localServerURL: localServerURL,
+            localServerKey: localServerKey,
+            dictationModel: dictationModel
+        )
+    }
+
     var body: some View {
         // A flat two-column layout — deliberately NOT a `NavigationSplitView`.
         // On macOS 26 a split view inside the Settings scene renders its sidebar
         // as a floating glass card under an empty toolbar band with a sidebar
         // toggle nobody needs (rejected on sight, 2026-09-20). System Settings
         // itself is a plain vibrant list beside a grouped form; so is this.
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            detail(for: page)
+        Group {
+            if access.isAvailable {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    VStack(spacing: 0) {
+                        // A write the Keychain refused: said above every page.
+                        SettingsWriteFailureNotice(access: access)
+                            .padding([.horizontal, .top], KleothMetrics.spacingL)
+                        detail(for: page)
+                    }
+                }
+                .navigationTitle(page.title)
+            } else {
+                SettingsUnavailableView(access: access)
+                    .navigationTitle("Settings")
+            }
         }
-        .navigationTitle(page.title)
         .frame(width: 780, height: 560)
         .onAppear {
             loadFromController()
@@ -168,6 +202,13 @@ struct SettingsView: View {
         .onDisappear {
             commitAll()
             AppActivation.shared.windowClosed()
+        }
+        // The read got through while the window was open: every controller
+        // reloaded first (`SettingsReload`), so the form fills from theirs.
+        .onChange(of: access.isAvailable) { _, available in
+            guard available else { return }
+            loadFromController()
+            Task { await refreshUsage() }
         }
         // Refresh the model catalog from the live feed (fail-soft; never throws).
         .task { await refreshModels() }
@@ -329,7 +370,8 @@ struct SettingsView: View {
             SettingsAIProviderSection(
                 aiProvider: $aiProvider,
                 localServerURL: $localServerURL,
-                localServerKey: $localServerKey
+                localServerKey: $localServerKey,
+                submitted: markSubmitted
             )
             .id(SettingsAnchor.summaries)
             credentialsSection
@@ -387,9 +429,15 @@ struct SettingsView: View {
     private var credentialsSection: some View {
         Section {
             SecureField("ElevenLabs API key", text: $elevenLabsKey)
-                .onSubmit { controller.updateElevenLabsKey(elevenLabsKey) }
+                .onSubmit {
+                    controller.updateElevenLabsKey(elevenLabsKey)
+                    markSubmitted(.elevenLabsKey)
+                }
             SecureField("OpenRouter API key (optional)", text: $openRouterKey)
-                .onSubmit { controller.updateOpenRouterKey(openRouterKey) }
+                .onSubmit {
+                    controller.updateOpenRouterKey(openRouterKey)
+                    markSubmitted(.openRouterKey)
+                }
             LabeledContent("Get a key") {
                 HStack(spacing: KleothMetrics.spacingM) {
                     if let url = URL(string: "https://elevenlabs.io/app/settings/api-keys") {
@@ -412,7 +460,10 @@ struct SettingsView: View {
             HStack(spacing: KleothMetrics.spacingS) {
                 TextField("Output folder", text: $outputDirPath)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit { controller.updateOutputDir(outputDirPath) }
+                    .onSubmit {
+                        controller.updateOutputDir(outputDirPath)
+                        markSubmitted(.outputDir)
+                    }
                 Button("Choose…") { chooseFolder() }
             }
         } header: {
@@ -467,12 +518,17 @@ struct SettingsView: View {
                     Text(lang.label).tag(lang.code)
                 }
             }
+            // Each picker writes only a value the controller doesn't hold
+            // already: `loadFromController()` setting the field fires this too.
             .onChange(of: transcriptionLanguage) { _, newValue in
+                guard RecordingController.normalizedTranscriptionLanguage(newValue)
+                    != controller.settings.transcriptionLanguage else { return }
                 controller.updateTranscriptionLanguage(newValue)
             }
 
             Toggle("Transcribe automatically after recording", isOn: $autoTranscribe)
                 .onChange(of: autoTranscribe) { _, newValue in
+                    guard newValue != controller.settings.autoTranscribe else { return }
                     controller.updateAutoTranscribe(newValue)
                 }
         } header: {
@@ -514,6 +570,7 @@ struct SettingsView: View {
                     }
                 }
                 .onChange(of: selectedModel) { _, newValue in
+                    guard newValue != controller.settings.defaultModel else { return }
                     controller.updateDefaultModel(newValue)
                 }
             } else {
@@ -692,6 +749,8 @@ struct SettingsView: View {
     /// failing (offline, revoked key) doesn't hide the other; errors surface as
     /// a quiet caption. Keys go only into request headers and are never logged.
     private func refreshUsage() async {
+        // The keys are the user's only once the settings were read.
+        guard access.isAvailable else { return }
         // The covers tally is local, cheap and synchronous (one small
         // `cover.json` read per meeting), so it runs ahead of the key guard.
         // Its row still shows only beside the provider rows: covers cost money
@@ -776,7 +835,9 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: inputDeviceId) { _, newValue in
-                dictation.setInputDevice(newValue.isEmpty ? nil : newValue)
+                let pick = newValue.isEmpty ? nil : newValue
+                guard pick != dictation.inputDeviceId else { return }
+                dictation.setInputDevice(pick)
             }
             // Devices come and go (a headset connecting) and CoreAudio posts
             // nothing SwiftUI can observe, so poll gently while the window is
@@ -977,6 +1038,12 @@ struct SettingsView: View {
     // MARK: - Loading / committing
 
     private func loadFromController() {
+        // Nothing to show of the user's until the settings were read (the
+        // window shows why), and so nothing `commitAll()` may write back.
+        guard access.isAvailable else {
+            loadedValues = nil
+            return
+        }
         elevenLabsKey = controller.credentials.elevenLabsKey ?? ""
         openRouterKey = controller.credentials.openRouterKey ?? ""
         outputDirPath = controller.settings.outputDir.path
@@ -1028,6 +1095,8 @@ struct SettingsView: View {
             from: ModelCatalog.curatedFallback,
             keepingAll: [selectedModel, dictationModel]
         )
+        // What the window shows now is the user's: the baseline of `commitAll()`.
+        loadedValues = formValues
     }
 
     /// Whether a stored slug must be rewritten: its provider prefix 404s under
@@ -1042,16 +1111,24 @@ struct SettingsView: View {
         blockedProviderPrefixes.contains { slug.hasPrefix($0) }
     }
 
+    /// Writes what the user changed and did not submit: only the fields that
+    /// differ from what `loadFromController()` showed (design
+    /// 2026-12-09-settings-unavailable §E). A field nobody touched is never
+    /// written back — a value held in memory (config.json's key, an empty
+    /// field) never replaces what the item stores — and a window that never
+    /// showed the user's values (they could not be read) writes nothing at all.
     private func commitAll() {
-        controller.updateElevenLabsKey(elevenLabsKey)
-        controller.updateOpenRouterKey(openRouterKey)
-        controller.updateOutputDir(outputDirPath)
-        controller.updateDefaultModel(selectedModel)
+        guard let loadedValues else { return }
+        let changed = Set(SettingsFormValues.changedFields(loaded: loadedValues, current: formValues))
+        if changed.contains(.elevenLabsKey) { controller.updateElevenLabsKey(elevenLabsKey) }
+        if changed.contains(.openRouterKey) { controller.updateOpenRouterKey(openRouterKey) }
+        if changed.contains(.outputDir) { controller.updateOutputDir(outputDirPath) }
+        if changed.contains(.defaultModel) { controller.updateDefaultModel(selectedModel) }
         // The provider picker and the model pickers commit when they are
         // operated; the free-text fields only commit on Return, so an
         // unsubmitted edit lands here.
-        controller.updateLocalServerURL(localServerURL)
-        controller.updateLocalServerKey(localServerKey)
+        if changed.contains(.localServerURL) { controller.updateLocalServerURL(localServerURL) }
+        if changed.contains(.localServerKey) { controller.updateLocalServerKey(localServerKey) }
         commitProviderModel(summaryProviderModel, for: .summary)
         commitProviderModel(dictationProviderModel, for: .dictation)
         // The cover pickers commit when operated; the image-model field only on
@@ -1062,12 +1139,19 @@ struct SettingsView: View {
                != (controller.settings.coverSettings.models[engine] ?? "") {
             controller.updateCoverModel(coverModel, for: engine)
         }
-        dictation.setDictationModel(dictationModel)
+        if changed.contains(.dictationModel) { dictation.setDictationModel(dictationModel) }
         // Flushes whatever the dictionary editor's 0.5 s debounce hasn't written —
         // but only if the user actually edited it (see `loadedDictionaryText`).
         if dictionaryText != loadedDictionaryText {
             dictation.saveDictionaryTerms(PersonalDictionaryStore.parse(text: dictionaryText))
         }
+    }
+
+    /// A field saved on its own (Return, Choose…): closing the window writes
+    /// it again only if it is edited after this (review item 2: the baseline
+    /// is what was last saved, not what the window opened with).
+    private func markSubmitted(_ field: SettingsFormValues.Field) {
+        loadedValues = SettingsFormValues.submitted(field, current: formValues, baseline: loadedValues)
     }
 
     private func chooseFolder() {
@@ -1080,6 +1164,7 @@ struct SettingsView: View {
         if panel.runModal() == .OK, let url = panel.url {
             outputDirPath = url.path
             controller.updateOutputDir(url.path)
+            markSubmitted(.outputDir)
         }
     }
 }

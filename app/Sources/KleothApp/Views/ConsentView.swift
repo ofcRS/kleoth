@@ -49,15 +49,28 @@ struct ConsentView: View {
         KleothSectionHeader("Before you record", systemImage: "exclamationmark.shield")
     }
 
+    /// Whether the settings item could be read: until it is, Kleoth can't
+    /// tell whether this was answered before, and the answer is kept for this
+    /// launch only (`RecordingController.acknowledgeConsent`).
+    @ObservedObject private var settingsAccess = SettingsAccess.shared
+
     private var notice: some View {
-        Text(
-            "Kleoth records system + microphone audio locally. "
-            + "Make sure everyone in the call consents to being recorded — "
-            + "laws vary by jurisdiction."
-        )
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            Text(
+                "Kleoth records system + microphone audio locally. "
+                + "Make sure everyone in the call consents to being recorded — "
+                + "laws vary by jurisdiction."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if !settingsAccess.isAvailable {
+                Text("Kleoth can't read its settings right now, so it asks again. Your answer counts until Kleoth quits, and is saved once it can read them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - Popover card

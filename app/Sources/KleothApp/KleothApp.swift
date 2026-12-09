@@ -187,8 +187,13 @@ private struct KleothMenuBarLabel: View {
                 // window closes by itself once a recording starts.
                 if consentPending { openConsentWindow(for: consentRequest) }
                 guard needsOnboarding else { return }
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                openWindow(id: "kleoth-onboarding")
+                openOnboardingWindow()
+            }
+            // Onboarding is decided only once the settings item was read
+            // (`RecordingController.applyFirstRunFacts`), which usually lands
+            // after this label mounted: a later decision opens the window too.
+            .onChange(of: needsOnboarding) { _, needs in
+                if needs { openOnboardingWindow() }
             }
             .onChange(of: historyRequest) { _, _ in
                 // `HistoryView` observes the same counter and flips its scope
@@ -213,6 +218,17 @@ private struct KleothMenuBarLabel: View {
     /// opened for it. `ConsentView(startsRecording: true)` takes it from there:
     /// it acknowledges, starts, and closes once the recording runs. A repeat
     /// refusal carries a new count, so an open window comes back to the front.
+    /// The welcome window opened by itself this launch: once, whichever of
+    /// the mount (`.task`) and the decision (`onChange`) comes first.
+    @MainActor private static var openedOnboarding = false
+
+    private func openOnboardingWindow() {
+        guard !Self.openedOnboarding else { return }
+        Self.openedOnboarding = true
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        openWindow(id: "kleoth-onboarding")
+    }
+
     private func openConsentWindow(for request: Int) {
         guard request > Self.answeredConsentRequest else { return }
         Self.answeredConsentRequest = request

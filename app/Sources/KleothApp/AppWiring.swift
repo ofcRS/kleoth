@@ -68,16 +68,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in RecordingController.shared?.handle(.toggle) }
         }
 
+        // The launch work below that needs the user's settings — the meetings
+        // folder's sweeps and repairs, dictation's hotkey — waits until the
+        // settings item is read (`SettingsAccess.whenAvailable`: now, if it
+        // already was), never runs on the withheld ones. The read itself was
+        // started off the main thread by `KleothMain`, before this.
+        //
         // Dictation (fn+shift). `AppDelegate` is a plain `NSObject` and
         // `DictationController` is `@MainActor`; both delegate callbacks arrive
         // on the main thread, so assume — never hop — so the hotkey monitor is
         // installed before the first chord can arrive.
-        MainActor.assumeIsolated { DictationController.shared?.startIfEnabled() }
+        MainActor.assumeIsolated {
+            SettingsAccess.shared.whenAvailable { DictationController.shared?.startIfEnabled() }
+        }
 
-        // Screen recording: sweep any `*.recording.mp4` left by a crash or a
-        // `kill` (neither terminate delegate runs for those) and read the
-        // current Screen Recording grant.
-        MainActor.assumeIsolated { ScreenRecordingController.shared?.startIfNeeded() }
+        // Screen recording: read the current Screen Recording grant now; sweep
+        // any `*.recording.mp4` left by a crash or a `kill` (neither terminate
+        // delegate runs for those) once the folder is known.
+        MainActor.assumeIsolated {
+            ScreenRecordingController.shared?.refreshPermission()
+            SettingsAccess.shared.whenAvailable { ScreenRecordingController.shared?.startIfNeeded() }
+        }
 
         // Meetings in the pill: the bridge that puts the meeting bar up for
         // every meeting, whoever started it (design §3.1.3). After both
@@ -89,10 +100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // it); created here if `KleothApp` has not made it yet.
         MainActor.assumeIsolated { MeetingDetectionController.sharedInstance().start() }
         // Meeting covers: sweep temp files a kill left in meeting folders.
-        MainActor.assumeIsolated { CoverController.shared?.sweepTemporaryFilesAtLaunch() }
+        MainActor.assumeIsolated {
+            SettingsAccess.shared.whenAvailable { CoverController.shared?.sweepTemporaryFilesAtLaunch() }
+        }
         // Meetings combined by 0.5.7 or earlier with a microphone not at 48 kHz:
-        // rebuild their `meeting.m4a` from the intact lanes, in the background.
-        MainActor.assumeIsolated { RecordingController.shared?.repairCombinedAudioAtLaunch() }
+        // rebuild their `meeting.m4a` from the intact lanes, in the background;
+        // then finish the meetings a quit, crash or kill left unfinished (their
+        // hand-off to transcription follows the user's auto-transcribe).
+        MainActor.assumeIsolated {
+            SettingsAccess.shared.whenAvailable { RecordingController.shared?.repairCombinedAudioAtLaunch() }
+        }
         // In-app updates: Sparkle's daily check from here on (never on a demo launch, which has
         // no delegate; the controller refuses in demo mode too). Created here if `KleothApp`
         // has not made it yet.
@@ -101,8 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and the meeting follower. After the recording controller exists.
         MainActor.assumeIsolated { LiveCheckController.sharedInstance().start() }
         // After a meeting: read every meeting's actions.json off the main actor,
-        // mark failures, resume waiting retries. After the recording controller exists.
-        MainActor.assumeIsolated { AfterMeetingController.sharedInstance().start() }
+        // mark failures, resume waiting retries. After the recording controller
+        // exists, and once the settings are read: until then every action reads
+        // as off, and the folder may not be the user's.
+        MainActor.assumeIsolated {
+            SettingsAccess.shared.whenAvailable { AfterMeetingController.sharedInstance().start() }
+        }
         // The kleoth tool AI apps start (Settings → Meetings): out of quarantine, which the user
         // lifted for the app by opening it (meetings-MCP design §10).
         BundledTool.releaseQuarantine()
@@ -176,6 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // After a meeting: stops a running command's whole process group (its round
         // stays pending for the next launch) and deletes a Test's sample folder.
         MainActor.assumeIsolated { AfterMeetingController.shared?.shutdown() }
+        // Settings writes run on their own queue: a change made just before
+        // the quit reaches the item (bounded: a Keychain that waits can't
+        // hold the quit).
+        Keychain.flushWrites()
     }
 
     /// Routes `kleoth://record`, `kleoth://stop`, `kleoth://toggle`,

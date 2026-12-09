@@ -315,8 +315,11 @@ final class DictationController: ObservableObject {
         dictationsHistoryRequest += 1
     }
 
+    // Each setter writes first and changes nothing when the write is refused
+    // (settings that can't be read: `Keychain`).
+
     func setEnabled(_ on: Bool) {
-        Keychain.set(on ? "true" : "false", Keychain.Account.dictationEnabled)
+        guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationEnabled) else { return }
         isEnabled = on
         if on {
             ensureEventLoop()
@@ -335,12 +338,12 @@ final class DictationController: ObservableObject {
     func setDictationModel(_ slug: String) {
         let trimmed = slug.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = trimmed.isEmpty ? DictationDefaults.polishModel : DictationDefaults.migratingPolishModel(trimmed)
-        Keychain.set(resolved, Keychain.Account.dictationModel)
+        guard Keychain.set(resolved, Keychain.Account.dictationModel) else { return }
         dictationModel = resolved
     }
 
     func setPolishAlways(_ on: Bool) {
-        Keychain.set(on ? "true" : "false", Keychain.Account.dictationPolishAlways)
+        guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationPolishAlways) else { return }
         polishAlways = on
     }
 
@@ -348,7 +351,7 @@ final class DictationController: ObservableObject {
     /// read at release check it, so it takes effect from the next dictation;
     /// one already past its release keeps what it read.
     func setContextEnabled(_ on: Bool) {
-        Keychain.set(on ? "true" : "false", Keychain.Account.dictationContext)
+        guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationContext) else { return }
         contextEnabled = on
     }
 
@@ -359,8 +362,31 @@ final class DictationController: ObservableObject {
         let resolved = id.flatMap { $0.isEmpty ? nil : $0 }
         // An explicit empty value is what lets "Automatic" win over a
         // `config.json` pick: the Keychain overlay reads empty as nil.
-        Keychain.set(resolved ?? "", Keychain.Account.inputDevice)
+        guard Keychain.set(resolved ?? "", Keychain.Account.inputDevice) else { return }
         if inputDeviceId != resolved { inputDeviceId = resolved }
+    }
+
+    /// The settings item was read (`SettingsReload`): every value this
+    /// controller holds is read again, the dictations folder follows, and the
+    /// hotkey goes on or off with the stored switch. A dictation in flight
+    /// keeps what it started with.
+    func settingsReloaded() {
+        let settings = AppConfig.settings()
+        syncLogStore(to: settings)
+        if dictationModel != settings.dictationModel { dictationModel = settings.dictationModel }
+        if polishAlways != settings.dictationPolishAlways { polishAlways = settings.dictationPolishAlways }
+        if contextEnabled != settings.dictationContext { contextEnabled = settings.dictationContext }
+        if inputDeviceId != settings.inputDeviceId { inputDeviceId = settings.inputDeviceId }
+        guard isEnabled != settings.dictationEnabled else { return }
+        isEnabled = settings.dictationEnabled
+        if isEnabled {
+            ensureEventLoop()
+            refreshTrust()
+        } else {
+            cancel()
+            monitor.stop()
+            isMonitoring = false
+        }
     }
 
     /// The pill menu's "Hide for 1 hour": the resting capsule is hidden until
@@ -462,7 +488,8 @@ final class DictationController: ObservableObject {
         let outputDir = (settings ?? AppConfig.settings()).outputDir
         let expected = DictationLogStore(outputDir: outputDir)
         guard expected.baseDir.standardizedFileURL != logStore.baseDir.standardizedFileURL else { return }
-        log.notice("dictation log store rebound to \(expected.baseDir.path, privacy: .public)")
+        // The folder is a setting: in the log only as private.
+        log.notice("dictation log store rebound to \(expected.baseDir.path, privacy: .private)")
         logStore = expected
     }
 
@@ -1819,6 +1846,11 @@ extension DictationController {
     /// clip deleted. On device goes through the shared pipeline queue (never
     /// two WhisperKit engines at once); the cloud runs straight away.
     func transcribePending(id: String, onDevice: Bool) async -> PendingTranscriptionOutcome {
+        // The language, the key, the polish model and the folder are the
+        // user's settings: none is guessed (nothing is written to the row).
+        guard Keychain.isAvailable else {
+            return .failed(RecordingController.settingsUnreadableMessage)
+        }
         syncLogStore()
         guard !busyPendingIds.contains(id) else {
             return .failed("This dictation is already being transcribed.")
