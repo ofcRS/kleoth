@@ -42,19 +42,30 @@ item held the defaults.
   that exists but can't be read is never replaced.
 
 The legacy migration (`SettingsLegacyMigration.plan`) runs only on `missing`. Any legacy item that can't be read
-makes the whole read unavailable: nothing is written, nothing is deleted. A new item that can't be written leaves
-the read unavailable too (it may exist behind an ACL that hid it), never an empty map.
+makes the whole read unavailable: nothing is written, nothing is deleted. The new item is ADDED, never updated
+(`SecItemAdd` only; review §9 item 5): "missing" can be stale by then, and an update would replace an item that
+appeared meanwhile. A duplicate (`errSecDuplicateItem`) is read again and its values used (the legacy items stay);
+any other add failure leaves the read unavailable, never an empty map. Legacy items are deleted only after the add.
+
+The state machine lives in KleothCore: `SettingsStore` over a `SettingsKeychain` protocol (copy/add/update/delete,
+statuses as `Int32`), tested over a fake (`SettingsStoreTests`). The app's `Keychain` is the thin adapter: the
+`SecItem*` calls (none on a demo launch), the write queue and the log.
 
 `Keychain.get` answers from the cache only and never touches the Keychain. While the settings are not available
 it answers nil, and every caller that DECIDES anything asks `Keychain.isAvailable` first (§2.4, §2.5).
 
 ### 2.2 One gated write path (§B)
 
-`Keychain.set`, `delete` and the new `update` (read-modify-write of one key under the lock) all go through one
-private `write`, which refuses unless `SettingsWriteGate.allows(availability)`: available only. Refused = nothing
-written, the cache unchanged, `false`/`nil` returned, and an error logged with the status. Every `update…` setter
-in the controllers writes FIRST and changes memory only when the write went through, so the app keeps showing what
-is stored. A demo launch is available at once, from `DemoMode.keychainSeed`, and its writes stay in memory; it
+`Keychain.set`, `delete` and `update` (read-modify-write of one key under the lock) all go through
+`SettingsStore`'s one private `change`, which refuses unless `SettingsWriteGate.allows(availability)`: available
+only. Refused = nothing written, the cache unchanged, `false`/`nil` returned, and an error logged with the status.
+Every `update…` setter in the controllers writes FIRST and changes memory only when the write was accepted.
+
+An accepted change is in the cache at once and written to the item on a serial queue
+(`dev.kleoth.settings-write`, review §9 item 6), never on the caller's thread: each write writes the latest
+values (a generation counter skips a write a later one already carried), so order is kept and a write the Keychain
+refused is carried by the next one (logged with its status; `set` has already returned true). The quit waits for
+the queue at most 2 s (`Keychain.flushWrites`, `applicationWillTerminate`). A demo launch is available at once, from `DemoMode.keychainSeed`, and its writes stay in memory; it
 never calls `SecItem*` (each of the three raw functions refuses in demo mode as a backstop).
 
 ### 2.3 The read never blocks main (§F)
@@ -63,9 +74,11 @@ never calls `SecItem*` (each of the three raw functions refuses in demo mode as 
 `unavailable(status)`, `isReading`):
 
 - `KleothMain.main()` calls `start()` before `KleothApp.main()`, never on a demo launch. The read runs on its own
-  serial queue (`Keychain.readFromKeychain()`, blocking for as long as the prompt waits); the result comes back with
-  `DispatchQueue.main.async { MainActor.assumeIsolated … }`. The Keychain's lock is not held while it waits, so
-  every `get` on main answers at once.
+  serial queue (`Keychain.read()`, blocking for as long as the prompt waits). The read INSTALLS NOTHING: its
+  outcome comes back with `DispatchQueue.main.async { MainActor.assumeIsolated … }` and `SettingsAccess.finish`
+  installs it (`Keychain.install`: cache + state) on the main thread right before `SettingsReload.apply()` (review
+  §9 item 3): no gate passes while the controllers still hold the withheld settings. No lock is held while it waits,
+  so every `get` on main answers at once.
 - The UI comes up in a loading state: Settings shows "Loading settings…" with "click Always Allow"; the popover
   shows nothing extra (the prompt itself is on screen).
 - Launch work that needs the user's settings waits for the outcome through `whenAvailable` (run now if already
@@ -86,8 +99,12 @@ Controllers may be created before or after the read lands (`@StateObject` order 
 `AppConfig.settings()` = `Settings.load()` (config.json) passed through `withholdingStoredOptIns(outputDir:)`:
 
 - the meetings folder = the one the settings named the last time they were read (UserDefaults
-  `dev.kleoth.settings.lastOutputDir`, written on every successful read and on every folder change, never in demo
-  mode); config.json's or the default when none was ever recorded (the first 0.8.1 launch);
+  `dev.kleoth.settings.lastOutputDir`, written by `SettingsAccess.finish` on every read that gets through, whichever
+  controllers exist yet, and on every folder change; never in demo mode). With none recorded (the first 0.8.1
+  launch is the update's prompting launch): `SettingsFolderFallback` — the one existing folder named by 0.8.0's
+  marks (the keys of `dev.kleoth.meetingAudioRepair`, the parents of `dev.kleoth.unfinishedMeetingHandOff`
+  entries, the search caches' `library.json` roots), only when they name exactly one; else config.json's or the
+  default, and the meeting is moved home after the read (§2.5);
 - off: `autoTranscribe`, `dictationEnabled`, `meetingDetection`, `personalContext`; defaults (= off): covers, Check
   that, after-meeting actions. The stored item may say off, and it wins: nothing automatic runs on a guess.
 
@@ -100,8 +117,8 @@ What that means feature by feature:
 - Dictation: off, no hotkey (it may be on in the item; the reload turns it on). A pending dictation's Try again
   returns "Kleoth can't read its settings yet…" and writes nothing to its row.
 - Call detection: no offers. The mic monitor still runs during a meeting for its `context`.
-- Automatic transcription after a stop: withheld; the folder is remembered in memory and queued through
-  `transcribeSaved` after the reload if `auto_transcribe` turns out on.
+- Automatic transcription after a stop: withheld for a meeting STARTED while unavailable (even if the read lands
+  while it records); it is handed on once it is in the meetings folder (§2.5).
 - Transcribe (cloud, on device, a saved meeting, an imported file) and Summarize: refused with
   `RecordingController.settingsUnreadableMessage`, pinned on the meeting in memory (`meetingErrors`, never on
   disk), cleared by the reload. A transcript in the wrong language, a summary from a provider the user never picked
@@ -124,29 +141,43 @@ are decided only from a read that got through, once per launch (`RecordingContro
   sets it for the launch, in memory; the write would be refused, so none is attempted.
 - Once the settings load: consent = stored "true" (not simulating) OR acknowledged this launch; if acknowledged and
   the item lacks it, "true" is saved then (`savesConsent`).
-- The meeting's `meta.json` records the launch's consent, as always. The meeting lands in the last-seen folder.
+- The meeting's `meta.json` records the launch's consent, as always. The meeting lands in the last-seen folder
+  (§2.4).
+- A meeting started while unavailable is listed at its START (UserDefaults `dev.kleoth.settings.recordedWhileUnreadable`,
+  standardized paths, kept across launches; so a quit or a crash is covered). Once the settings are read
+  (`settingsReloaded`, before the launch work that waited, so its recovery pass sees a moved leftover; or after the
+  stop when the read landed while it recorded), each is planned (`SettingsRelocation.plan`): gone = forgotten;
+  recording, being stopped, processed or recovered = waits; already in the meetings folder = handed on; else moved
+  with ONE `renamex_np(…, RENAME_EXCL)`: never over anything (a plain rename replaces an empty folder), never
+  across volumes, never creating the meetings folder. Moved or home: a leftover (`.recording` marker) goes through
+  `recoverUnfinishedMeeting` (which hands it on once, as its stop would have); a saved one is transcribed if
+  `auto_transcribe` is on and it has no transcript. Not moved (name taken, another disk, an error): it stays where
+  it is, stays listed, and the popover shows "A meeting is outside your meetings folder" with where it is, Show in
+  Finder and Dismiss (`meetingsLeftOutside`); the next launch tries again.
 - Onboarding never opens from an unavailable read. When the read lands after the menu-bar label mounted, an
   `onChange(of: needsOnboarding)` opens it (once per launch). `finalize()` saves nothing while unavailable; the
   setters refuse anyway.
 - `-KleothSimulateFirstRun YES` still reads both facts as not done (`simulating`), and still lives in
   `RecordingController`; its welcome window now waits for the read, so the name it shows is the stored one.
 
-Nothing is lost: a meeting recorded while unavailable is in a folder the user knows, with its audio and
-`meta.json`; at worst it waits as Untranscribed.
+Nothing is lost: a meeting recorded while unavailable ends up in the user's folder, or the popover says where it
+is; at worst it waits as Untranscribed.
 
 ### 2.6 Retry and one reload path (§B, §C)
 
 `SettingsReadRetry.shouldRead`: never while a read is in flight or once available; `launch` only from `loading`
-with no earlier attempt; `button` (Allow Access…) and `wake` (`NSWorkspace.didWakeNotification`, and
-`com.apple.screenIsUnlocked`: a Mac that wakes locked refuses the prompt until unlocked) whenever unavailable;
-`becameActive` when unavailable and at least 30 s after the last attempt ended (so a Deny isn't answered by the
-same prompt the moment the app is clicked again). Once available, the settings stay read for the launch.
+with no earlier attempt; never for an item that can't be decoded (-26275: reading again changes nothing,
+`SettingsKeychainStatus.canAskAgain`); after Deny (-128, the user's own answer) ONLY `button` (Allow Access…);
+for every other failure also `wake` (`NSWorkspace.didWakeNotification`, and `com.apple.screenIsUnlocked`: a Mac
+that wakes locked refuses the prompt until unlocked) and `becameActive` at least 30 s after the last attempt ended
+(the prompt closing makes Kleoth active again). Once available, the settings stay read for the launch.
 
-The read that gets through calls `SettingsReload.apply()` once, then drains `whenAvailable`:
+The read that gets through is installed, records the meetings folder (§2.4), calls `SettingsReload.apply()` once,
+then drains `whenAvailable`:
 
 - `RecordingController.settingsReloaded()`: `refreshConfiguration` (settings + credentials), first-run facts,
   clears the refusals it pinned, records the last-seen folder, reloads the meeting list, re-watches a changed
-  folder, refreshes the providers, transcribes the meetings saved meanwhile.
+  folder, refreshes the providers, brings home the meetings recorded meanwhile (§2.5).
 - `DictationController.settingsReloaded()`: model, polish, context, input device, the log store's folder, and the
   hotkey on or off.
 - `MeetingDetectionController.settingsReloaded()`: switch, ignore list, the detector's environment, the monitor.
@@ -162,11 +193,15 @@ Nothing else in the app caches a setting: every other reader calls `AppConfig.se
 
 - Settings shows `SettingsUnavailableView` instead of the sidebar and form until the settings are available:
   loading, or "Kleoth can't read its settings" with `SettingsKeychainStatus.describe(status)`, Allow Access… (off
-  while a read runs) and "Nothing is changed until Kleoth can read them".
+  while a read runs) and "Nothing is changed until Kleoth can read them". An item that can't be decoded gets its
+  own words and no button: Kleoth leaves it as it is; to start over, delete it in Keychain Access and reopen Kleoth.
 - `loadFromController()` records `loadedValues: SettingsFormValues` after filling the form (and after its model
   migrations, which are explicit writes); nil while unavailable.
 - `commitAll()` writes only `SettingsFormValues.changedFields(loaded:current:)`: none when nothing was loaded,
   exact comparison (a cleared key is a change). Provider and cover models and the dictionary already compared.
+- A field saved on its own (Return in the key, folder and local-server fields; Choose…) becomes that field's
+  baseline (`SettingsFormValues.submitted`, review §9 item 2): edited back to the opening value afterwards, it is
+  written on close.
 - The pickers' `onChange` writers (language, auto-transcribe, OpenRouter model, microphone, polish model) write only
   a value the controller doesn't hold: the form's own load fires them too.
 - `updateProviderModel`/`updateCoverModel` use `Keychain.update` with `modelsJSON(stored:nothingStored:…)`: the
@@ -178,8 +213,12 @@ Nothing else in the app caches a setting: every other reader calls `AppConfig.se
 
 Subsystem `dev.kleoth`, category `Settings`: `settings read: start (<trigger>)`, `settings read: loaded, N keys`,
 `settings read: unavailable, OSStatus S`, `settings read: missing, created, N legacy keys migrated` (or the
-legacy/new-item failure with its status), `settings write refused: …, OSStatus S`, `settings write failed: OSStatus
-S`. Outcomes, counts and statuses only: never a key name's value, never content.
+legacy/new-item failure with its status, or "found when adding it; read again"), `settings write refused: …, OSStatus
+S`, `settings write failed: OSStatus S`, `settings write: still waiting at quit`. Outcomes, counts and statuses
+only: never a key name's value, never content. `recorded while unreadable: <meeting folder name> moved | not moved,
+… | queued for transcription | is gone` (folder names only, the recording controller's category). Paths that hold
+the meetings folder are never `.public` (the dictation log store's rebind is `.private`; a screen recording waiting
+for the settings logs its file name).
 
 ### 2.9 CLI and demo (§H)
 
@@ -191,11 +230,12 @@ starts `SettingsAccess`, is available from its seed, and makes no `SecItem*` cal
 | OSStatus | Meaning | Outcome | What the user sees |
 |---|---|---|---|
 | 0 | read, JSON object | loaded | Nothing new; every controller reloads once. |
-| 0 | read, data not a JSON object of strings | unavailable(-26275) | "The stored settings couldn't be decoded." The item is never overwritten. |
+| 0 | read, data not a JSON object of strings | unavailable(-26275) | Its own words, no Allow Access, no retry: the item is never overwritten; to start over, delete it in Keychain Access. |
 | -25300 `errSecItemNotFound` | no item | missing → legacy migration | First run: an item is created (legacy values folded in), onboarding as before. |
 | -25300, a legacy item unreadable | | unavailable(that status) | As below; nothing created or deleted. |
-| -25300, the new item can't be written | | unavailable(that status) | As below. |
-| -128 `userCanceled` | Deny / Cancel | unavailable | "The macOS prompt was cancelled or denied." Allow Access… asks again. |
+| -25300, the new item can't be added | | unavailable(that status) | As below. |
+| -25300, then -25299 `errSecDuplicateItem` on the add | the item appeared meanwhile | read again: its outcome | Never updated over; the legacy items stay. |
+| -128 `userCanceled` | Deny / Cancel | unavailable | "The macOS prompt was cancelled or denied." Only Allow Access… asks again (no wake, unlock or activation retry). |
 | -25308 `errSecInteractionNotAllowed` | no UI possible (asleep, locked, no session) | unavailable | "macOS couldn't show its prompt (the Mac was asleep or locked)." Retried on wake/unlock. |
 | -25293 `errSecAuthFailed` | refused (seen in §7.3 for a reader of another cdhash with no UI) | unavailable | "macOS refused access." |
 | -60008 `errAuthorizationInternal` | prompt interrupted (sleep under it) | unavailable | "The macOS prompt was interrupted." Retried on wake. |
@@ -217,12 +257,17 @@ every write is refused; automatic features are off; recording works after the co
 ## 5 Edges
 
 - The read lands before any controller exists (fast Keychain): `SettingsReload` finds no `.shared` and does nothing;
-  each controller then reads the loaded values in its init. `whenAvailable` runs its work at once.
-- `Keychain.availability` flips on the read's queue a moment before `SettingsAccess` publishes: a controller created
-  in between reads the loaded values, and the reload re-reads them (idempotent; first-run facts are decided once).
-- The user's folder differs from the last-seen one (first 0.8.1 launch, or config.json's changed): a meeting saved
-  meanwhile is in the other folder, Untranscribed, and is not auto-transcribed after the reload. Known limit.
-- A write refused while available (the Keychain itself fails): logged with the status, memory unchanged.
+  each controller then reads the loaded values in its init. `whenAvailable` runs its work at once. The last-seen
+  folder is still recorded: `finish` writes it, not a controller (review §9 item 1).
+- The state is installed on the main thread in `finish`, in the same turn as the reload: there is no moment where
+  `Keychain.isAvailable` is true while the controllers hold the withheld settings (review §9 item 3).
+- The user's folder differs from the one used meanwhile (the first 0.8.1 launch with no single folder in 0.8.0's
+  marks, or config.json's changed): the meeting is moved home after the read (§2.5). Screen recordings and the
+  dictation log written meanwhile stay in that folder's `screen-recordings/` and `dictations/`: not moved (a
+  recording is not a meeting; merging day logs is its own job). Known limit.
+- A write the Keychain refuses while available: logged with the status; memory keeps the value and the next write
+  carries it (§2.2). A quit before any next write loses it from the item.
+- A meeting moved home keeps its in-memory notes (errors and lane notes are re-keyed to the new path).
 - Settings open when the read lands: the form appears filled from the reloaded controllers; `commitAll` compares to
   those values.
 
@@ -244,6 +289,13 @@ every write is refused; automatic features are off; recording works after the co
 8. `-KleothSimulateFirstRun YES`: the welcome window opens after the read; Done saves.
 9. Change one provider model in Settings; `ai_models` keeps every other provider's model.
 10. A demo launch (`app/smoke-test.sh`): no prompt, Settings pages as before.
+11. After a Deny: sleep, wake and unlock, click Kleoth: no prompt; Allow Access… brings it.
+12. With `config.json`'s `output_dir` pointing at another folder, no last-seen key (`defaults delete dev.kleoth.app
+    dev.kleoth.settings.lastOutputDir`) and 0.8.0's marks naming two folders: Deny, record, Allow: the meeting moves
+    into the real folder and transcribes if auto-transcribe is on. Again with a folder of the same name already in
+    the real folder: the popover says where the meeting is; Show in Finder; Dismiss.
+13. In Settings, change the OpenRouter key and press Return, change it back to the old one, close: the old one is
+    stored.
 
 ## 7 Verified
 
@@ -269,7 +321,53 @@ Two separately compiled binaries (different cdhashes) on a throwaway item under 
 refuses a build it doesn't trust when no UI may be shown. Every non-zero status but -25300 maps to unavailable, so
 both are covered. The real `dev.kleoth`/`settings` item was never read, written or deleted.
 
+### 7.4 Review round (§9)
+
+Red first: `SettingsStoreTests` (18) and `SettingsFoldersTests` (14) against stubs of the old behaviour (a read
+that installs, no gate in the write, a migration that updates then adds, synchronous writes, a plain `rename`, no
+fallback folder), with the retry suite (Deny, undecodable): 38 tests, 19 red, 51 issues. The
+submitted-baseline tests against the old baseline: 2 red. Then green. Mutation: dropping the whole guard in
+`SettingsStore.change` fails `everyWriteIsRefusedUntilARead` (3 cases) and `aReadInstallsNothingByItself` — before,
+deleting the gate call in `Keychain.write` failed nothing.
+
+### 7.5 Write probe (review §9 item 6)
+
+The same two-binary setup, a throwaway service (`dev.kleoth.probe-settings-write`, deleted after), both with
+`SecKeychainSetUserInteractionAllowed(false)`, macOS 26: the creator's `SecItemUpdate` → 0 in 0.07 s; the OTHER
+binary (a cdhash the item does not trust, whose read gets -25293) → `SecItemUpdate` **0 in 0.01 s**: an update
+needs no authorization, so it does not prompt; after it the creator's read got -25293 (the update rebound the item
+to the writer). `SecItemAdd` over it → -25299; `SecItemDelete` from the other binary → -25244
+(`errSecInvalidOwnerEdit`). So the reviewer's case (a write after a one-time Allow) does not prompt. Writes moved
+off main anyway: a locked login keychain asks for its password on any access, a write included — not probed (it
+would lock the user's keychain). The real `dev.kleoth`/`settings` item was never read, written or deleted.
+
 ## 8 Not yet
 
 The app by eye: the loading and unavailable views, the popover notice, the consent note, a real Deny on an update
-and Allow after it (§6 1–9), the wake/unlock retry, the reload with Settings open.
+and Allow after it (§6 1–13), the wake/unlock retry and its absence after Deny, the reload with Settings open, a
+meeting moved home and one left outside, the undecodable view (needs a broken item: never the real one). The
+relocation, the fallback folder and the stop's hand-off are built and code-read only (no app test target); their
+pure parts are tested.
+
+## 9 Review round (2026-12-09, PR #56)
+
+1. **Meetings could land in a folder the user isn't looking at** (MEDIUM): the last-seen folder was written only
+   by `RecordingController`, and on the first 0.8.1 launch there was none. Fixed: `finish` writes it on every read
+   that gets through; `SettingsFolderFallback` derives 0.8.0's folder when its marks name one; a meeting started
+   while unavailable is listed and moved home after the read (never over anything), then recovered or transcribed;
+   one that can't be moved is shown in the popover (§2.4, §2.5). CHANGELOG corrected.
+2. **`commitAll` against the opening values** (LOW): a field saved with Return and edited back was not written.
+   Fixed: `SettingsFormValues.submitted` (§2.7).
+3. **Two "available" moments** (LOW): the state flipped on the read's queue before the reload on main. Fixed: the
+   read returns its outcome; `finish` installs it right before the reload (§2.3).
+4. **Paths in the log** (LOW): a screen recording's path and the dictation log folder were `.public`. Fixed: file
+   name / `.private` (§2.8).
+5. **Migration by update-then-add** (LOW): could replace an item that appeared after "missing". Fixed: add only;
+   a duplicate is read again (§2.1).
+6. **Writes on main** (LOW): probed (§7.5): an update does not prompt. Moved to a serial queue anyway, order kept,
+   flushed at quit (§2.2).
+7. **UX** (LOW): (a) -26275 gets its own words and no Allow Access; (b) after Deny only the button reads again
+   (§2.6, §2.7, §3).
+8. **No tests for the app-side guarantees**: the state machine is KleothCore's `SettingsStore` over a fake Keychain
+   (read mapping, no install by a read, the gate inside every write, writes queued in order, the add-only migration
+   and its order); `Keychain.swift` is the adapter (§2.1, §7.4).
