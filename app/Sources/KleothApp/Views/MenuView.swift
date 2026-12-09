@@ -44,6 +44,12 @@ struct MenuView: View {
 
             SettingsUnavailableNotice(access: settingsAccess)
 
+            ForEach(controller.meetingsLeftOutside) { meeting in
+                MeetingLeftOutsideNotice(meeting: meeting) {
+                    controller.dismissMeetingLeftOutside(meeting)
+                }
+            }
+
             if !controller.consentAcknowledged {
                 ConsentView()
                     .environmentObject(controller)

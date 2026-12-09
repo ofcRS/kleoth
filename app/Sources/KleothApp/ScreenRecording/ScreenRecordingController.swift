@@ -274,7 +274,7 @@ final class ScreenRecordingController: ObservableObject {
         let path = item.id
         guard !transcribingPaths.contains(path) else { return }
         guard FileManager.default.fileExists(atPath: item.url.path) else {
-            log.error("cannot transcribe a recording that is gone: \(path, privacy: .public)")
+            log.error("cannot transcribe a recording that is gone: \(item.url.lastPathComponent, privacy: .public)")
             reloadRecordings()
             return
         }
@@ -284,7 +284,7 @@ final class ScreenRecordingController: ObservableObject {
         guard Keychain.isAvailable else {
             transcribingPaths.insert(path)
             waitingForSettings.append((item, tier))
-            log.notice("transcription waits for the settings: \(path, privacy: .public)")
+            log.notice("transcription waits for the settings: \(item.url.lastPathComponent, privacy: .public)")
             return
         }
 

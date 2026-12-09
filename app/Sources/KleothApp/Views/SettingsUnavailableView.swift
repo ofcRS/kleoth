@@ -28,13 +28,20 @@ struct SettingsUnavailableView: View {
                     .accessibilityHidden(true)
                 Text("Kleoth can't read its settings")
                     .font(.title3.weight(.semibold))
-                Text("Your settings and API keys are kept in the Keychain. \(SettingsKeychainStatus.describe(status)) Click Allow Access, then choose Always Allow when macOS asks.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Allow Access…") { access.retry() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(access.isReading)
+                if SettingsKeychainStatus.canAskAgain(status) {
+                    Text("Your settings and API keys are kept in the Keychain. \(SettingsKeychainStatus.describe(status)) Click Allow Access, then choose Always Allow when macOS asks.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Allow Access…") { access.retry() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(access.isReading)
+                } else {
+                    Text(SettingsUnavailableText.undecodable)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Nothing is changed until Kleoth can read them. Meetings can still be recorded; dictation, automatic transcription and the other automatic features wait.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
@@ -63,20 +70,67 @@ struct SettingsUnavailableNotice: View {
                 Label("Kleoth can't read its settings", systemImage: "lock.trianglebadge.exclamationmark")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(KleothPalette.pendingTint)
-                Text("\(SettingsKeychainStatus.describe(status)) Until you allow access, nothing is saved and automatic features wait.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer(minLength: 0)
-                    Button("Allow Access…") { access.retry() }
-                        .disabled(access.isReading)
-                        .help("Show macOS's prompt again; choose Always Allow")
+                if SettingsKeychainStatus.canAskAgain(status) {
+                    Text("\(SettingsKeychainStatus.describe(status)) Until you allow access, nothing is saved and automatic features wait.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button("Allow Access…") { access.retry() }
+                            .disabled(access.isReading)
+                            .help("Show macOS's prompt again; choose Always Allow")
+                    }
+                    .controlSize(.small)
+                } else {
+                    Text(SettingsUnavailableText.undecodable)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .controlSize(.small)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .kleothCard(padding: KleothMetrics.spacingM)
         }
+    }
+}
+
+/// The words for an item Kleoth can read but not decode (`errSecDecode`):
+/// reading again changes nothing, so there is no Allow Access, and Kleoth
+/// never writes over it.
+enum SettingsUnavailableText {
+    static let undecodable = "The Keychain item Kleoth keeps them in (\"dev.kleoth\", account \"settings\") holds something Kleoth can't decode, so Kleoth leaves it as it is and saves nothing. To start over with default settings, delete that item in Keychain Access, then quit and open Kleoth again."
+}
+
+/// A meeting recorded while the settings could not be read, in a folder that
+/// is not the user's meetings folder, that Kleoth could not move there (a
+/// folder of that name already there, another disk). It stays where it is;
+/// this card says where, until it is moved or dismissed.
+struct MeetingLeftOutsideNotice: View {
+    let meeting: RecordingController.MeetingLeftOutside
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            Label("A meeting is outside your meetings folder", systemImage: "folder.badge.questionmark")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(KleothPalette.pendingTint)
+            Text("\(meeting.name) was recorded while Kleoth couldn't read its settings, into \((meeting.path as NSString).deletingLastPathComponent). \(meeting.reason)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            HStack {
+                Spacer(minLength: 0)
+                Button("Dismiss", action: dismiss)
+                    .help("Kleoth stops reminding you; the folder stays where it is")
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: meeting.path, isDirectory: true)])
+                }
+            }
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kleothCard(padding: KleothMetrics.spacingM)
     }
 }

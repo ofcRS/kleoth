@@ -249,6 +249,27 @@ import Foundation
         #expect(SettingsFormValues.changedFields(loaded: loaded, current: current).isEmpty)
     }
 
+    /// Review item 2: Return (or Choose…) saved a field; editing it back to
+    /// the value the window opened with must still be written on close —
+    /// the baseline is what was last saved, not what the window opened with.
+    @Test func aSubmittedFieldEditedBackIsWritten() {
+        var current = loaded
+        current.openRouterKey = "router-submitted"
+        let baseline = SettingsFormValues.submitted(.openRouterKey, current: current, baseline: loaded)
+        current.openRouterKey = "router-stored"
+        #expect(SettingsFormValues.changedFields(loaded: baseline, current: current) == [.openRouterKey])
+    }
+
+    @Test func aSubmittedFieldLeftAsIsIsNotWrittenAgain() {
+        var current = loaded
+        current.outputDir = "/Users/x/Other"
+        current.localServerURL = "http://localhost:9999/v1"
+        let baseline = SettingsFormValues.submitted(.outputDir, current: current, baseline: loaded)
+        // The other field was typed but not submitted: still written on close.
+        #expect(SettingsFormValues.changedFields(loaded: baseline, current: current) == [.localServerURL])
+        #expect(SettingsFormValues.submitted(.outputDir, current: current, baseline: nil) == nil)
+    }
+
     /// A window that never loaded the user's values (they could not be read)
     /// has nothing of theirs to save, whatever its fields hold.
     @Test func nothingLoadedWritesNothing() {

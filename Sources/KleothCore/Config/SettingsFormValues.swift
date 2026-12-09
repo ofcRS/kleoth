@@ -57,6 +57,28 @@ public struct SettingsFormValues: Equatable, Sendable {
         guard let loaded else { return [] }
         return Field.allCases.filter { loaded.value(of: $0) != current.value(of: $0) }
     }
+
+    /// The baseline after `field` was saved on its own (Return, Choose…):
+    /// that field's baseline becomes what was saved, so closing the window
+    /// writes it again only if it was edited since — back to the value the
+    /// window opened with included. nil stays nil (nothing loaded).
+    public static func submitted(_ field: Field, current: SettingsFormValues, baseline: SettingsFormValues?) -> SettingsFormValues? {
+        guard var next = baseline else { return nil }
+        next.setValue(current.value(of: field), of: field)
+        return next
+    }
+
+    private mutating func setValue(_ value: String, of field: Field) {
+        switch field {
+        case .elevenLabsKey: elevenLabsKey = value
+        case .openRouterKey: openRouterKey = value
+        case .outputDir: outputDir = value
+        case .defaultModel: defaultModel = value
+        case .localServerURL: localServerURL = value
+        case .localServerKey: localServerKey = value
+        case .dictationModel: dictationModel = value
+        }
+    }
 }
 
 public extension ProviderSettings {

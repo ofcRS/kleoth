@@ -488,7 +488,8 @@ final class DictationController: ObservableObject {
         let outputDir = (settings ?? AppConfig.settings()).outputDir
         let expected = DictationLogStore(outputDir: outputDir)
         guard expected.baseDir.standardizedFileURL != logStore.baseDir.standardizedFileURL else { return }
-        log.notice("dictation log store rebound to \(expected.baseDir.path, privacy: .public)")
+        // The folder is a setting: in the log only as private.
+        log.notice("dictation log store rebound to \(expected.baseDir.path, privacy: .private)")
         logStore = expected
     }
 

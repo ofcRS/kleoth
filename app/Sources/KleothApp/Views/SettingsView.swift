@@ -365,7 +365,8 @@ struct SettingsView: View {
             SettingsAIProviderSection(
                 aiProvider: $aiProvider,
                 localServerURL: $localServerURL,
-                localServerKey: $localServerKey
+                localServerKey: $localServerKey,
+                submitted: markSubmitted
             )
             .id(SettingsAnchor.summaries)
             credentialsSection
@@ -423,9 +424,15 @@ struct SettingsView: View {
     private var credentialsSection: some View {
         Section {
             SecureField("ElevenLabs API key", text: $elevenLabsKey)
-                .onSubmit { controller.updateElevenLabsKey(elevenLabsKey) }
+                .onSubmit {
+                    controller.updateElevenLabsKey(elevenLabsKey)
+                    markSubmitted(.elevenLabsKey)
+                }
             SecureField("OpenRouter API key (optional)", text: $openRouterKey)
-                .onSubmit { controller.updateOpenRouterKey(openRouterKey) }
+                .onSubmit {
+                    controller.updateOpenRouterKey(openRouterKey)
+                    markSubmitted(.openRouterKey)
+                }
             LabeledContent("Get a key") {
                 HStack(spacing: KleothMetrics.spacingM) {
                     if let url = URL(string: "https://elevenlabs.io/app/settings/api-keys") {
@@ -448,7 +455,10 @@ struct SettingsView: View {
             HStack(spacing: KleothMetrics.spacingS) {
                 TextField("Output folder", text: $outputDirPath)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit { controller.updateOutputDir(outputDirPath) }
+                    .onSubmit {
+                        controller.updateOutputDir(outputDirPath)
+                        markSubmitted(.outputDir)
+                    }
                 Button("Choose…") { chooseFolder() }
             }
         } header: {
@@ -1132,6 +1142,13 @@ struct SettingsView: View {
         }
     }
 
+    /// A field saved on its own (Return, Choose…): closing the window writes
+    /// it again only if it is edited after this (review item 2: the baseline
+    /// is what was last saved, not what the window opened with).
+    private func markSubmitted(_ field: SettingsFormValues.Field) {
+        loadedValues = SettingsFormValues.submitted(field, current: formValues, baseline: loadedValues)
+    }
+
     private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -1142,6 +1159,7 @@ struct SettingsView: View {
         if panel.runModal() == .OK, let url = panel.url {
             outputDirPath = url.path
             controller.updateOutputDir(url.path)
+            markSubmitted(.outputDir)
         }
     }
 }
