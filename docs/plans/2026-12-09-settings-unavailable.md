@@ -64,8 +64,13 @@ Every `update…` setter in the controllers writes FIRST and changes memory only
 An accepted change is in the cache at once and written to the item on a serial queue
 (`dev.kleoth.settings-write`, review §9 item 6), never on the caller's thread: each write writes the latest
 values (a generation counter skips a write a later one already carried), so order is kept and a write the Keychain
-refused is carried by the next one (logged with its status; `set` has already returned true). The quit waits for
-the queue at most 2 s (`Keychain.flushWrites`, `applicationWillTerminate`). A demo launch is available at once, from `DemoMode.keychainSeed`, and its writes stay in memory; it
+refused is carried by the next one. A refused write is never counted as written (re-review, §9 item 9): the store
+stays `isBehind` and reports `writeFailed`; `SettingsAccess.writeFailure` then shows "Your last change wasn't saved
+(<cause>)." (`SettingsKeychainStatus.writeFailureMessage`) above every Settings page and in the popover, with Try
+Again (`SettingsStore.writePending`: one more write if the item is behind); the first write that gets through
+reports `writeRecovered` and the message goes. `set` keeps returning true for an accepted change (the gate's
+meaning is unchanged: refused = the settings were not read). The quit runs `writePending` behind the queued writes
+and waits at most 2 s in all (`Keychain.flushWrites`, `applicationWillTerminate`); still behind = logged. A demo launch is available at once, from `DemoMode.keychainSeed`, and its writes stay in memory; it
 never calls `SecItem*` (each of the three raw functions refuses in demo mode as a backstop).
 
 ### 2.3 The read never blocks main (§F)
@@ -265,8 +270,10 @@ every write is refused; automatic features are off; recording works after the co
   marks, or config.json's changed): the meeting is moved home after the read (§2.5). Screen recordings and the
   dictation log written meanwhile stay in that folder's `screen-recordings/` and `dictations/`: not moved (a
   recording is not a meeting; merging day logs is its own job). Known limit.
-- A write the Keychain refuses while available: logged with the status; memory keeps the value and the next write
-  carries it (§2.2). A quit before any next write loses it from the item.
+- A write the Keychain refuses while available (a locked keychain, a cancelled unlock prompt, a disk error): logged
+  with the status; memory keeps the value; Settings and the popover say the change wasn't saved, with Try Again; the
+  next write, Try Again or the quit's last try carries it (§2.2). Still refused at the quit: lost from the item
+  (logged).
 - A meeting moved home keeps its in-memory notes (errors and lane notes are re-keyed to the new path).
 - Settings open when the read lands: the form appears filled from the reloaded controllers; `commitAll` compares to
   those values.
@@ -323,6 +330,13 @@ both are covered. The real `dev.kleoth`/`settings` item was never read, written 
 
 ### 7.4 Review round (§9)
 
+Re-review (§9 items 9–10): `aFailedWriteIsNotCountedAsWritten` (two changes, the first update fails with -61, the
+queue run: both values stored) kills the mutation "count a failed write as written" — on the previous code and on
+the final one (3 tests fail), where `aFailedWriteIsCarriedByTheNext` let it live.
+`writePendingWritesWhatAFailedWriteLeftBehind` and `aFailureAndItsRecoveryAreReported` against a stub (`isBehind`
+false, `writePending` without a write, no recovery event): 2 red, 4 issues; then green. `writeFailureMessage` was written with its test, not red
+first.
+
 Red first: `SettingsStoreTests` (18) and `SettingsFoldersTests` (14) against stubs of the old behaviour (a read
 that installs, no gate in the write, a migration that updates then adds, synchronous writes, a plain `rename`, no
 fallback folder), with the retry suite (Deny, undecodable): 38 tests, 19 red, 51 issues. The
@@ -371,3 +385,10 @@ pure parts are tested.
 8. **No tests for the app-side guarantees**: the state machine is KleothCore's `SettingsStore` over a fake Keychain
    (read mapping, no install by a read, the gate inside every write, writes queued in order, the add-only migration
    and its order); `Keychain.swift` is the adapter (§2.1, §7.4).
+
+Re-review at `70f9a5f` (ready to merge, two items):
+
+9. **A failed write was silent** (LOW regression of item 6): `set` returned true before the queued write, and a
+   refused write was only logged. Fixed: the quit writes once more when the item is behind; Settings and the
+   popover say "Your last change wasn't saved (…)." with Try Again until a write gets through (§2.2, §5).
+10. **Mutation S7 survived** ("count a failed write as written"): new tests with `ManualWriteQueue` kill it (§7.4).

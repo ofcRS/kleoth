@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1356 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1361 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -813,7 +813,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   tests red first (31 tests, 42 issues on the old behaviour), both builds, capture tests, a throwaway-item probe
   (-25293). Review round (design §9, same day): `SettingsStore` in core (red first: 19 of 38 tests, 51 issues),
   state installed in `finish`, add-only migration, writes off main (probe: an update needs no authorization),
-  meetings moved home, no retry after Deny or for -26275. Not yet: anything by eye, a real Deny then Allow after an
+  meetings moved home, no retry after Deny or for -26275; re-review: a refused write is never counted as written,
+  says "Your last change wasn't saved" with Try Again, and gets one more try at quit. Not yet: anything by eye, a real Deny then Allow after an
   update, a meeting moved home in the app (design §6, §8).
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
