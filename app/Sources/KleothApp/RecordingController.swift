@@ -502,8 +502,10 @@ public final class RecordingController: ObservableObject {
     /// The settings item was read (`SettingsReload`): at launch, or after a
     /// read that failed. Everything this controller holds from the settings
     /// is read again — the values, consent and onboarding, the meetings
-    /// folder and its list, the providers — and a meeting saved while they
-    /// could not be read is transcribed now if auto-transcribe turns out on.
+    /// folder and its list, the providers — and a meeting recorded while
+    /// they could not be read is brought into the meetings folder, finished
+    /// if a quit or crash cut it, and transcribed if auto-transcribe turns
+    /// out on (`bringHomeMeetingsRecordedWhileUnreadable`).
     func settingsReloaded() {
         let previousFolder = settings.outputDir.standardizedFileURL
         refreshConfiguration()
@@ -517,22 +519,146 @@ public final class RecordingController: ObservableObject {
             startWatchingOutputDir()
         }
         providerSettingsChanged()
-        transcribeMeetingsSavedWhileUnreadable()
+        // Before the launch work that waited for the read (its recovery pass
+        // then finds a moved leftover in the meetings folder).
+        bringHomeMeetingsRecordedWhileUnreadable()
     }
 
-    /// Meetings stopped while the settings could not be read: auto-transcribe
-    /// was unknown then (withheld as off), so each waits for the read.
-    private var savedWhileUnreadable: [URL] = []
+    // MARK: - Meetings recorded while the settings could not be read
 
-    private func transcribeMeetingsSavedWhileUnreadable() {
-        let folders = savedWhileUnreadable
-        savedWhileUnreadable = []
-        guard settings.autoTranscribe, !folders.isEmpty else { return }
-        let wanted = Set(folders.map { $0.standardizedFileURL.path })
-        for meeting in recentMeetings
-        where wanted.contains(meeting.directory.standardizedFileURL.path) && !meeting.isProcessed {
-            Task { await transcribeSaved(meeting) }
+    /// UserDefaults: meeting folders (standardized paths) STARTED while the
+    /// settings could not be read, kept across launches until each is in the
+    /// meetings folder and handed on. Written at the start, so a quit or a
+    /// crash before the stop is covered too.
+    static let recordedWhileUnreadableKey = "dev.kleoth.settings.recordedWhileUnreadable"
+
+    /// A meeting recorded while the settings could not be read that could
+    /// not be moved into the meetings folder: the menu says where it is.
+    struct MeetingLeftOutside: Identifiable, Equatable {
+        let path: String
+        let reason: String
+        var id: String { path }
+        var name: String { (path as NSString).lastPathComponent }
+    }
+
+    @Published private(set) var meetingsLeftOutside: [MeetingLeftOutside] = []
+
+    private static var recordedWhileUnreadable: [String] {
+        UserDefaults.standard.stringArray(forKey: recordedWhileUnreadableKey) ?? []
+    }
+
+    private static func saveRecordedWhileUnreadable(_ paths: [String]) {
+        if paths.isEmpty {
+            UserDefaults.standard.removeObject(forKey: recordedWhileUnreadableKey)
+        } else {
+            UserDefaults.standard.set(paths, forKey: recordedWhileUnreadableKey)
         }
+    }
+
+    /// A meeting started while the settings can't be read: it records into
+    /// the withheld settings' folder, which may not be the user's.
+    private static func noteRecordedWhileUnreadable(_ dir: URL) {
+        guard !DemoMode.isOn else { return }
+        let path = dir.standardizedFileURL.path
+        var paths = recordedWhileUnreadable
+        guard !paths.contains(path) else { return }
+        paths.append(path)
+        saveRecordedWhileUnreadable(paths)
+    }
+
+    /// "Dismiss" on a meeting left outside: Kleoth stops looking after it
+    /// (the folder stays where it is).
+    func dismissMeetingLeftOutside(_ meeting: MeetingLeftOutside) {
+        meetingsLeftOutside.removeAll { $0.path == meeting.path }
+        Self.saveRecordedWhileUnreadable(Self.recordedWhileUnreadable.filter { $0 != meeting.path })
+    }
+
+    /// Brings every meeting recorded while the settings could not be read
+    /// into the meetings folder the settings name (`SettingsRelocation`): one
+    /// rename each, never over anything, never a copy. A meeting still
+    /// recording or being saved waits for its stop; one that can't be moved
+    /// (a folder of that name already there, another disk) stays where it is
+    /// and the menu says where (`meetingsLeftOutside`). One in the folder is
+    /// then finished if a quit or crash cut it (the recovery pass, which
+    /// hands it on as a stop would) or, with auto-transcribe on, transcribed.
+    private func bringHomeMeetingsRecordedWhileUnreadable() {
+        guard Keychain.isAvailable, !DemoMode.isOn else { return }
+        let entries = Self.recordedWhileUnreadable
+        guard !entries.isEmpty else {
+            meetingsLeftOutside = []
+            return
+        }
+        let home = settings.outputDir.standardizedFileURL.path
+        var busy = Set(stopsInFlight.keys).union(processingPaths).union(recoveringFolders)
+        if let active = activeRecordingDir { busy.insert(active.standardizedFileURL.path) }
+        var keep: [String] = []
+        var left: [MeetingLeftOutside] = []
+        var arrived: [URL] = []
+        for path in entries {
+            let name = (path as NSString).lastPathComponent
+            let plan = SettingsRelocation.plan(folder: path, home: home, busy: busy) {
+                FileManager.default.fileExists(atPath: $0)
+            }
+            switch plan {
+            case .gone:
+                log.notice("recorded while unreadable: \(name, privacy: .public) is gone; forgotten")
+            case .wait:
+                keep.append(path)
+            case .home:
+                arrived.append(URL(fileURLWithPath: path, isDirectory: true))
+            case .move(let destination):
+                switch SettingsRelocation.move(path, to: destination) {
+                case .moved(let target):
+                    log.notice("recorded while unreadable: \(name, privacy: .public) moved into the meetings folder")
+                    rekeyMeetingNotes(from: path, to: target)
+                    arrived.append(URL(fileURLWithPath: target, isDirectory: true))
+                case .nameTaken:
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, the name is taken")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(
+                        path: path, reason: "Your meetings folder already has a folder with this name."))
+                case .otherVolume:
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, another disk")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(
+                        path: path, reason: "Your meetings folder is on another disk. Move it there in Finder."))
+                case .failed(let code):
+                    log.error("recorded while unreadable: \(name, privacy: .public) not moved, errno \(code, privacy: .public)")
+                    keep.append(path)
+                    left.append(MeetingLeftOutside(path: path, reason: "It could not be moved (error \(code))."))
+                }
+            }
+        }
+        Self.saveRecordedWhileUnreadable(keep)
+        meetingsLeftOutside = left
+        guard !arrived.isEmpty else { return }
+        loadRecentMeetings()
+        Task { [weak self] in
+            for dir in arrived { await self?.handOnArrived(dir) }
+        }
+    }
+
+    /// A meeting's in-memory notes follow its folder.
+    private func rekeyMeetingNotes(from old: String, to new: String) {
+        if let error = meetingErrors.removeValue(forKey: old) { meetingErrors[new] = error }
+        if let note = laneNotes.removeValue(forKey: old) { laneNotes[new] = note }
+    }
+
+    /// A meeting recorded while unreadable, now in the meetings folder: a
+    /// quit's or crash's leftover goes through the recovery pass (which
+    /// hands it on once, as its stop would have); a saved one is transcribed
+    /// if auto-transcribe is on (it was withheld as off when it stopped).
+    private func handOnArrived(_ dir: URL) async {
+        let leftover = await Task.detached(priority: .utility) { UnfinishedMeetingRecovery.isCandidate(dir) }.value
+        if leftover {
+            await recoverUnfinishedMeeting(dir)
+            return
+        }
+        guard settings.autoTranscribe, !isProcessingMeeting(dir),
+              let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }),
+              !meeting.isProcessed else { return }
+        log.notice("recorded while unreadable: \(dir.lastPathComponent, privacy: .public) queued for transcription (auto-transcribe)")
+        await transcribeSaved(meeting)
     }
 
     /// The line a meeting action shows while the settings can't be read.
@@ -1208,6 +1334,9 @@ public final class RecordingController: ObservableObject {
             // feature on (live-check design §3.2). Freed by the recorder's stop.
             recorder.liveTailSeconds = current.liveCheck.enabled ? current.liveCheck.tailSeconds : nil
             try recorder.start(outputDir: dir)
+            // Its folder is the withheld settings' (maybe not the user's):
+            // brought home once they are read.
+            if !Keychain.isAvailable { Self.noteRecordedWhileUnreadable(dir) }
             let since = Date()
             recorderBox = recorder
             activeRecordingDir = dir
@@ -1397,7 +1526,11 @@ public final class RecordingController: ObservableObject {
 
         // Saved. No `await` from here to the guard below, so `transcribing` is
         // the same `auto_transcribe` the guard reads.
-        let handsOffNow = settings.autoTranscribe && !finishedLater && !isTerminating
+        // A meeting started while the settings could not be read is handed
+        // on by `bringHomeMeetingsRecordedWhileUnreadable`, once it is in the
+        // user's meetings folder (the read may have landed while it recorded).
+        let recordedWhileUnreadable = Self.recordedWhileUnreadable.contains(stopKey)
+        let handsOffNow = settings.autoTranscribe && !finishedLater && !isTerminating && !recordedWhileUnreadable
         notifyCapture(.saved(
             directory: dir,
             seconds: stoppedAt.timeIntervalSince(startedAt),
@@ -1421,10 +1554,11 @@ public final class RecordingController: ObservableObject {
         guard handsOffNow else {
             unmarkProcessing(dir)
             // Settings that can't be read withhold auto-transcribe (as off):
-            // the meeting waits for the read, which transcribes it if the
-            // user's setting is on (`transcribeMeetingsSavedWhileUnreadable`).
-            if !Keychain.isAvailable, !finishedLater, !isTerminating {
-                savedWhileUnreadable.append(dir)
+            // the meeting waits for the read, which brings it home and
+            // transcribes it if the user's setting is on. Read while it
+            // recorded: now, on a later turn (after this stop has ended).
+            if recordedWhileUnreadable, Keychain.isAvailable, !isTerminating {
+                Task { [weak self] in self?.bringHomeMeetingsRecordedWhileUnreadable() }
             }
             // Only claim the status line if a newer recording doesn't own it.
             if statusMessage == "Finalizing recording…" {

@@ -33,20 +33,53 @@ enum AppConfig {
     }
 
     /// UserDefaults: the meetings folder the settings named the last time
-    /// they were read. Not a secret, and not a setting of its own: while the
-    /// item can't be read, a meeting recorded meanwhile goes where the user
-    /// looks for it, not into config.json's or the default folder.
+    /// they were read (written by every read that gets through, and by
+    /// Settings' folder pick). Not a secret, and not a setting of its own:
+    /// while the item can't be read, a meeting recorded meanwhile goes where
+    /// the user looks for it, not into config.json's or the default folder.
     static let lastSeenOutputDirKey = "dev.kleoth.settings.lastOutputDir"
 
+    /// The folder to record into while the item can't be read: the one last
+    /// seen, else — the first launch that keeps the key, 0.8.0's last — the
+    /// one folder earlier launches left their marks on
+    /// (`SettingsFolderFallback`), else nil (config.json's or `~/Kleoth`; the
+    /// meeting is moved home once the settings are read).
     static var lastSeenOutputDir: URL? {
-        guard !DemoMode.isOn, let path = UserDefaults.standard.string(forKey: lastSeenOutputDirKey), !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
+        guard !DemoMode.isOn else { return nil }
+        if let path = UserDefaults.standard.string(forKey: lastSeenOutputDirKey), !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return fallbackOutputDir
     }
+
+    /// Worked out once per launch (UserDefaults + the search caches' markers).
+    private static let fallbackOutputDir: URL? = {
+        let defaults = UserDefaults.standard
+        let caches = MeetingSearchIndex.defaultCacheDirectory(for: URL(fileURLWithPath: "/"))
+            .deletingLastPathComponent()
+        let folder = SettingsFolderFallback.folder(
+            audioRepairFolders: SettingsFolderFallback.audioRepairFolders(
+                from: defaults.data(forKey: RecordingController.audioRepairStateKey)),
+            handOffEntries: defaults.stringArray(forKey: RecordingController.unfinishedHandOffKey) ?? [],
+            searchCacheRoots: SettingsFolderFallback.searchCacheRoots(in: caches),
+            isDirectory: { path in
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+            }
+        )
+        return folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }()
 
     /// Remembers the folder of settings that were read (never on a demo launch).
     static func rememberOutputDir(_ url: URL) {
         guard !DemoMode.isOn, Keychain.isAvailable else { return }
         UserDefaults.standard.set(url.standardizedFileURL.path, forKey: lastSeenOutputDirKey)
+    }
+
+    /// Whether `folder` sits directly in the meetings folder the settings
+    /// name (only meaningful once they are read).
+    static func isInMeetingsFolder(_ folder: URL) -> Bool {
+        folder.standardizedFileURL.deletingLastPathComponent().path == settings().outputDir.standardizedFileURL.path
     }
 
     private static func mergeCredentialsFromKeychain(_ base: Credentials) -> Credentials {
