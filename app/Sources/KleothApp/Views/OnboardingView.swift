@@ -638,8 +638,13 @@ struct OnboardingView: View {
     /// name when it was reached/edited, and mark onboarding complete so it never
     /// auto-opens again. Both controller calls are themselves idempotent; the
     /// `didFinalize` guard simply avoids redundant Keychain writes.
+    ///
+    /// Saves nothing while the settings can't be read (a backstop: the window
+    /// opens by itself only from settings that were read, and by hand only
+    /// from the Settings form, which isn't shown until then; the writes would
+    /// be refused anyway).
     private func finalize() {
-        guard !didFinalize else { return }
+        guard !didFinalize, Keychain.isAvailable else { return }
         didFinalize = true
         if nameTouched {
             controller.updateUserName(name)
