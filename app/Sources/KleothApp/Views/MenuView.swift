@@ -44,6 +44,8 @@ struct MenuView: View {
 
             SettingsUnavailableNotice(access: settingsAccess)
 
+            SettingsWriteFailureNotice(access: settingsAccess)
+
             ForEach(controller.meetingsLeftOutside) { meeting in
                 MeetingLeftOutsideNotice(meeting: meeting) {
                     controller.dismissMeetingLeftOutside(meeting)

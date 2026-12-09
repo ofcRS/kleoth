@@ -176,7 +176,12 @@ struct SettingsView: View {
                 HStack(spacing: 0) {
                     sidebar
                     Divider()
-                    detail(for: page)
+                    VStack(spacing: 0) {
+                        // A write the Keychain refused: said above every page.
+                        SettingsWriteFailureNotice(access: access)
+                            .padding([.horizontal, .top], KleothMetrics.spacingL)
+                        detail(for: page)
+                    }
                 }
                 .navigationTitle(page.title)
             } else {

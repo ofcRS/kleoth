@@ -33,6 +33,19 @@ public enum SettingsKeychainStatus {
     public static let duplicateItem: Int32 = -25299
 
 
+    /// The line Settings and the popover show after a write the Keychain
+    /// refused (the change is in memory, not in the item).
+    public static func writeFailureMessage(_ status: Int32) -> String {
+        let cause: String
+        switch status {
+        case interactionNotAllowed: cause = "the Keychain is locked"
+        case userCanceled: cause = "the Keychain prompt was cancelled"
+        case authFailed: cause = "macOS refused access"
+        default: cause = "Keychain error \(status)"
+        }
+        return "Your last change wasn't saved (\(cause))."
+    }
+
     /// Whether reading again can change the answer. An item that can't be
     /// decoded stays so however often it is read: no Allow Access, no retry.
     public static func canAskAgain(_ status: Int32) -> Bool {

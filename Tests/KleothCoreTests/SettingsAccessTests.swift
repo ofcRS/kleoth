@@ -35,6 +35,17 @@ import Foundation
         #expect(SettingsReadOutcome.classify(status: 0, data: nil) == .unavailable(status: -26275))
     }
 
+    /// A write the Keychain refused: one line with its cause, for Settings
+    /// and the popover.
+    @Test func aRefusedWriteSaysItWasNotSaved() {
+        #expect(SettingsKeychainStatus.writeFailureMessage(-25308)
+                == "Your last change wasn't saved (the Keychain is locked).")
+        #expect(SettingsKeychainStatus.writeFailureMessage(-128)
+                == "Your last change wasn't saved (the Keychain prompt was cancelled).")
+        #expect(SettingsKeychainStatus.writeFailureMessage(-61)
+                == "Your last change wasn't saved (Keychain error -61).")
+    }
+
     @Test func statusesHavePlainWords() {
         #expect(SettingsKeychainStatus.describe(-128).contains("cancelled or denied"))
         #expect(SettingsKeychainStatus.describe(-25308).contains("asleep"))

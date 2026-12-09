@@ -28,6 +28,11 @@ final class SettingsAccess: ObservableObject {
     @Published private(set) var availability: SettingsAvailability
     /// A read is in flight: macOS's prompt may be on screen.
     @Published private(set) var isReading = false
+    /// The status of a write the Keychain refused, until a later write gets
+    /// through: Settings and the popover say "Your last change wasn't saved"
+    /// with Try Again. The change is in memory, not in the item (lost at a
+    /// relaunch unless a write gets through first).
+    @Published private(set) var writeFailure: Int32?
 
     var isAvailable: Bool { availability.isAvailable }
 
@@ -69,6 +74,22 @@ final class SettingsAccess: ObservableObject {
     /// "Allow Access…": read again, which shows macOS's prompt again.
     func retry() {
         read(.button)
+    }
+
+    /// "Try Again" on "Your last change wasn't saved": writes once more. The
+    /// message stays until a write gets through (`writeRecovered`).
+    func retryWrite() {
+        Keychain.retryWrites()
+    }
+
+    /// From the write queue (via the main queue): a write the Keychain refused.
+    func writeFailed(status: Int32) {
+        writeFailure = status
+    }
+
+    /// From the write queue (via the main queue): the item holds every change again.
+    func writeRecovered() {
+        writeFailure = nil
     }
 
     /// Runs `work` once the settings are read: now if they are, else right

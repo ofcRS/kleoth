@@ -134,3 +134,34 @@ struct MeetingLeftOutsideNotice: View {
         .kleothCard(padding: KleothMetrics.spacingM)
     }
 }
+
+/// A settings write the Keychain refused (locked, a cancelled prompt, a disk
+/// error): the change is in memory but not stored, and would be gone after a
+/// relaunch. Shown in Settings and the popover until a write gets through;
+/// Try Again writes once more. Nothing while every change is stored.
+struct SettingsWriteFailureNotice: View {
+    @ObservedObject var access: SettingsAccess
+
+    var body: some View {
+        if let status = access.writeFailure {
+            VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+                Label(SettingsKeychainStatus.writeFailureMessage(status), systemImage: "exclamationmark.triangle")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(KleothPalette.pendingTint)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Kleoth keeps using it until it quits. Try Again saves it; if the Keychain is locked, unlock it first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer(minLength: 0)
+                    Button("Try Again") { access.retryWrite() }
+                        .help("Save your settings to the Keychain again")
+                }
+                .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .kleothCard(padding: KleothMetrics.spacingM)
+        }
+    }
+}

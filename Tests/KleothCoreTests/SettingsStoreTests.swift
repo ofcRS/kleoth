@@ -95,6 +95,22 @@ final class ManualWriteQueue: SettingsWriteQueue, @unchecked Sendable {
     }
 }
 
+/// A completion seen from the test thread.
+final class Finished: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func mark() { lock.withLock { flag = true } }
+    var done: Bool { lock.withLock { flag } }
+}
+
+/// The store's events, in order.
+final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [SettingsStore.Event] = []
+    func append(_ event: SettingsStore.Event) { lock.withLock { events.append(event) } }
+    var all: [SettingsStore.Event] { lock.withLock { events } }
+}
+
 private func json(_ values: [String: String]) -> Data {
     try! JSONEncoder().encode(values)
 }
@@ -250,6 +266,75 @@ private func makeStore(_ keychain: FakeSettingsKeychain, _ writes: ManualWriteQu
         writes.runAll()
         #expect(decoded(keychain.item(account)) == ["a": "1", "b": "2", "c": "3"])
         #expect(store.lastWriteStatus == 0)
+    }
+
+    /// Re-review S7: a write the Keychain refused must not count as written.
+    /// Two changes queue two writes; the first fails, so the second must
+    /// still write (both values), not be skipped as already done.
+    @Test func aFailedWriteIsNotCountedAsWritten() {
+        let writes = ManualWriteQueue()
+        let (store, keychain) = readStore(["a": "1"], writes)
+        store.set("2", for: "b")
+        store.set("3", for: "c")
+        keychain.failNextUpdates([-61])
+        writes.runAll()
+        #expect(decoded(keychain.item(account)) == ["a": "1", "b": "2", "c": "3"])
+        #expect(store.lastWriteStatus == 0)
+        #expect(!store.isBehind)
+    }
+
+    /// Re-review (a): the quit (and Try Again) writes once more when the
+    /// item is behind memory — with no new change to carry it.
+    @Test func writePendingWritesWhatAFailedWriteLeftBehind() {
+        let writes = ManualWriteQueue()
+        let (store, keychain) = readStore(["a": "1"], writes)
+        keychain.failNextUpdates([-25308])
+        store.set("2", for: "b")
+        writes.runAll()
+        #expect(store.isBehind)
+        #expect(store.lastWriteStatus == -25308)
+        let finished = Finished()
+        store.writePending { finished.mark() }
+        writes.runAll()
+        #expect(finished.done)
+        #expect(decoded(keychain.item(account)) == ["a": "1", "b": "2"])
+        #expect(!store.isBehind)
+        #expect(store.lastWriteStatus == 0)
+    }
+
+    /// Nothing behind: `writePending` writes nothing and still finishes.
+    @Test func writePendingWithNothingBehindWritesNothing() {
+        let writes = ManualWriteQueue()
+        let (store, keychain) = readStore(["a": "1"], writes)
+        let finished = Finished()
+        store.writePending { finished.mark() }
+        writes.runAll()
+        #expect(finished.done)
+        #expect(!keychain.calls.contains { $0.hasPrefix("update") })
+    }
+
+    /// The app shows "Your last change wasn't saved" on a failure and clears
+    /// it on the next write that gets through: both are events.
+    @Test func aFailureAndItsRecoveryAreReported() {
+        let writes = ManualWriteQueue()
+        let keychain = FakeSettingsKeychain()
+        keychain.store(json(["a": "1"]), account: account)
+        let events = EventLog()
+        let store = SettingsStore(keychain: keychain, account: account, legacyAccounts: legacy, writes: writes,
+                                  onEvent: { events.append($0) })
+        store.install(store.read())
+        keychain.failNextUpdates([-128])
+        store.set("2", for: "b")
+        writes.runAll()
+        store.writePending()
+        writes.runAll()
+        let reported = events.all.filter {
+            switch $0 {
+            case .writeFailed, .writeRecovered: return true
+            default: return false
+            }
+        }
+        #expect(reported == [.writeFailed(status: -128), .writeRecovered])
     }
 
     @Test func updateMergesIntoTheStoredValue() {

@@ -37,7 +37,10 @@ public protocol SettingsWriteQueue: Sendable {
 ///   are available (`SettingsWriteGate`). An accepted change is in the cache
 ///   at once and written to the item on the write queue: each write writes
 ///   the latest values, so a write the Keychain refused is carried by the
-///   next one.
+///   next one. A refused write is never counted as written: the store stays
+///   `isBehind`, reports `writeFailed` (the app says "Your last change wasn't
+///   saved"), and `writePending()` (Try Again, the quit) writes once more;
+///   the write that gets through reports `writeRecovered`.
 public final class SettingsStore: @unchecked Sendable {
     /// What the store did, for the app's log: counts and statuses only.
     public enum Event: Equatable, Sendable {
@@ -47,7 +50,12 @@ public final class SettingsStore: @unchecked Sendable {
         case createFailed(status: Int32)
         case foundOnCreate
         case writeRefused(SettingsAvailability)
+        /// A write the Keychain refused: memory holds the change, the item
+        /// does not (`isBehind`) until a later write gets through.
         case writeFailed(status: Int32)
+        /// The first write that got through after a failed one: the item
+        /// holds everything memory does again.
+        case writeRecovered
     }
 
     private let keychain: SettingsKeychain
@@ -88,6 +96,20 @@ public final class SettingsStore: @unchecked Sendable {
 
     /// The status of the last write that reached the Keychain (nil before any).
     public var lastWriteStatus: Int32? { lock.withLock { lastStatus } }
+
+    /// Whether memory holds a change the item does not (a write in the queue,
+    /// or one the Keychain refused).
+    public var isBehind: Bool { lock.withLock { written < generation } }
+
+    /// Writes once more, on the write queue, if the item is behind memory —
+    /// the quit (so a refused write gets one last try) and "Try Again". Then
+    /// calls `completion` (on the write queue), written or not.
+    public func writePending(completion: (@Sendable () -> Void)? = nil) {
+        writes.async { [self] in
+            flush()
+            completion?()
+        }
+    }
 
     /// The stored value, from the cache; nil when there is none or the
     /// settings are not available. Never touches the Keychain.
@@ -226,11 +248,20 @@ public final class SettingsStore: @unchecked Sendable {
             // Deleted from outside since it was read: the app's values are the user's.
             status = keychain.add(account: account, data: data)
         }
-        lock.withLock {
+        let recovered: Bool = lock.withLock {
+            let failedBefore = lastStatus.map { $0 != SettingsKeychainStatus.success } ?? false
             lastStatus = status
-            if status == SettingsKeychainStatus.success { written = max(written, pending.generation) }
+            // Only a write that got through counts: a refused one leaves the
+            // item behind, and the next flush writes everything again.
+            guard status == SettingsKeychainStatus.success else { return false }
+            written = max(written, pending.generation)
+            return failedBefore
         }
-        if status != SettingsKeychainStatus.success { onEvent(.writeFailed(status: status)) }
+        if status != SettingsKeychainStatus.success {
+            onEvent(.writeFailed(status: status))
+        } else if recovered {
+            onEvent(.writeRecovered)
+        }
     }
 
     /// Stores `value` under `key` (empty = remove). False when refused: the

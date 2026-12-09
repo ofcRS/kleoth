@@ -198,13 +198,23 @@ public enum Keychain {
     }
 
     /// Waits (at most `timeout`) for the writes already made to reach the
-    /// item: the quit, so a change made just before it is not lost.
+    /// item: the quit, so a change made just before it is not lost. Behind
+    /// the queued writes it writes once more if the item is still behind
+    /// memory (a write the Keychain refused gets one last try).
     static func flushWrites(timeout: TimeInterval = 2) {
         let done = DispatchSemaphore(value: 0)
-        writeQueue.async { done.signal() }
+        store.writePending { done.signal() }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             log.error("settings write: still waiting at quit")
+        } else if store.isBehind {
+            log.error("settings write: a change was not saved at quit, OSStatus \(store.lastWriteStatus ?? 0, privacy: .public)")
         }
+    }
+
+    /// "Try Again" after a write the Keychain refused: writes everything
+    /// memory holds once more, on the write queue.
+    static func retryWrites() {
+        store.writePending()
     }
 
     /// Outcomes and `OSStatus` codes only: never a value or a key's content.
@@ -228,6 +238,14 @@ public enum Keychain {
             }
         case .writeFailed(let status):
             log.error("settings write failed: OSStatus \(status, privacy: .public)")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { SettingsAccess.shared.writeFailed(status: status) }
+            }
+        case .writeRecovered:
+            log.notice("settings write: saved again after a failed write")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { SettingsAccess.shared.writeRecovered() }
+            }
         }
     }
 }
