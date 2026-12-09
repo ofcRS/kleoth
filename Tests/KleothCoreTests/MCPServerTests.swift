@@ -373,15 +373,18 @@ import Foundation
         #expect(pipe(&toServer) == 0 && pipe(&fromServer) == 0)
         let writer = UncheckedBox(input.joined(separator: "\n") + "\n")
         let writeEnd = toServer[1]
+        let written = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
             _ = MCPStdio.write(writer.value, to: writeEnd)
             close(writeEnd)
+            written.signal()
         }
         let done = DispatchSemaphore(value: 0)
         let serverBox = UncheckedBox(server)
         let readEnd = toServer[0], output = fromServer[1]
-        // Give the writer a head start so the lines sit in the pipe together.
-        usleep(200_000)
+        // Start the server once every line sits in the pipe (they all fit in its
+        // buffer), not after a guessed head start; 30 s is a hang guard only.
+        _ = written.wait(timeout: .now() + 30)
         Thread.detachNewThread {
             MCPStdio.run(serverBox.value, input: readEnd, output: output, maxLineBytes: maxLineBytes)
             close(output)

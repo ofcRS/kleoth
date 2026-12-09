@@ -411,9 +411,11 @@ import Testing
         defer { hung.signal() }
         let started = Date()
         await #expect(throws: KleothTimeoutError.self) {
-            _ = try await AfterMeetingEngine.offThread(seconds: 0.2) { _ = hung.wait(timeout: .now() + 30); return 1 }
+            _ = try await AfterMeetingEngine.offThread(seconds: 0.2) { _ = hung.wait(timeout: .now() + 120); return 1 }
         }
-        #expect(Date().timeIntervalSince(started) < 10)
+        // The timeout above is what happened; this is a hang guard only, far
+        // under the hung work's 120 s (a loaded CI runner stalls tests for 17 s).
+        #expect(Date().timeIntervalSince(started) < 30)
 
         let library = try LibraryFixture()
         defer { library.remove() }
@@ -430,7 +432,7 @@ import Testing
 
     final class HungRemindersBackend: RemindersBackend, @unchecked Sendable {
         func hasAccess() async -> Bool {
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(120))
             return true
         }
         func resolveList(identifier: String?, defaultTitle: String) async throws -> (id: String, title: String) { ("l", "L") }

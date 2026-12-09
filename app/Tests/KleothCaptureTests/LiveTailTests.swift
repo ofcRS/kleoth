@@ -67,12 +67,18 @@ import Testing
     @Test(arguments: 0..<formats.count)
     func everyTapFormatBecomesSixteenKilohertzMono(_ index: Int) throws {
         let spec = Self.formats[index]
+        let started = Date()
         let tail = LiveTail(seconds: 10)
         try feed(tail.mic, format: format(rate: spec.rate, channels: spec.channels, discrete: spec.discrete, interleaved: spec.interleaved), seconds: 2, voiced: spec.voiced)
-        // The feeder was made right after the tail, so the lane starts near 0.
+        let elapsed = Date().timeIntervalSince(started)
+        // Two seconds held, from where the clock was when the feeder was made:
+        // near 0, or later on a busy machine, never after the feed returned.
         let held = tail.mic.cursorSeconds
-        #expect(held > 1.9 && held < 2.3, "held \(held) s")
-        let snapshot = tail.snapshot(from: 0.5, to: 1.5)
+        #expect(held > 1.9 && held < 2.05 + elapsed, "held \(held) s after \(elapsed) s")
+        // A whole quarter second at or before the audio's start, so the window
+        // below is exactly 16,000 samples and still inside the 2 s of tone.
+        let start = (max(0, held - 2) * 4).rounded(.down) / 4
+        let snapshot = tail.snapshot(from: start + 0.5, to: start + 1.5)
         #expect(snapshot.mic.count == 16_000)
         #expect(snapshot.system.allSatisfy { $0 == 0 })
         let rms = LiveCheckAudio.rms(snapshot.mic[...])
@@ -82,15 +88,19 @@ import Testing
     }
 
     @Test func aLaneThatStartsLateIsPlacedOnTheSessionClock() throws {
+        let started = Date()
         let tail = LiveTail(seconds: 10)
         Thread.sleep(forTimeInterval: 0.3)
-        // The system tap comes up 0.3 s after the session began.
+        // The system tap comes up 0.3 s (or, on a busy machine, more) after the
+        // session began: its second of audio starts where the clock was then.
         try feed(tail.system, format: format(rate: 48_000, channels: 2), seconds: 1, voiced: [0, 1])
+        let elapsed = Date().timeIntervalSince(started)
         let cursor = tail.system.cursorSeconds
-        #expect(cursor > 1.25 && cursor < 1.5, "cursor \(cursor)")
+        #expect(cursor > 1.25 && cursor < 1.05 + elapsed, "cursor \(cursor) after \(elapsed) s")
+        let start = cursor - 1
         let lead = tail.snapshot(from: 0, to: 0.25)
         #expect(lead.system.allSatisfy { $0 == 0 })
-        #expect(LiveCheckAudio.rms(tail.snapshot(from: 0.6, to: 1.2).system[...]) > 0.3)
+        #expect(LiveCheckAudio.rms(tail.snapshot(from: start + 0.3, to: start + 0.9).system[...]) > 0.3)
     }
 
     @Test func onlyTheNewestSecondsAreKept() throws {

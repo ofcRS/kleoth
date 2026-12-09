@@ -3,8 +3,10 @@ import Foundation
 @testable import KleothCore
 
 @Suite struct TimeoutTests {
+    /// Deadlines that must not fire are hang guards: 60 s, as a loaded CI
+    /// runner can leave a test unscheduled for 17 s.
     @Test func returnsValueBeforeDeadline() async throws {
-        let value = try await withTimeout(seconds: 5) { 42 }
+        let value = try await withTimeout(seconds: 60) { 42 }
         #expect(value == 42)
     }
 
@@ -39,7 +41,7 @@ import Foundation
         do {
             _ = try await withTimeout(seconds: 0.05) { () async throws -> Int in
                 do {
-                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    try await Task.sleep(nanoseconds: 120_000_000_000)
                 } catch {
                     await flag.mark()
                     throw error
@@ -53,9 +55,10 @@ import Foundation
             Issue.record("Unexpected error: \(error)")
         }
 
-        // Give the cancelled child a moment to unwind and record the flag.
-        for _ in 0..<50 {
-            if await flag.cancelled { break }
+        // Give the cancelled child a moment to unwind and record the flag
+        // (30 s: a hang guard only, far under the operation's 120 s).
+        let end = Date().addingTimeInterval(30)
+        while await !flag.cancelled, Date() < end {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(await flag.cancelled)
@@ -73,15 +76,16 @@ import Foundation
         }
     }
 
+    /// 60 s deadlines: hang guards that must not fire (see TimeoutTests).
     @Test func returnsValueBeforeDeadline() async throws {
-        let value = try await withDeadline(seconds: 5) { 42 }
+        let value = try await withDeadline(seconds: 60) { 42 }
         #expect(value == 42)
     }
 
     @Test func propagatesTheOperationsError() async {
         struct Boom: Error {}
         do {
-            _ = try await withDeadline(seconds: 5) { () async throws -> Int in throw Boom() }
+            _ = try await withDeadline(seconds: 60) { () async throws -> Int in throw Boom() }
             Issue.record("Expected the operation's error")
         } catch is Boom {
             // expected

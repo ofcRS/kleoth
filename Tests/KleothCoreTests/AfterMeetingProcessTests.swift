@@ -6,7 +6,7 @@ import Testing
 /// suite: one child (or a handful) at a time, so they don't starve the rest
 /// of the suite on a slow CI runner (a 3-core macos-26 runner timed out a
 /// dictation test while 16 children spawned at once). Waits are on
-/// conditions, with deadlines of 20 s or more, never tight windows.
+/// conditions, with deadlines of 30 s or more, never tight windows.
 /// Invented scripts in temporary folders only.
 @Suite(.serialized) struct AfterMeetingProcessTests {
     func script(_ body: String, in dir: URL, name: String = "hook") throws -> URL {
@@ -17,7 +17,7 @@ import Testing
     }
 
     /// Whether `pid` is gone, waiting up to `seconds` (an orphan is reaped by launchd).
-    static func isGone(_ pid: pid_t, within seconds: TimeInterval = 20) async -> Bool {
+    static func isGone(_ pid: pid_t, within seconds: TimeInterval = 30) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             if kill(pid, 0) != 0, errno == ESRCH { return true }
@@ -62,14 +62,14 @@ import Testing
         #expect(statuses.isEmpty, "a timed-out run returned exit statuses \(statuses)")
     }
 
-    /// `count` runs of `sleep 30` at once with a 0.1 s timeout; the exit
+    /// `count` runs of `sleep 120` at once with a 0.1 s timeout; the exit
     /// statuses of those that did NOT report a timeout (-1: another error).
     static func timedOutRuns(_ runner: FoundationProcessRunner, count: Int) async -> [Int32] {
         await withTaskGroup(of: Int32?.self) { group in
             for _ in 0..<count {
                 group.addTask {
                     do {
-                        return try await runner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"],
+                        return try await runner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["120"],
                                                     stdin: nil, environment: [:], timeout: 0.1).status
                     } catch {
                         return error as? ProviderError == .timedOut ? nil : -1

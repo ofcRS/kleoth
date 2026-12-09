@@ -99,13 +99,16 @@ import Foundation
     /// storing it.
     @Test func cancelledSnapshotIsNotCached() async {
         let counter = Counter()
+        // The first probe waits until it is cancelled (120 s at most); the
+        // second answers at once.
         let detector = ProviderDetector(probes: Self.probes(local: { _, _ in
-            await counter.bump()
-            try? await Task.sleep(for: .milliseconds(300))
+            if await counter.bump() == 1 { try? await Task.sleep(for: .seconds(120)) }
             return .success(["m"])
         }))
         let task = Task { await detector.snapshot(settings: ProviderSettings(), openRouterKey: nil) }
-        try? await Task.sleep(for: .milliseconds(50))
+        // Cancel while the probe runs, not before it starts (30 s: a hang guard only).
+        let end = Date().addingTimeInterval(30)
+        while await counter.value == 0, Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
         task.cancel()
         _ = await task.value
         #expect(await counter.value == 1)
@@ -170,7 +173,10 @@ import Foundation
 
     actor Counter {
         var value = 0
-        func bump() { value += 1 }
+        @discardableResult func bump() -> Int {
+            value += 1
+            return value
+        }
     }
 
     actor KeyRecorder {
