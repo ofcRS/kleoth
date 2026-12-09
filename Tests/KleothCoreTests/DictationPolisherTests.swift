@@ -59,7 +59,9 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
         return out
     }
 
-    static func polisher(_ transport: HTTPTransport, timeout: TimeInterval = 8) -> DictationPolisher {
+    /// The default budget never fires (the mocks answer at once): a hang guard,
+    /// wide because a loaded CI runner can leave a test unscheduled for 17 s.
+    static func polisher(_ transport: HTTPTransport, timeout: TimeInterval = 60) -> DictationPolisher {
         DictationPolisher(
             client: OpenRouterClient(apiKey: "test-key", transport: transport),
             timeout: timeout
@@ -362,7 +364,7 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
                      MockTransport.httpResponse(url: url, statusCode: 200)),
         ])
         // A wide budget: the fallback runs on what the primary left of it, and
-        // a loaded CI runner spent most of the default 8 s on the first two
+        // a loaded CI runner spent most of the old default 8 s on the first two
         // calls (the fallback was skipped, and the index below crashed the run).
         let result = await Self.polisher(transport, timeout: 120)
             .polish(rawText: "uh ship it", context: DictationContext(languageCode: "eng"))

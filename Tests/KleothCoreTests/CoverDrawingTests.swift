@@ -41,7 +41,7 @@ private final class StubGenerator: CoverImageGenerating, @unchecked Sendable {
         case let .fail(error)?:
             throw error
         case .hang?:
-            try await Task.sleep(nanoseconds: 30_000_000_000)
+            try await Task.sleep(nanoseconds: 120_000_000_000)
             throw NeverInterrupted()
         case nil:
             throw Exhausted()
@@ -65,7 +65,7 @@ private final class InterruptedSceneClient: ChatCompleting, @unchecked Sendable 
         lock.withLock { started = true }
         // The sleep's own CancellationError is swallowed on purpose: the
         // backend's error below is what reaches the drawing.
-        try? await Task.sleep(nanoseconds: 30_000_000_000)
+        try? await Task.sleep(nanoseconds: 120_000_000_000)
         throw ProviderError.backend("The scene call was interrupted.")
     }
 }
@@ -172,11 +172,13 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
     }
 
     /// Polls (bounded) until `condition` holds, so a test acts at a known
-    /// point instead of after a guessed sleep.
+    /// point instead of after a guessed sleep. The 30 s bound is a hang guard
+    /// only (a loaded CI runner leaves tests unscheduled for 17 s).
     private func waitUntil(
         _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
-        for _ in 0..<1_000 where !condition() {
+        let end = Date().addingTimeInterval(30)
+        while !condition(), Date() < end {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         if !condition() { Issue.record("condition never held", sourceLocation: sourceLocation) }
@@ -310,7 +312,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(generator.calls == 1)
     }
 
-    /// The hung first call can only end by the budget (its own sleep is 30 s
+    /// The hung first call can only end by the budget (its own sleep is 120 s
     /// and then fails non-transiently), so a drawn cover proves the budget
     /// fired and counted as transient.
     @Test func theBudgetFiringIsARetry() async throws {
@@ -335,7 +337,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         defer { removeRoot(of: dir) }
         let generator = StubGenerator([.hang, .image(png)])
         var configured = drawing(client: sceneClient(good), generator: generator)
-        configured.budgetOverride = 30
+        configured.budgetOverride = 60    // must not fire before the cancel: a hang guard
         let drawing = configured
         let request = request(dir)
 
@@ -374,9 +376,9 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
 
     /// A scene call that never answers (OpenRouter with the Wi-Fi off) ends at
     /// the scene budget, is not retried, and never reaches the image engine.
-    /// The outer 10 s `withTimeout` is only a safety net: without the scene
+    /// The outer 30 s `withTimeout` is only a safety net: without the scene
     /// budget the hang would hold the suite for an hour, and its own error
-    /// (10 s, not 0.05 s) fails the match below.
+    /// (30 s, not 0.05 s) fails the match below.
     @Test func aHungSceneStepTimesOutAtTheSceneBudget() async throws {
         #expect(CoverDrawing.sceneBudget == 60)
         let dir = try makeMeeting()
@@ -389,7 +391,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         let request = request(dir)
 
         await #expect(throws: KleothTimeoutError(seconds: 0.05)) {
-            _ = try await withTimeout(seconds: 10) { try await drawing.draw(request) }
+            _ = try await withTimeout(seconds: 30) { try await drawing.draw(request) }
         }
         #expect(client.hasStarted)
         #expect(generator.calls == 0)

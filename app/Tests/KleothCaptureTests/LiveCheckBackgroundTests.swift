@@ -33,11 +33,16 @@ import Testing
         return dir
     }
 
+    /// Polls until `condition` holds; the 120 s bound is a hang guard only.
+    /// These tests snapshot and encode minutes of audio side by side: about
+    /// 15 s each on a green CI run, up to 30 s with four test runs at once.
     private func wait(until condition: @escaping () async -> Bool) async {
-        for _ in 0..<1_000 {
+        let end = Date().addingTimeInterval(120)
+        while Date() < end {
             if await condition() { return }
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
+        if await condition() { return }
         Issue.record("timed out waiting")
     }
 
@@ -59,23 +64,25 @@ import Testing
     /// `seconds` of both lanes at 16 kHz into the tail, a second of each in
     /// turn (the lanes sit on host time: one fed long after the other would
     /// be padded with silence): a 220 Hz tone in `mic`/`system`, silence elsewhere.
+    /// Each second is made just before it goes in: a lane first fed more than
+    /// about 2 s after the tail was made starts with silence, and making all
+    /// of it up front took that long on a busy machine (every span moved
+    /// 1.85 s with four test runs at once).
     private static func fill(_ tail: LiveTail, seconds: Double, mic: [Range<Double>], system: [Range<Double>], amplitude: Float = 0.3) {
         let rate = LiveCheckAudio.sampleRate
         let total = Int(seconds * rate)
-        func lane(_ voiced: [Range<Double>]) -> [Float] {
-            var samples = [Float](repeating: 0, count: total)
-            for span in voiced {
-                let from = Int(span.lowerBound * rate), to = min(total, Int(span.upperBound * rate))
-                for index in from..<to { samples[index] = amplitude * sinf(2 * .pi * 220 * Float(index) / Float(rate)) }
-            }
-            return samples
-        }
-        let lanes = [(tail.mic, lane(mic)), (tail.system, lane(system))]
         var offset = 0
         while offset < total {
             let run = min(16_000, total - offset)
-            for (target, samples) in lanes {
-                samples.withUnsafeBufferPointer { target.append($0.baseAddress! + offset, count: run) }
+            for (target, voiced) in [(tail.mic, mic), (tail.system, system)] {
+                var samples = [Float](repeating: 0, count: run)
+                for span in voiced {
+                    let from = max(offset, Int(span.lowerBound * rate))
+                    let to = min(offset + run, Int(span.upperBound * rate))
+                    guard from < to else { continue }
+                    for index in from..<to { samples[index - offset] = amplitude * sinf(2 * .pi * 220 * Float(index) / Float(rate)) }
+                }
+                samples.withUnsafeBufferPointer { target.append($0.baseAddress!, count: run) }
             }
             offset += run
         }

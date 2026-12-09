@@ -172,7 +172,7 @@ final class OneShotHTTPServer: @unchecked Sendable {
     }
 
     func requestHead() -> String {
-        _ = done.wait(timeout: .now() + 5)
+        _ = done.wait(timeout: .now() + 30)    // a hang guard only
         return lock.withLock { head }
     }
 

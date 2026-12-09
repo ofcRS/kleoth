@@ -36,7 +36,7 @@ private struct ScriptedTranscriber: Transcriber {
         case .fail(let error):
             throw error
         case .hang:
-            try await Task.sleep(nanoseconds: 30_000_000_000)
+            try await Task.sleep(nanoseconds: 120_000_000_000)
             return ScribeResponse(text: "too late")
         }
     }
@@ -70,7 +70,18 @@ private final class AttemptLog: @unchecked Sendable {
     private let clip = URL(fileURLWithPath: "/tmp/kleoth-test-clip.m4a")
     private let options = ScribeOptions.dictation(keyterms: [])
     /// Two attempts, a generous budget, no delay — fast tests of the retry rule itself.
-    private let fastPolicy = DictationTranscription.Policy(attempts: 2, budget: 5, retryDelay: 0)
+    /// The budget never fires in them: it is a hang guard, wide because a loaded
+    /// CI runner can leave a test unscheduled for 17 s.
+    private let fastPolicy = DictationTranscription.Policy(attempts: 2, budget: 60, retryDelay: 0)
+
+    /// Polls `condition` so a test acts at a known point instead of after a
+    /// guessed sleep. The 30 s bound is a hang guard only.
+    private func waitUntil(_ condition: () async -> Bool) async {
+        let end = Date().addingTimeInterval(30)
+        while await !condition(), Date() < end {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
 
     // MARK: - Budget
 
@@ -170,12 +181,14 @@ private final class AttemptLog: @unchecked Sendable {
             policy: DictationTranscription.Policy(attempts: 2, budget: 0.05, retryDelay: 0),
             onAttemptFailed: { attempt, error, _ in log.record(attempt, error) }
         )
+        // The budget cut the hung call: it failed as a timeout and was retried
+        // (left alone, it would have answered "too late" at attempt 1).
         #expect(result.response.text == "in time")
         #expect(result.attempts == 2)
         #expect(log.errors.first is KleothTimeoutError)
-        // Bounded by the budget, not by the hung call's own 30 s sleep (loose on
-        // purpose, for a shared CI runner).
-        #expect(Date().timeIntervalSince(started) < 10)
+        // A hang guard only, far under the hung call's own 120 s sleep: a loaded
+        // CI runner took 12.2 s to get here with the 0.05 s budget.
+        #expect(Date().timeIntervalSince(started) < 30)
     }
 
     @Test func noBudgetMeansNoTimeout() async throws {
@@ -226,10 +239,11 @@ private final class AttemptLog: @unchecked Sendable {
         let task = Task {
             try await DictationTranscription.run(
                 transcriber, fileURL: clip, options: options,
-                policy: DictationTranscription.Policy(attempts: 2, budget: 10, retryDelay: 0)
+                policy: DictationTranscription.Policy(attempts: 2, budget: 60, retryDelay: 0)
             )
         }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        // Cancel while the first attempt hangs (the 60 s budget must not get there first).
+        await waitUntil { await script.calls == 1 }
         task.cancel()
         let result = await task.result
         switch result {
@@ -246,16 +260,19 @@ private final class AttemptLog: @unchecked Sendable {
     @Test func cancellingDuringTheRetryPauseStopsTheRun() async {
         let script = Script([.fail(URLError(.networkConnectionLost)), .succeed("never")])
         let transcriber = ScriptedTranscriber(script: script)
+        let log = AttemptLog()
         let clip = self.clip
         let options = self.options
         let started = Date()
         let task = Task {
             try await DictationTranscription.run(
                 transcriber, fileURL: clip, options: options,
-                policy: DictationTranscription.Policy(attempts: 2, budget: 60, retryDelay: 120)
+                policy: DictationTranscription.Policy(attempts: 2, budget: 60, retryDelay: 120),
+                onAttemptFailed: { attempt, error, _ in log.record(attempt, error) }
             )
         }
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        // Cancel once the first attempt has failed: the pause comes next.
+        await waitUntil { log.attempts == [1] }
         task.cancel()
         let result = await task.result
         if case .success = result {
@@ -265,8 +282,8 @@ private final class AttemptLog: @unchecked Sendable {
             #expect(DictationTranscription.isCancellation(error))
         }
         #expect(await script.calls == 1)
-        // Not the 60 s budget nor the 120 s retry delay: the cancel ended it.
-        // The bound is wide because a loaded CI runner took 4.3 s to get here.
+        // Not the 120 s retry delay: the cancel ended it. A hang guard only (a
+        // loaded CI runner took 4.3 s to get here).
         #expect(Date().timeIntervalSince(started) < 30)
     }
 

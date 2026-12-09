@@ -104,11 +104,16 @@ import Testing
         + said("What about the backfill?", at: 420)
         + said("It finished an hour ago", at: 470, .you)
 
+    /// Polls until `condition` holds; the 120 s bound is a hang guard only.
+    /// The capture tests encode minutes of audio side by side: about 15 s
+    /// each on a green CI run, up to 30 s with four test runs at once.
     private func wait(until condition: @escaping () async -> Bool) async {
-        for _ in 0..<500 {
+        let end = Date().addingTimeInterval(120)
+        while Date() < end {
             if await condition() { return }
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
+        if await condition() { return }
         Issue.record("timed out waiting")
     }
 

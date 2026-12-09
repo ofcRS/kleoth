@@ -142,7 +142,7 @@ import Foundation
     private func run(shell: String, command: String, home: URL, stdin: String) async throws -> ProcessResult {
         try await FoundationProcessRunner().run(
             executable: URL(fileURLWithPath: shell), arguments: ["-c", command], stdin: Data(stdin.utf8),
-            environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"], timeout: 20
+            environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"], timeout: 60
         )
     }
 
