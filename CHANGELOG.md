@@ -6,6 +6,15 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-09
+
+### Fixed
+
+- **Your settings are no longer lost when macOS doesn't let Kleoth read them.** Kleoth keeps its settings and API keys in one Keychain item, and after every update macOS asks once whether the new version may use it. Until now, if that question was denied, cancelled, or could not be shown (the Mac asleep or locked), Kleoth carried on as if it had no settings at all: it could open the welcome window again, and closing Settings or the welcome window then saved the defaults it was showing over your real ones — API keys, the local server's key, models and the meetings folder included. Now Kleoth never treats a settings item it can't read as empty, and saves nothing until it can read it. Settings says "Kleoth can't read its settings", with the reason and an Allow Access button that asks macOS again; the menu-bar popover says so too. Kleoth also asks again when the Mac wakes or is unlocked and when you come back to it. Once it can read them, every part of the app picks them up at once — no relaunch.
+- **Kleoth no longer freezes while macOS asks about its settings.** The settings are read in the background, so the menu-bar item, the popover and recording work while the question is on screen (before, the whole app waited for an answer, for hours if nobody was there). Settings shows "Loading settings…" meanwhile.
+- While Kleoth can't read its settings, you can still record a meeting (after the "Before you record" notice, whose answer counts until Kleoth quits and is saved once it can read them), and it is saved in the meetings folder Kleoth last used. Everything that depends on your settings waits instead of guessing: dictation, call detection, automatic transcription, covers, Check that and the after-meeting actions stay off, nothing records a failure, and Transcribe or Summarize says why it can't run yet. A meeting recorded meanwhile is transcribed once the settings can be read, if automatic transcription is on.
+- Closing Settings now saves only the fields you changed, and changing one model keeps every other model as stored.
+
 ## [0.8.0] — 2026-12-08
 
 ### Added
