@@ -94,20 +94,46 @@ import Foundation
         #expect(!SettingsReadRetry.shouldRead(.launch, availability: .loading, isReading: true, lastAttemptEnded: nil, now: now))
     }
 
-    @Test func wakeAndTheButtonReadAgainWhenUnavailable() {
-        let failed = SettingsAvailability.unavailable(status: -60008)
+    /// A prompt torn down by sleep, or one that could not be shown, is asked
+    /// again by itself: on wake or unlock, and on coming back to Kleoth.
+    @Test(arguments: [Int32(-60008), -25308, -25293, -34018])
+    func aPassingFailureIsAskedAgainByItself(status: Int32) {
+        let failed = SettingsAvailability.unavailable(status: status)
         #expect(SettingsReadRetry.shouldRead(.wake, availability: failed, isReading: false, lastAttemptEnded: now, now: now))
         #expect(SettingsReadRetry.shouldRead(.button, availability: failed, isReading: false, lastAttemptEnded: now, now: now))
+        #expect(SettingsReadRetry.shouldRead(.becameActive, availability: failed, isReading: false,
+                                              lastAttemptEnded: now.addingTimeInterval(-31), now: now))
     }
 
-    /// Deny closes the prompt and Kleoth becomes active again: no new prompt
-    /// for `quietSeconds`, so Deny is not answered with the same prompt.
-    @Test func becomingActiveRightAfterADenyWaits() {
-        let denied = SettingsAvailability.unavailable(status: -128)
-        #expect(!SettingsReadRetry.shouldRead(.becameActive, availability: denied, isReading: false,
+    /// The prompt closing makes Kleoth active again: no new prompt for
+    /// `quietSeconds`.
+    @Test func becomingActiveRightAfterAnAttemptWaits() {
+        let failed = SettingsAvailability.unavailable(status: -25308)
+        #expect(!SettingsReadRetry.shouldRead(.becameActive, availability: failed, isReading: false,
                                                lastAttemptEnded: now.addingTimeInterval(-2), now: now))
-        #expect(SettingsReadRetry.shouldRead(.becameActive, availability: denied, isReading: false,
-                                              lastAttemptEnded: now.addingTimeInterval(-31), now: now))
+    }
+
+    /// Deny was the user's answer (review item 7b): only Allow Access asks
+    /// again — never a wake, an unlock or a click on Kleoth.
+    @Test func afterADenyOnlyTheButtonAsksAgain() {
+        let denied = SettingsAvailability.unavailable(status: -128)
+        #expect(!SettingsReadRetry.shouldRead(.wake, availability: denied, isReading: false,
+                                               lastAttemptEnded: now.addingTimeInterval(-3_600), now: now))
+        #expect(!SettingsReadRetry.shouldRead(.becameActive, availability: denied, isReading: false,
+                                               lastAttemptEnded: now.addingTimeInterval(-3_600), now: now))
+        #expect(SettingsReadRetry.shouldRead(.button, availability: denied, isReading: false, lastAttemptEnded: now, now: now))
+    }
+
+    /// An item that can't be decoded stays so however often it is read
+    /// (review item 7a): no read, not even from a button.
+    @Test func anUndecodableItemIsNeverReadAgain() {
+        let broken = SettingsAvailability.unavailable(status: SettingsKeychainStatus.decode)
+        for trigger in [SettingsReadRetry.Trigger.button, .wake, .becameActive] {
+            #expect(!SettingsReadRetry.shouldRead(trigger, availability: broken, isReading: false,
+                                                   lastAttemptEnded: now.addingTimeInterval(-3_600), now: now))
+        }
+        #expect(!SettingsKeychainStatus.canAskAgain(SettingsKeychainStatus.decode))
+        #expect(SettingsKeychainStatus.canAskAgain(-128))
     }
 
     @Test func neverWhileReadingOrOnceRead() {

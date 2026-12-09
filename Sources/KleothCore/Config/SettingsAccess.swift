@@ -29,6 +29,21 @@ public enum SettingsKeychainStatus {
     public static let authorizationInternal: Int32 = -60008
     /// `errSecDecode`: the item was read but is not the settings' JSON.
     public static let decode: Int32 = -26275
+    /// `errSecDuplicateItem`: an add found the item already there.
+    public static let duplicateItem: Int32 = -25299
+
+
+    /// Whether reading again can change the answer. An item that can't be
+    /// decoded stays so however often it is read: no Allow Access, no retry.
+    public static func canAskAgain(_ status: Int32) -> Bool {
+        status != decode
+    }
+
+    /// Whether the user answered the prompt themselves (Deny or Cancel): only
+    /// they ask again, from Allow Access — never a wake, unlock or click.
+    public static func isUsersAnswer(_ status: Int32) -> Bool {
+        status == userCanceled
+    }
 
     /// Plain words for a status, for the Settings caption and the log.
     public static func describe(_ status: Int32) -> String {
@@ -159,10 +174,15 @@ public enum SettingsReadRetry {
     }
 
     /// After a read ends, becoming active does not read again for this long:
-    /// the prompt closing makes Kleoth active again, and a Deny must not be
-    /// answered with the same prompt at once.
+    /// the prompt closing makes Kleoth active again.
     public static let quietSeconds: TimeInterval = 30
 
+    /// - An item that can't be decoded is never read again (nothing changes it).
+    /// - After Deny (`userCanceled`), only the button reads again: the user
+    ///   said no, and a wake, unlock or click must not ask the same thing.
+    /// - Any other failure (a prompt torn down by sleep, one that could not
+    ///   be shown) is read again on wake and unlock, and on becoming active
+    ///   once `quietSeconds` have passed.
     public static func shouldRead(
         _ trigger: Trigger,
         availability: SettingsAvailability,
@@ -172,14 +192,20 @@ public enum SettingsReadRetry {
     ) -> Bool {
         // One read at a time; once read, never again this launch.
         guard !isReading, !availability.isAvailable else { return false }
+        if trigger == .launch {
+            return availability == .loading && lastAttemptEnded == nil
+        }
+        guard case .unavailable(let status) = availability,
+              SettingsKeychainStatus.canAskAgain(status) else { return false }
         switch trigger {
         case .launch:
-            return availability == .loading && lastAttemptEnded == nil
-        case .button, .wake:
-            if case .unavailable = availability { return true }
             return false
+        case .button:
+            return true
+        case .wake:
+            return !SettingsKeychainStatus.isUsersAnswer(status)
         case .becameActive:
-            guard case .unavailable = availability else { return false }
+            guard !SettingsKeychainStatus.isUsersAnswer(status) else { return false }
             guard let lastAttemptEnded else { return true }
             return now.timeIntervalSince(lastAttemptEnded) >= quietSeconds
         }
