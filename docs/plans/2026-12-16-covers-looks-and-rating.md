@@ -298,8 +298,8 @@ file. Older records decode with the new keys absent; an older Kleoth ignores the
 Codex draws, Claude Code (sonnet) writes the scenes, on copies of twelve real meetings outside the repo;
 every picture was looked at.
 
-- **Thirteen covers, no failure:** 47–94 s of drawing each, after a scene call of 10–30 s. Every look at
-  least twice. Every letter right: thirteen words on three sets, two poster titles.
+- **Thirteen covers, no failure:** 47–94 s of drawing each, and 14–43 s more for the scene and the rest.
+  Every look at least twice. Every letter right: thirteen words on three sets, two poster titles.
 - **Random:** seven meetings in a row gave one set, free hand, film poster, one story, brand world, one set,
   free hand; no look twice within three.
 - **The gate and the names:** a meeting of a sensitive kind came back `sensitive`, nothing drawn; a meeting
@@ -308,8 +308,9 @@ every picture was looked at.
   without it and two with it: free hand went from one animal in two to two in two, both in sunlight; film
   poster from black and violet grounds to sunny yellow and sky blue in both, one of the two with an
   animal as the hero. Two scenes a side show a direction, not a rate.
-- **New Cover on the disliked cover itself** (a dark one): another look in all three tries,
-  an animal in the centre each time, bright grounds.
+- **New Cover on the disliked cover itself** (a dark one): One set with words in all three
+  tries (four looks were in the draw: chance), an animal in the centre each time, on saturated colour
+  instead of near-black. One of the three was drawn.
 - **The row:** drawn in every state, light and dark, wide and narrow, without a window on screen
   (`KLEOTH_DEMO_SCRIPT=rating`). Driven by key events in a window that was never shown: Tab reaches the
   stars, arrows and 1–5 set them, other digits do nothing, Tab goes on to both fields, Return saves,
