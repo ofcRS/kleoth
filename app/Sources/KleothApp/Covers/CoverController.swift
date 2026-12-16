@@ -65,6 +65,15 @@ final class CoverController: ObservableObject {
     /// queued job has no entry yet: the generation check stops it instead.
     private var jobs: [String: Task<Void, Never>] = [:]
     private let store = CoverStore()
+    private let feedback = CoverFeedbackStore()
+    /// What the rating row holds but hasn't saved, per standardized path. Not
+    /// published: a keystroke redraws the row only, not History.
+    private var ratingDrafts: [String: CoverRatingDraft] = [:]
+    /// Meetings whose rating question was asked back with Rate This Cover…
+    private var reopenedRatings: Set<String> = []
+    /// `DemoDirector`'s verification frames only: the state the row shows in a
+    /// demo launch, which otherwise never asks. Nothing is ever saved there.
+    @Published var demoRating: (state: CoverRatingState, draft: CoverRatingDraft?)?
     private let log = Logger(subsystem: "dev.kleoth", category: "Covers")
 
     init() {
@@ -143,6 +152,7 @@ final class CoverController: ObservableObject {
         guard engine != nil else { return }
         let dir = meeting.directory
         let path = key(dir)
+        saveDraft(in: dir)
         do {
             try store.remove(in: dir, now: Date()) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
             revision &+= 1
@@ -184,7 +194,7 @@ final class CoverController: ObservableObject {
         failures[key(dir)]
     }
 
-    /// A deleted meeting: drop its failure line, and cancel a running job for
+    /// A deleted meeting: drop its failure line and unsaved rating, and cancel a running job for
     /// it so a trashed meeting doesn't cost one more paid call. No generation
     /// bump: the job is still current, so `runJob` cleans up after it as
     /// usual, and `fail()` shows nothing for a cancelled job. A job still
@@ -192,7 +202,78 @@ final class CoverController: ObservableObject {
     func forget(_ dir: URL) {
         let path = key(dir)
         failures[path] = nil
+        ratingDrafts[path] = nil
         jobs[path]?.cancel()
+    }
+
+    // MARK: - Rating
+
+    /// What the rating row under this meeting's cover shows, read fresh (the
+    /// page re-reads it on every publish, as it does `record(for:)`).
+    func ratingState(for dir: URL) -> CoverRatingState {
+        if DemoMode.isOn { return demoRating?.state ?? .none }
+        guard engine != nil else { return .none }
+        let state = CoverRatingState.of(meetingDir: dir, covers: store, feedback: feedback)
+        if case .dismissed(let record) = state, reopenedRatings.contains(key(dir)) { return .ask(record) }
+        return state
+    }
+
+    /// What was typed for this very cover and not saved yet.
+    func ratingDraft(for record: CoverRecord, in dir: URL) -> CoverRatingDraft? {
+        if DemoMode.isOn { return demoRating?.draft }
+        return ratingDrafts[key(dir)].flatMap { $0.record.createdAt == record.createdAt ? $0 : nil }
+    }
+
+    /// Mirrors the row's unsaved text; nil forgets it.
+    func keep(_ draft: CoverRatingDraft?, in dir: URL) {
+        ratingDrafts[key(dir)] = draft
+    }
+
+    /// Saves stars and comments to the meeting's `cover-feedback.json`, for the
+    /// cover they were given to.
+    func saveRating(_ draft: CoverRatingDraft, in dir: URL) throws {
+        guard !DemoMode.isOn else { return }
+        var rating = CoverRating(of: draft.record)
+        rating.stars = draft.stars
+        rating.liked = draft.liked
+        rating.disliked = draft.disliked
+        rating.ratedAt = CoverRecord.timestamp(Date())
+        try write(rating, in: dir)
+    }
+
+    /// Not now: the question is put away for this cover.
+    func dismissRating(of record: CoverRecord, in dir: URL) throws {
+        guard !DemoMode.isOn else { return }
+        var rating = CoverRating(of: record)
+        rating.dismissedAt = CoverRecord.timestamp(Date())
+        try write(rating, in: dir)
+    }
+
+    /// Rate This Cover… after a Not now.
+    func reopenRating(in dir: URL) {
+        reopenedRatings.insert(key(dir))
+        revision &+= 1
+    }
+
+    private func write(_ rating: CoverRating, in dir: URL) throws {
+        do {
+            try feedback.save(rating, in: dir)
+        } catch {
+            // The error names the file and the reason, never a comment.
+            log.error("rating not saved in \(dir.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+        let path = key(dir)
+        ratingDrafts[path] = nil
+        reopenedRatings.remove(path)
+        revision &+= 1
+    }
+
+    /// Stars chosen but not saved count as given: saved before the cover they
+    /// belong to is replaced or removed, so the next one can use them.
+    private func saveDraft(in dir: URL) {
+        guard let draft = ratingDrafts[key(dir)], draft.stars > 0 else { return }
+        try? saveRating(draft, in: dir)
     }
 
     // MARK: - Private
@@ -212,6 +293,7 @@ final class CoverController: ObservableObject {
         guard let engine else { return }
         let path = key(dir)
         guard !busyPaths.contains(path) else { return }
+        saveDraft(in: dir)
         let gen = generation
         if engine == .localServer {
             guard let queue = RecordingController.shared else {
@@ -299,6 +381,8 @@ final class CoverController: ObservableObject {
             // waits, ImageIO), and this actor only sees the outcome. (That holds
             // while the packages leave `NonisolatedNonsendingByDefault` off.)
             let outcome = try await drawing.draw(request)
+            // A comment typed under the old cover while this one was drawn.
+            saveDraft(in: dir)
             // Written even when cancelled meanwhile: the files changed, so
             // the list and the page must say so.
             revision &+= 1

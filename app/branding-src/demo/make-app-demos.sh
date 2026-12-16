@@ -5,6 +5,7 @@
 #     → docs/assets/demo-meeting.gif, demo-viewer.gif, screenshot-detail.png
 #   KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <data-dir>
 #     → <dir>/frame-000N.png: the meeting page with a cover (verification, no GIF; nothing under docs/)
+#       KLEOTH_DEMO_SCRIPT=rating: the cover's rating row and Settings' Covers section instead, no window on screen
 #
 # data-dir is what make-demo-data.ts wrote (a stand-in for ~/Kleoth, marked .kleoth-demo) — or a hand-made
 # folder of fictional copies carrying the same marker, like the covers-hero fixtures; without
@@ -68,7 +69,10 @@ for key in CFBundleURLTypes NSMicrophoneUsageDescription NSAudioCaptureUsageDesc
   plutil -remove "$key" "$PLIST"
 done
 cp app/.build/debug/KleothApp "$APP/Contents/MacOS/Kleoth"
-cp -R app/.build/debug/KleothApp_KleothApp.bundle "$APP/Contents/Resources/"
+cp -R app/.build/debug/*.bundle "$APP/Contents/Resources/"
+# As in make-app.sh: without the framework dyld stops the copy before its first line runs.
+mkdir -p "$APP/Contents/Frameworks"
+ditto app/.build/debug/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.framework"
 [ -f app/bundle/Kleoth.icns ] && cp app/bundle/Kleoth.icns "$APP/Contents/Resources/"
 # Ad hoc, no entitlements: not the "Kleoth Self-Signed" identity your Keychain item trusts.
 codesign --force --sign - "$APP" >/dev/null
@@ -88,7 +92,7 @@ encode() { # <film dir> <out.gif>
 }
 
 # Verification frames only (plan 2026-09-25): KLEOTH_DEMO_FRAMES=<dir> films the
-# `cover` script into <dir> as PNGs and stops — nothing under docs/ is touched.
+# `cover` script (or KLEOTH_DEMO_SCRIPT's) into <dir> as PNGs and stops — nothing under docs/ is touched.
 # (It still needs ffmpeg: the check above runs first.)
 if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   mkdir -p "$KLEOTH_DEMO_FRAMES"
@@ -96,7 +100,7 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
-  film cover "$FRAMES"
+  film "${KLEOTH_DEMO_SCRIPT:-cover}" "$FRAMES"
   ls -1 "$FRAMES"/frame-*.png
   exit 0
 fi

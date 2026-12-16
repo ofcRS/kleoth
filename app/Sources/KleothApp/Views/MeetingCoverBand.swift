@@ -40,6 +40,9 @@ struct MeetingCoverMenuItems: View {
             Text(pictureLine)
             Menu("New Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!canDraw)
+            if case .dismissed = covers.ratingState(for: meeting.directory) {
+                Button("Rate This Cover…") { covers.reopenRating(in: meeting.directory) }
+            }
             // Not while a cover job is queued or running: it would install
             // its picture over the `removed` record afterwards, undoing the
             // removal (and its guard against the automatic hook) at the

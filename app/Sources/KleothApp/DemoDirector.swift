@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import ImageIO
+import KleothCore
 import SwiftUI
 import UniformTypeIdentifiers
 import Vision
@@ -30,6 +31,10 @@ final class DemoDirector {
         /// offsets, light then dark, then a meeting without one. Verification
         /// frames, not a README film.
         case cover
+        /// The rating row in each of its states, the page it sits on, and
+        /// Settings' Covers section per engine, light then dark. Drawn straight
+        /// into images: no window is ever on screen. Verification frames.
+        case rating
         /// The packaged-app smoke test (`app/smoke-test.sh`): History's three
         /// scopes with a meeting open, then Settings' six pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
@@ -75,7 +80,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating or smoke")
         }
         // The controllers History reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -131,6 +136,7 @@ final class DemoDirector {
         // A detail pane of about 700 pt, so the band is about 350 pt: inside
         // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
         case .cover: return CGSize(width: 1000, height: 680)
+        case .rating: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -149,6 +155,13 @@ final class DemoDirector {
             Self.quit("timed out")
         }
         Task { @MainActor in
+            if script == .rating {
+                try? await Task.sleep(for: .seconds(1))   // the meeting list loads
+                await ratingScript(recording)
+                writer.finish(hold: 0)
+                Self.report("wrote \(writer.frameCount) frames")
+                return NSApp.terminate(nil)
+            }
             if script == .viewer {
                 // The list and its selection exist before the window does: an
                 // empty Recordings detail ("Select a recording") inflates the
@@ -169,6 +182,7 @@ final class DemoDirector {
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
             case .cover: await coverScript(recording)
+            case .rating: break   // above, without a window
             case .smoke:
                 let failures = await smokeScript(recording, dictation, screen)
                 writer.finish(hold: 0)
@@ -336,6 +350,75 @@ final class DemoDirector {
         await hold(1.5)
         caption = "light · no cover"
         capture()
+    }
+
+    /// `rating`: what `CoverRatingRow` looks like in every state, which a demo
+    /// launch never shows by itself, and what Settings says about covers.
+    private func ratingScript(_ recording: RecordingController) async {
+        guard let covers, let meeting = recording.recentMeetings.first(where: { $0.coverImageURL != nil }) else {
+            return Self.report("no meeting with a cover in the demo folder")
+        }
+        let record = CoverRecord(
+            state: .drawn, style: CoverStyle.filmPoster.rawValue, createdAt: "2026-01-05T10:00:00Z",
+            subject: "the lighthouse relaunch", hero: "a striped lighthouse", look: "two-colour lithograph")
+        var rating = CoverRating(of: record)
+        rating.stars = 4
+        rating.liked = "The lighthouse reads at once, even in the list."
+        rating.disliked = "Too dark"
+        let chosen = CoverRatingDraft(record: record, rating: rating)
+        var starsOnly = CoverRatingDraft(record: record, rating: nil)
+        starsOnly.stars = 4
+
+        for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            func still<Content: View>(_ content: Content, _ size: CGSize, _ caption: String) async {
+                let root = content
+                    .environmentObject(recording)
+                    .environmentObject(covers)
+                    .environmentObject(AfterMeetingController.sharedInstance())   // never started in demo mode
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                // Never ordered in: it only gives the view a window's appearance and scale.
+                let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                                      backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: appearance)
+                let host = NSHostingView(rootView: root)
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                await hold(0.8)
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                guard let image = rep.cgImage else { return }
+                writer.add(image, pointSize: size, caption: "\(name) · \(caption)", time: Double(writer.frameCount))
+            }
+            func row(_ rating: CoverRating?, _ draft: CoverRatingDraft?, isWide: Bool = true) -> some View {
+                CoverRatingRow(directory: meeting.directory, record: record, rating: rating, draft: draft, isWide: isWide)
+                    .padding()
+            }
+            await still(row(nil, nil), CGSize(width: 700, height: 60), "asks")
+            await still(row(nil, starsOnly), CGSize(width: 700, height: 170), "a star chosen")
+            await still(row(nil, chosen, isWide: false), CGSize(width: 440, height: 270), "filled in, narrow")
+            await still(row(rating, nil), CGSize(width: 700, height: 60), "saved")
+            await still(row(rating, chosen), CGSize(width: 700, height: 170), "being edited")
+            for (state, draft, caption) in [
+                (CoverRatingState.ask(record), CoverRatingDraft?.none, "the page asks"),
+                (.ask(record), starsOnly, "the page, a star chosen"),
+                (.rated(record, rating), nil, "the page, rated"),
+            ] {
+                covers.demoRating = (state, draft)
+                await still(MeetingDetailView(meeting: meeting), windowSize, caption)
+            }
+            covers.demoRating = nil
+            for engine in [CoverEngine.offValue] + CoverEngine.allCases.map(\.rawValue) {
+                let form = Form {
+                    SettingsCoversSection(
+                        coverEngine: .constant(engine), coverAutomatic: .constant(true),
+                        coverStyle: .constant(CoverSettings.randomStyleValue), coverModel: .constant(""))
+                }
+                .formStyle(.grouped)
+                await still(form, CGSize(width: 580, height: 400), "Settings · Covers · \(engine)")
+            }
+        }
     }
 
     /// `smoke`: the meeting page, History's other two scopes, then every
