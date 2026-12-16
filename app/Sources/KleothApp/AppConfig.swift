@@ -183,7 +183,7 @@ enum AppConfig {
         }
         if let style = Keychain.get(Keychain.Account.coverStyle), !style.isEmpty {
             let raw = style.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            merged.coverSettings.style = CoverStyle(rawValue: raw)          // "auto" / unknown → nil
+            merged.coverSettings.style = CoverStyle(rawValue: raw)          // "random", an old style, unknown → nil
         }
         if let models = Keychain.get(Keychain.Account.coverModels), !models.isEmpty {
             merged.coverSettings.models = CoverSettings.parseModels(models)

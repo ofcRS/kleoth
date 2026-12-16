@@ -1,63 +1,77 @@
 import Foundation
 
-/// The look of a meeting cover. The raw value is the stored id (`cover_style`,
-/// `cover.json`'s `style`, the scene step's `style` field, `--style`).
+/// The look of a meeting cover (covers looks and rating design §2). The raw
+/// value is the stored id: `cover_style`, `cover.json`'s `style`, `--style`.
+/// What each one asks of the scene step and of the image engine is in
+/// `CoverScenePrompts` and `CoverPrompt`.
 public enum CoverStyle: String, Codable, CaseIterable, Sendable, Identifiable {
-    case animation, illustration, sketch, clay
+    /// One impossible object or scene, a different artist every time.
+    case freeHand = "free-hand"
+    /// The main topic in a centre square, two to four smaller pieces beside it.
+    case oneSet = "one-set"
+    /// The same set, with each topic's word lettered on its piece.
+    case oneSetWords = "one-set-words"
+    /// One event in which the other topics act on the main one.
+    case oneStory = "one-story"
+    /// One icon and one title word, printed as a film poster.
+    case filmPoster = "film-poster"
+    /// The subject at giant scale in a real place, real logos allowed.
+    case brandWorld = "brand-world"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .animation: return "Animation"
-        case .illustration: return "Illustration"
-        case .sketch: return "Sketch"
-        case .clay: return "Clay"
+        case .freeHand: return "Free hand"
+        case .oneSet: return "One set"
+        case .oneSetWords: return "One set with words"
+        case .oneStory: return "One story"
+        case .filmPoster: return "Film poster"
+        case .brandWorld: return "Brand world"
         }
     }
 
-    /// The sentence after "Style:" in the image prompt (design doc §3.4, as
-    /// settled by the look test on 2026-09-25: Sketch's washes now fill the
-    /// picture, because "on warm off-white paper" drew a paper margin in 3 of 4
-    /// sketches; "the square" became "the whole picture" when covers went wide
-    /// on 2026-09-28). The style lives in the prompt, not in the scene: the scene
-    /// step is told to describe only what is visible, so one scene can be
-    /// redrawn in any style.
-    public var promptSentence: String {
+    /// Whether the look shows several of the meeting's topics or only the main one.
+    public var showsSeveralTopics: Bool {
         switch self {
-        case .animation:
-            return "soft 3D animated-film look, rounded plush-toy characters, warm pastel colours, soft even light."
-        case .illustration:
-            return "flat 2D storybook illustration, simple rounded shapes, soft pastel palette, subtle paper grain, clean outlines."
-        case .sketch:
-            return "friendly hand-drawn pencil sketch with light watercolour washes that fill the whole picture, warm off-white paper tone."
-        case .clay:
-            return "handmade clay-and-felt miniature diorama, stop-motion look, tactile textures, soft studio light."
+        case .oneSet, .oneSetWords, .oneStory: return true
+        case .freeHand, .filmPoster, .brandWorld: return false
+        }
+    }
+
+    /// The name of the style in a `cover.json`, the four of Kleoth ≤ 0.8
+    /// included: they are no longer drawn, but their covers still show.
+    public static func displayName(forStored raw: String) -> String {
+        if let style = CoverStyle(rawValue: raw) { return style.displayName }
+        switch raw {
+        case "animation": return "Animation"
+        case "illustration": return "Illustration"
+        case "sketch": return "Sketch"
+        case "clay": return "Clay"
+        default: return raw
         }
     }
 }
 
-/// Which style a cover job asks for. `CoverDrawing.Request.fixedStyle` is a
-/// plain optional, where nil means "the scene step picks by mood" (§3.3). That
-/// can't also mean "whatever Settings says", and New Cover ▸ needs both. Its
-/// Automatic Style is an explicit pick, and §3.3 says "a style fixed in
-/// Settings or chosen from New Cover ▸ wins", so it beats a fixed Settings
-/// style. Draw Cover, Try Again and the automatic hook follow Settings (§3.5).
-/// It lives in core, beside `CoverStyle`, so the mapping is tested.
+/// Which look a cover job asks for. `CoverDrawing.Request.style` is a plain
+/// optional, where nil means Random. That can't also mean "whatever Settings
+/// says", and New Cover ▸ needs both: its Random is an explicit pick that beats
+/// a look pinned in Settings, while Draw Cover, Try Again and the automatic
+/// hook follow Settings. It lives in core, beside `CoverStyle`, so the mapping
+/// is tested.
 public enum CoverStyleChoice: Sendable, Equatable {
-    /// The Style setting at the time the job runs (nil there = by mood).
+    /// The Look setting at the time the job runs (nil there = Random).
     case settings
-    /// The scene step picks by mood, whatever Settings says.
-    case automatic
-    /// This style, whatever Settings says.
+    /// Random, whatever Settings says.
+    case random
+    /// This look, whatever Settings says.
     case fixed(CoverStyle)
 
-    /// `CoverDrawing.Request.fixedStyle` for this choice, given the Style
-    /// setting (nil = Automatic).
-    public func fixedStyle(settingsStyle: CoverStyle?) -> CoverStyle? {
+    /// `CoverDrawing.Request.style` for this choice, given the Look setting.
+    public func style(settingsStyle: CoverStyle?) -> CoverStyle? {
         switch self {
         case .settings: return settingsStyle
-        case .automatic: return nil
+        case .random: return nil
         case .fixed(let style): return style
         }
     }
@@ -126,7 +140,7 @@ public struct CoverSettings: Sendable, Equatable {
     /// `cover_automatic`: draw right after a summary is saved. On unless the
     /// stored value is exactly `"false"`.
     public var automatic: Bool
-    /// `cover_style`; nil = Automatic (the scene step picks by mood).
+    /// `cover_style`; nil = Random (`CoverStylePicker`).
     public var style: CoverStyle?
     /// `cover_models`: per-engine image-model overrides. Absent → `engine.defaultModel`.
     public var models: [CoverEngine: String]
@@ -145,8 +159,12 @@ public struct CoverSettings: Sendable, Equatable {
 
     // MARK: - Parsing
 
+    /// The `cover_style` value of Random.
+    public static let randomStyleValue = "random"
+
     /// Garbage never fails a load: an unknown engine reads as Off, an unknown
-    /// style as Automatic, an undecodable `cover_models` as no overrides.
+    /// style — the four of Kleoth ≤ 0.8 and its `auto` included — as Random, an
+    /// undecodable `cover_models` as no overrides.
     public static func load(config: [String: String]) -> CoverSettings {
         var settings = CoverSettings()
         if let raw = config["cover_engine"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -154,7 +172,7 @@ public struct CoverSettings: Sendable, Equatable {
         }
         settings.automatic = config["cover_automatic"] != "false"   // anything but "false" is on
         if let raw = config["cover_style"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            settings.style = CoverStyle(rawValue: raw)            // "auto", unknown → nil
+            settings.style = CoverStyle(rawValue: raw)            // "random", "auto", "sketch", unknown → nil
         }
         settings.models = parseModels(config["cover_models"])
         return settings
@@ -214,6 +232,6 @@ public struct CoverSettings: Sendable, Equatable {
     /// The `cover_engine` value to persist: never empty (see `CoverEngine.offValue`).
     public var engineStorageValue: String { engine?.rawValue ?? CoverEngine.offValue }
 
-    /// The `cover_style` value to persist; Automatic is written as `"auto"`.
-    public var styleStorageValue: String { style?.rawValue ?? "auto" }
+    /// The `cover_style` value to persist; Random is written as `"random"`.
+    public var styleStorageValue: String { style?.rawValue ?? Self.randomStyleValue }
 }

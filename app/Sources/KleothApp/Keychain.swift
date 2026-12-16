@@ -97,8 +97,9 @@ public enum Keychain {
         /// else (or absent) draws one after each summary. New key: NOT in
         /// `legacyAccounts`.
         public static let coverAutomatic = "cover_automatic"
-        /// A `CoverStyle` raw value, or `"auto"` for Automatic (the scene step
-        /// picks by mood). New key: NOT in `legacyAccounts`.
+        /// A `CoverStyle` raw value, or `"random"` for a look picked per
+        /// meeting. The values of Kleoth ≤ 0.8 (`auto`, `sketch`, …) read as
+        /// Random. New key: NOT in `legacyAccounts`.
         public static let coverStyle = "cover_style"
         /// JSON map of per-engine image models (`CoverSettings.modelsJSON`).
         /// New key: NOT in `legacyAccounts`.

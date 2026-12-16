@@ -1,8 +1,9 @@
 import Foundation
 
 /// One meeting's cover, start to finish (design doc 2026-09-24 §3.2 "Order",
-/// §3.4, §4.1, §5): the summary → the scene step → the image engine → a
-/// normalized `cover.jpg` and its `cover.json`.
+/// §4.1, §5; covers looks and rating design §3): the plan (`CoverPlanner`: the
+/// look and the scene) → the image engine → a normalized `cover.jpg` and its
+/// `cover.json`.
 ///
 /// The app and `kleoth illustrate` both draw through this, so the budget, the
 /// retry rule, the sensitive skip and the History wording are the same
@@ -16,15 +17,14 @@ public struct CoverDrawing: Sendable {
         public var engine: CoverEngine
         /// The image model, as sent; empty for Codex, which uses its own tool.
         public var model: String
-        /// Settings' fixed style or New Cover ▸'s pick; nil lets the scene
-        /// step choose by the meeting's mood.
-        public var fixedStyle: CoverStyle?
+        /// The look pinned in Settings or picked in New Cover ▸; nil is Random.
+        public var style: CoverStyle?
 
-        public init(meetingDir: URL, engine: CoverEngine, model: String, fixedStyle: CoverStyle?) {
+        public init(meetingDir: URL, engine: CoverEngine, model: String, style: CoverStyle?) {
             self.meetingDir = meetingDir
             self.engine = engine
             self.model = model
-            self.fixedStyle = fixedStyle
+            self.style = style
         }
     }
 
@@ -40,18 +40,8 @@ public struct CoverDrawing: Sendable {
     /// The History line's fixed start; `message(for:engine:)` adds the reason.
     public static let failurePrefix = "Couldn't draw a cover — "
 
-    /// Seconds the scene step may take (measured at 2–12 s). It exists
-    /// because the scene step's transport may wait for connectivity:
-    /// `URLSessionTransport()` waits for a network with a 1,200 s request
-    /// timeout, so a scene on OpenRouter with the Wi-Fi off would spin until
-    /// the network came back and hold up the cloud queue. The app and the CLI
-    /// now give the scene call `CoverEngineFactory.cloudTransport`, which
-    /// fails at once offline; this budget still bounds a stalled network and a
-    /// CLI backend that never answers. The step is not retried — the retry
-    /// covers only the image call — so a hang reads "Timed out after 60 s".
-    public static let sceneBudget: TimeInterval = 60
-
-    public let sceneWriter: CoverSceneWriter
+    /// The look and the scene.
+    public let planner: CoverPlanner
     /// Who writes the scene, recorded as `scene_provider`.
     public let sceneProvider: AIProvider
     public let generator: any CoverImageGenerating
@@ -62,16 +52,16 @@ public struct CoverDrawing: Sendable {
     /// Moves a replaced picture to the Trash (`FileManager.trashItem` in the
     /// app and the CLI), injected so tests never touch the real Trash.
     public let trash: @Sendable (URL) throws -> Void
-    /// Tests only: replaces `sceneBudget` (60 s) and `engine.budget` (90–300 s)
-    /// with something a test can wait for. nil in production.
+    /// Tests only: replaces `CoverPlanner.sceneBudget` and `engine.budget`
+    /// (90–300 s) with something a test can wait for. nil in production.
     public var budgetOverride: TimeInterval?
 
     public init(
-        sceneWriter: CoverSceneWriter, sceneProvider: AIProvider, generator: any CoverImageGenerating,
+        planner: CoverPlanner, sceneProvider: AIProvider, generator: any CoverImageGenerating,
         store: CoverStore = .init(), retryDelay: TimeInterval = 2,
         now: @escaping @Sendable () -> Date = Date.init, trash: @escaping @Sendable (URL) throws -> Void
     ) {
-        self.sceneWriter = sceneWriter
+        self.planner = planner
         self.sceneProvider = sceneProvider
         self.generator = generator
         self.store = store
@@ -82,14 +72,12 @@ public struct CoverDrawing: Sendable {
 
     // MARK: - Drawing
 
-    /// Writes the scene, then either records a sensitive skip or draws,
+    /// Plans the cover, then either records a sensitive skip or draws,
     /// normalizes and installs the picture (the previous one goes to the Trash).
     ///
-    /// The scene step runs once under `sceneBudget`. Each image attempt runs
-    /// under `engine.budget`; a transient failure (`isTransient`) gets
-    /// `engine.retries` more tries after `retryDelay`.
-    /// On New Cover the previous scene goes to the scene step so the new
-    /// picture shows a different idea.
+    /// Each image attempt runs under `engine.budget`; a transient failure
+    /// (`isTransient`) gets `engine.retries` more tries after `retryDelay`. The
+    /// plan has its own budget and is never retried for a failure.
     ///
     /// Throws `CoverError.noSummary` before any call when there is no
     /// summary; otherwise the scene step's, the engine's or the store's error
@@ -102,22 +90,11 @@ public struct CoverDrawing: Sendable {
     /// Off from a failure and show no error line for it.
     public func draw(_ request: Request) async throws -> Outcome {
         let dir = request.meetingDir
-        let (title, summary) = try Self.loadInputs(meetingDir: dir)
-        let existing = store.record(in: dir)
-        // Only a drawn record has a scene worth steering away from.
-        let previousScene = existing?.state == .drawn ? existing?.scene : nil
-        let scene: CoverScene
-        let sceneCost: Double
-        let sceneWriter = self.sceneWriter
-        let fixedStyle = request.fixedStyle
+        var planner = self.planner
+        if let budgetOverride { planner.budgetOverride = budgetOverride }
+        let plan: CoverPlan
         do {
-            // One attempt under `sceneBudget`; a `KleothTimeoutError` here is
-            // final (the retry loop is the image step's alone).
-            (scene, sceneCost) = try await withTimeout(seconds: budgetOverride ?? Self.sceneBudget) {
-                try await sceneWriter.write(
-                    title: title, summary: summary, fixedStyle: fixedStyle, previousScene: previousScene
-                )
-            }
+            plan = try await planner.plan(meetingDir: dir, style: request.style)
         } catch {
             // The image step's rule: a backend whose call was torn down by
             // the cancel may report an ordinary failure; the cancel wins.
@@ -126,12 +103,13 @@ public struct CoverDrawing: Sendable {
             throw error
         }
         try Task.checkCancellation()
+        let scene = plan.scene
 
         if scene.sensitive {
             let record = CoverRecord(
                 state: .skipped, reason: "sensitive", sceneProvider: sceneProvider.rawValue,
-                sceneModel: sceneWriter.model, createdAt: CoverRecord.timestamp(now()),
-                cost: sceneCost > 0 ? sceneCost : nil
+                sceneModel: planner.sceneWriter.model, createdAt: CoverRecord.timestamp(now()),
+                cost: plan.cost > 0 ? plan.cost : nil
             )
             // A picture already on disk stays what it is, record and all: a
             // New Cover that came back sensitive changes nothing (§3.5, §5).
@@ -141,38 +119,22 @@ public struct CoverDrawing: Sendable {
 
         let started = ContinuousClock.now
         let image = try await generate(
-            prompt: CoverPrompt.imagePrompt(scene: scene.scene, style: scene.style), request: request
+            prompt: CoverPrompt.imagePrompt(for: scene), request: request
         )
         let seconds = Self.seconds(since: started)
         let jpeg = try CoverImageFile.normalize(image.data)
-        let total = (image.cost ?? 0) + sceneCost
+        let total = (image.cost ?? 0) + plan.cost
         let record = CoverRecord(
             state: .drawn, engine: request.engine.rawValue, model: request.model, style: scene.style.rawValue,
-            scene: scene.scene, sceneProvider: sceneProvider.rawValue, sceneModel: sceneWriter.model,
-            createdAt: CoverRecord.timestamp(now()), cost: total > 0 ? total : nil, seconds: seconds
+            scene: scene.scene, sceneProvider: sceneProvider.rawValue, sceneModel: planner.sceneWriter.model,
+            createdAt: CoverRecord.timestamp(now()), cost: total > 0 ? total : nil, seconds: seconds,
+            subject: scene.subject, topics: scene.topics.isEmpty ? nil : scene.topics, stage: scene.stage,
+            hero: scene.hero, look: scene.look, word: scene.word
         )
         // Covers → Off while the picture was being normalized: still nothing written.
         try Task.checkCancellation()
         try store.install(jpeg: jpeg, record: record, in: dir, trash: trash)
         return .drawn(record)
-    }
-
-    /// The scene step's inputs, read the same way by `draw` and by
-    /// `kleoth illustrate --dry-run`. Throws `CoverError.noSummary` when
-    /// `summary.json` is missing or unreadable: the scene is never written
-    /// from the transcript.
-    ///
-    /// The title is the summary's own (trimmed, non-empty) first — the
-    /// model's specific name for the meeting, which the look test drew from —
-    /// then `meta.json`'s, which may still be a placeholder such as
-    /// "Meeting 2026-09-24", then the folder name.
-    public static func loadInputs(meetingDir: URL) throws -> (title: String, summary: MeetingSummary) {
-        let meetings = MeetingStore(baseDir: meetingDir.deletingLastPathComponent())
-        guard let summary = try? meetings.loadSummary(in: meetingDir) else { throw CoverError.noSummary }
-        let title = nonBlank(summary.title)
-            ?? nonBlank((try? meetings.loadMetadata(in: meetingDir))?.title)
-            ?? meetingDir.lastPathComponent
-        return (title, summary)
     }
 
     // MARK: - Failures
@@ -288,11 +250,6 @@ public struct CoverDrawing: Sendable {
 
     private static func isTransientStatus(_ status: Int) -> Bool {
         status == 408 || status == 429 || (500...599).contains(status)
-    }
-
-    private static func nonBlank(_ text: String?) -> String? {
-        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
     }
 
     private static func seconds(since start: ContinuousClock.Instant) -> TimeInterval {

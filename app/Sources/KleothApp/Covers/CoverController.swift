@@ -126,8 +126,8 @@ final class CoverController: ObservableObject {
     }
 
     /// Draw Cover(s), New Cover and Try Again. Draw Cover and Try Again pass
-    /// `.settings`. New Cover ▸ passes its pick, `.automatic` or `.fixed`,
-    /// which wins over the Style setting (`CoverStyleChoice`). A meeting that
+    /// `.settings`. New Cover ▸ passes its pick, `.random` or `.fixed`,
+    /// which wins over the Look setting (`CoverStyleChoice`). A meeting that
     /// already has a job queued or running is left alone.
     func draw(_ meetings: [RecentMeeting], style: CoverStyleChoice = .settings) {
         for meeting in meetings {
@@ -205,7 +205,7 @@ final class CoverController: ObservableObject {
     }
 
     /// Queues one cover for `dir` on the engine's queue (see the type's doc).
-    /// The engine is fixed here. The model and the Style setting (for
+    /// The engine is fixed here. The model and the Look setting (for
     /// `.settings`) are read when the job runs, so an edit made while it
     /// waits applies to it.
     private func enqueue(dir: URL, style: CoverStyleChoice) {
@@ -258,7 +258,7 @@ final class CoverController: ObservableObject {
         }
     }
 
-    /// Resolves the scene writer and the image engine, then draws. Every
+    /// Resolves the scene provider and the image engine, then draws. Every
     /// failure becomes the meeting's cover line (the page chip and the menu)
     /// through `fail(_:in:error:)`; the copy is §5's, from
     /// `CoverDrawing.message(for:engine:)`, except the one line that names no
@@ -287,10 +287,10 @@ final class CoverController: ObservableObject {
         let settings = AppConfig.settings().coverSettings
         let request = CoverDrawing.Request(
             meetingDir: dir, engine: engine, model: settings.model(for: engine),
-            fixedStyle: style.fixedStyle(settingsStyle: settings.style)
+            style: style.style(settingsStyle: settings.style)
         )
         let drawing = CoverDrawing(
-            sceneWriter: writer, sceneProvider: selection.provider, generator: generator,
+            planner: CoverPlanner(sceneWriter: writer), sceneProvider: selection.provider, generator: generator,
             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         )
         do {
@@ -305,7 +305,7 @@ final class CoverController: ObservableObject {
             RecordingController.shared?.coverChanged(in: dir)
             switch outcome {
             case .drawn(let record):
-                log.notice("drew \(record.engine ?? "", privacy: .public) cover in \(dir.lastPathComponent, privacy: .public)")
+                log.notice("drew \(record.engine ?? "", privacy: .public) \(record.style ?? "", privacy: .public) cover in \(dir.lastPathComponent, privacy: .public)")
             case .skipped:
                 log.notice("skipped (sensitive) \(dir.lastPathComponent, privacy: .public)")
             }

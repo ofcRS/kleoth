@@ -27,7 +27,7 @@ struct Illustrate: AsyncParsableCommand {
     @Option(name: .long, help: "Image model (defaults to cover_models, else the engine's own default). Codex takes none.")
     var model: String?
 
-    @Option(name: .long, help: "Cover style: auto, animation, illustration, sketch or clay. Defaults to cover_style in config.json.")
+    @Option(name: .long, help: "Look: \(Illustrate.styleNames). Defaults to cover_style in config.json, else random.")
     var style: String?
 
     @Option(name: .long, help: "Scene provider: openrouter, local, claude-code or codex. Defaults to settings / auto-detection.")
@@ -36,7 +36,7 @@ struct Illustrate: AsyncParsableCommand {
     @Flag(name: .long, help: "Replace an existing cover (the old picture goes to the Trash), or draw one that was skipped or removed.")
     var force: Bool = false
 
-    @Flag(name: .long, help: "Run only the scene step: print the scene and the image prompt, write nothing. Runs on meetings that already have a cover too.")
+    @Flag(name: .long, help: "Run only the scene step: print the look, the scene and the image prompt, write nothing. Runs on meetings that already have a cover too.")
     var dryRun: Bool = false
 
     func run() async throws {
@@ -62,20 +62,20 @@ struct Illustrate: AsyncParsableCommand {
         }
         let model = self.model ?? coverSettings.model(for: engine)
 
-        // An explicit `--style auto` means Automatic even when config.json
-        // fixes a style; only an absent `--style` falls back to the config.
-        let fixedStyle: CoverStyle?
+        // An explicit `--style random` wins over a look pinned in config.json;
+        // only an absent `--style` falls back to the config.
+        let style: CoverStyle?
         if let raw = self.style {
-            let lowered = raw.lowercased()
-            if lowered == "auto" {
-                fixedStyle = nil
-            } else if let parsed = CoverStyle(rawValue: lowered) {
-                fixedStyle = parsed
+            let name = raw.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "-")
+            if name == CoverSettings.randomStyleValue || name == "auto" {
+                style = nil
+            } else if let parsed = CoverStyle(rawValue: name) {
+                style = parsed
             } else {
-                throw illustrateFail("Unknown style '\(raw)'. Use auto, animation, illustration, sketch or clay.")
+                throw illustrateFail("Unknown look '\(raw)'. Use \(Self.styleNames).")
             }
         } else {
-            fixedStyle = coverSettings.style
+            style = coverSettings.style
         }
 
         var pick: AIProvider?
@@ -112,14 +112,15 @@ struct Illustrate: AsyncParsableCommand {
         }
         // The scene call gets the fail-fast transport so offline reads "No internet connection" (spec §5); summaries keep the waiting one.
         factory.transport = CoverEngineFactory.cloudTransport
-        let writer = CoverSceneWriter(client: try factory.client(for: selection.provider), model: selection.model)
+        let planner = CoverPlanner(
+            sceneWriter: CoverSceneWriter(client: try factory.client(for: selection.provider), model: selection.model))
         illustratePrintError("Scene via \(selection.provider.displayName) · \(selection.model.isEmpty ? "default model" : selection.model)")
 
         if dryRun {
             var failed = false
             for (path, dir) in pending {
                 do {
-                    try await printScene(for: dir, path: path, writer: writer, fixedStyle: fixedStyle)
+                    printPlan(try await planner.plan(meetingDir: dir, style: style), path: path)
                 } catch {
                     illustratePrintError("\(path): failed — \(CoverDrawing.reason(for: error, engine: engine))")
                     failed = true
@@ -141,14 +142,14 @@ struct Illustrate: AsyncParsableCommand {
         }
 
         let drawing = CoverDrawing(
-            sceneWriter: writer, sceneProvider: selection.provider, generator: generator, store: store,
+            planner: planner, sceneProvider: selection.provider, generator: generator, store: store,
             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         )
         var failed = false
         for (path, dir) in pending {
             do {
                 let outcome = try await drawing.draw(
-                    CoverDrawing.Request(meetingDir: dir, engine: engine, model: model, fixedStyle: fixedStyle)
+                    CoverDrawing.Request(meetingDir: dir, engine: engine, model: model, style: style)
                 )
                 print("\(path): \(describe(outcome, in: dir, engine: engine, model: model, store: store))")
             } catch {
@@ -178,30 +179,34 @@ struct Illustrate: AsyncParsableCommand {
         return nil
     }
 
-    /// `--dry-run`: one scene call, the inputs `draw` would use, nothing written.
-    private func printScene(for dir: URL, path: String, writer: CoverSceneWriter, fixedStyle: CoverStyle?) async throws {
-        let (title, summary) = try CoverDrawing.loadInputs(meetingDir: dir)
-        // The drawing's own scene budget, so a hung scene call reads the same here.
-        let (scene, _) = try await withTimeout(seconds: CoverDrawing.sceneBudget) {
-            try await writer.write(title: title, summary: summary, fixedStyle: fixedStyle, previousScene: nil)
-        }
+    private static let styleNames =
+        ([CoverSettings.randomStyleValue] + CoverStyle.allCases.map(\.rawValue)).joined(separator: ", ")
+
+    /// `--dry-run`: what `draw` would hand the image engine, nothing written.
+    private func printPlan(_ plan: CoverPlan, path: String) {
+        let scene = plan.scene
         print("\(path):")
         print("  sensitive: \(scene.sensitive)")
-        print("  style: \(scene.style.displayName)")
-        print("  scene: \(scene.scene)")
-        if !scene.sensitive {
-            print("  prompt: \(CoverPrompt.imagePrompt(scene: scene.scene, style: scene.style))")
+        print("  look: \(scene.style.displayName)")
+        guard !scene.sensitive else { return }
+        if let subject = scene.subject { print("  subject: \(subject)") }
+        for topic in scene.topics {
+            let share = topic.share.map { " (\($0) %)" } ?? "", word = topic.word.map { " [\($0)]" } ?? ""
+            print("  topic: \(topic.topic)\(share) = \(topic.icon)\(word)")
         }
+        print("  hero: \(scene.hero)")
+        if plan.cost > 0 { print("  scene cost: \(String(format: "$%.4f", plan.cost))") }
+        print("  prompt: \(CoverPrompt.imagePrompt(for: scene))")
     }
 
-    /// The one line per meeting (§3.7), e.g. `drew cover.jpg — Illustration ·
+    /// The one line per meeting (§3.7), e.g. `drew cover.jpg — Film poster ·
     /// OpenRouter google/gemini-3.1-flash-lite-image · 7.4 s · $0.0341`.
     private func describe(
         _ outcome: CoverDrawing.Outcome, in dir: URL, engine: CoverEngine, model: String, store: CoverStore
     ) -> String {
         switch outcome {
         case let .drawn(record):
-            let style = record.style.flatMap(CoverStyle.init(rawValue:))?.displayName ?? record.style ?? "?"
+            let style = record.style.map(CoverStyle.displayName(forStored:)) ?? "?"
             let engineName = engine.takesModel && !model.isEmpty ? "\(engine.displayName) \(model)" : engine.displayName
             let seconds = String(format: "%.1f", record.seconds ?? 0)
             let cost = record.cost.map { String(format: "$%.4f", $0) } ?? "free"
