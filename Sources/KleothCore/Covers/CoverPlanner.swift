@@ -107,17 +107,48 @@ public struct CoverPlanner: Sendable {
 
     /// What is drawn, with every participant taken out: "someone" in the scene
     /// and the look, and a lettered name not lettered at all (a poster then has
-    /// no title, a set no words: one word for each thing or none).
+    /// no title, a set no words: one word for each thing or none). A clause
+    /// that names the dropped lettering ("titled ANNA") goes with it, so no
+    /// engine letters "someone".
     static func drawnWithoutNames(_ scene: CoverScene, _ names: CoverNameGuard) -> CoverScene {
         var copy = scene
-        copy.scene = names.redacted(scene.scene)
-        copy.look = names.redacted(scene.look)
-        if let word = scene.word, names.isHit(word: word) { copy.word = nil }
-        if scene.topics.contains(where: { $0.word.map(names.isHit(word:)) == true }) {
-            for index in copy.topics.indices { copy.topics[index].word = nil }
+        var dropped: [String] = []
+        if let word = scene.word, names.isHit(word: word) {
+            copy.word = nil
+            dropped.append(word)
+        }
+        let letteredNames = scene.topics.compactMap(\.word).filter(names.isHit(word:))
+        if !letteredNames.isEmpty {
+            dropped += letteredNames
+            for index in copy.topics.indices {
+                copy.topics[index].word = nil
+                copy.topics[index].icon = withoutTitle(scene.topics[index].icon, words: letteredNames)
+            }
             if copy.style == .oneSetWords { copy.style = .oneSet }
         }
+        copy.scene = names.redacted(withoutTitle(scene.scene, words: dropped))
+        copy.look = names.redacted(withoutTitle(scene.look, words: dropped))
         return copy
+    }
+
+    /// `text` without the clauses that name one of `words` as lettering:
+    /// "titled ANNA", "with the word ANNA", "“ANNA” in huge letters".
+    static func withoutTitle(_ text: String, words: [String]) -> String {
+        var out = text
+        let quote = #"["“”'‘’«»]?"#
+        for word in words where !word.isEmpty {
+            let name = NSRegularExpression.escapedPattern(for: word)
+            for pattern in [
+                #"[,;]?\s*\b(?:titled|entitled|called|named|reading|lettered|labell?ed|marked|stamped|inscribed|that reads|with the (?:title|word|name))\s+"#
+                    + quote + name + quote + #"(?![\p{L}])"#,
+                #"[,;]?\s*"# + quote + #"\b"# + name + #"\b"# + quote
+                    + #"\s+in\s+(?:[\p{L}-]+\s+)?(?:letters|capitals|type|lettering)\b"#,
+            ] {
+                out = out.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+            }
+        }
+        return out.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+([.,;:!?])"#, with: "$1", options: .regularExpression)
     }
 
     /// The fields that are kept in `cover.json` but never drawn, with every

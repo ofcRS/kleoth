@@ -90,6 +90,43 @@ import Testing
     /// A second answer that still names someone is drawn without the names
     /// (design §11): the name never reaches the image engine, and a false hit
     /// never costs the owner a cover. Both calls are paid for, and counted.
+    /// A given name that is also a place or an adjective (Роман, Roman) is
+    /// caught like any other: asked again, then taken out, lettering included.
+    @Test func aGivenNameThatIsAlsoAWordReachesNoEngine() async throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let dir = try meeting(fixture, participants: ["Роман Петров", "Виктория Смирнова"])
+        let answer = Self.one(scene: "Roman holds a brass lamp on a pier for Victoria.", word: "ROMAN")
+        let client = client(answer, answer)
+        let plan = try await planner(client).plan(meetingDir: dir, style: .filmPoster)
+        let prompt = CoverPrompt.imagePrompt(for: plan.scene)
+        #expect(client.calls.count == 2)
+        #expect(!prompt.contains("Roman") && !prompt.contains("ROMAN") && !prompt.contains("Victoria"))
+    }
+
+    /// A poster whose only word was a name has no title at all: the scene
+    /// drops the clause that named it instead of titling it "someone".
+    @Test func aPosterWhoseTitleWasANameHasNoTitle() async throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let dir = try meeting(fixture)
+        let answer = Self.one(scene: "A film poster titled ANNA over a lighthouse.", word: "ANNA")
+        let client = client(answer, answer)
+        let plan = try await planner(client).plan(meetingDir: dir, style: .filmPoster)
+        #expect(plan.scene.word == nil)
+        #expect(plan.scene.style == .filmPoster)
+        #expect(plan.scene.scene == "A film poster over a lighthouse.")
+        let prompt = CoverPrompt.imagePrompt(for: plan.scene)
+        #expect(!prompt.localizedCaseInsensitiveContains("someone") && !prompt.localizedCaseInsensitiveContains("anna"))
+        #expect(prompt.contains(CoverPrompt.noText))
+        for (scene, kept) in [
+            ("A lighthouse with the word ANNA on its side.", "A lighthouse on its side."),
+            ("A tower, “ANNA” in huge letters, under the moon.", "A tower, under the moon."),
+        ] {
+            #expect(CoverPlanner.withoutTitle(scene, words: ["ANNA"]) == kept, "\(scene)")
+        }
+    }
+
     @Test func aNameTwiceIsTakenOutAndBothCostsCount() async throws {
         let fixture = try LibraryFixture()
         defer { fixture.remove() }
