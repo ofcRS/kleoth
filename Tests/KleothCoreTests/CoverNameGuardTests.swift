@@ -143,7 +143,10 @@ import Testing
     @Test func aLowerCaseNameCountsWhenNoWordIsSpelledSo() {
         #expect(hits(["Роман Петров"], in: "roman numerals on a clock face").isEmpty)
         #expect(hits(["Anna Petrova"], in: "a jar labelled petrova") == ["petrova"])
-        #expect(hits(["Анна Петрова"], in: "a jar labelled petrova and anna") == ["petrova", "anna"])
+        #expect(hits(["Анна Петрова"], in: "a jar labelled petrova") == ["petrova"])
+        // Under six letters a lower-case word is too often a word: "sunny", "rice", "anna".
+        #expect(hits(["Sunny Singh", "Anna Rice"], in: "a bowl of rice on a sunny beach, an anna bell").isEmpty)
+        #expect(hits(["Destiny Lind"], in: "a door marked destiny").isEmpty)
         #expect(hits(["Вера Линд", "Gene Ross", "Mark Stone"], in: "aloe vera, a gene map, a question mark in stone").isEmpty)
         #expect(hits(["Kira Lind"], in: "a kirai lamp").isEmpty)
         #expect(hits(["Роман"], in: "толстый роман на столе").isEmpty)
@@ -164,6 +167,9 @@ import Testing
         #expect(hits(["Роман Петров"], in: "Roman holds a brass lamp.") == ["Roman"])
         #expect(hits(["Виктория Смирнова"], in: "a lamp held high by Victoria on a pier") == ["Victoria"])
         #expect(hits(["Виктория Смирнова"], in: "a Victoria sponge on a plate").isEmpty)
+        #expect(hits(["Роман Петров"], in: "a lamp in the Roman Empire").isEmpty)
+        #expect(hits(["Роман Петров"], in: "a Roman Holiday poster").isEmpty)
+        #expect(hits(["Роман Петров"], in: "Roman numerals ring a clock. Roman Columns rise.").isEmpty)
         #expect(hits(["Milan Horvat"], in: "a lamp held by Milan; the Milan skyline; a sunset over Milan") == ["Milan"])
         #expect(hits(["Ян Ли"], in: "a calendar page for Jan") == ["Jan"])
         #expect(hits(["Jan Novak"], in: "a lamp held by Jan on a pier") == ["Jan"])
@@ -342,10 +348,21 @@ import Testing
         #expect(CoverNameGuard.nameWords("maria.de.la.cruz@client.example") == ["maria", "cruz"])
         #expect(CoverNameGuard.nameWords("jan.van.dijk@client.example") == ["jan", "dijk"])
         #expect(CoverNameGuard.nameWords("dev.patel@client.example") == ["dev", "patel"])
+        #expect(CoverNameGuard.nameWords("Dev Patel") == ["Dev", "Patel"])
+        #expect(CoverNameGuard.nameWords("Dev Patel <dev.patel@client.example>") == ["Dev", "Patel"])
         #expect(CoverNameGuard.nameWords("kira.cto@client.example") == ["kira"])
-        for service in ["ios", "jira", "info", "no-reply", "do-not-reply", "support.team", "kim.noreply", "billing.ops", "mailer-daemon"] {
+        #expect(CoverNameGuard.nameWords("pm.kira.lind@client.example") == ["kira", "lind"])
+        for service in ["ios", "jira", "info", "no-reply", "do-not-reply", "support.team", "kim.noreply", "billing.ops", "mailer-daemon",
+                        "lighthouse-eng", "acme-support", "support.acme", "lighthouse-dev", "beacon.release", "harbor-ops", "info.acme"] {
             #expect(CoverNameGuard.nameWords("\(service)@acme.example").isEmpty, "\(service)")
         }
+    }
+
+    /// A mailing list named after a product is a list: the product never
+    /// becomes a name (design §11.2).
+    @Test func aListNamedAfterAProductIsNobody() {
+        #expect(hits(["lighthouse-eng@acme.example"], in: "A giant Lighthouse app icon glows.").isEmpty)
+        #expect(hits(["Acme Support <acme-support@acme.example>"], in: "An Acme crate on a pier.").isEmpty)
     }
 
     /// A display name that can't be compared with a Latin address (another

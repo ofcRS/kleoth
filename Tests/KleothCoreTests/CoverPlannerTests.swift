@@ -120,10 +120,39 @@ import Testing
         #expect(!prompt.localizedCaseInsensitiveContains("someone") && !prompt.localizedCaseInsensitiveContains("anna"))
         #expect(prompt.contains(CoverPrompt.noText))
         for (scene, kept) in [
+            ("A film poster titled ANNA over a lighthouse.", "A film poster over a lighthouse."),
             ("A lighthouse with the word ANNA on its side.", "A lighthouse on its side."),
             ("A tower, “ANNA” in huge letters, under the moon.", "A tower, under the moon."),
+            ("A poster with the word ANNA in huge letters across the top.", "A poster."),
+            ("A lighthouse at night; its title, ANNA, glows in neon.", "A lighthouse at night."),
+            ("A lighthouse under a banner reading “ANNA”.", "A lighthouse under a banner."),
+            ("A lighthouse under a banner “Anna”, at dawn.", "A lighthouse under a banner, at dawn."),
+            ("A neon sign ANNA above a pier.", "A neon sign above a pier."),
+            ("A lighthouse glowing “ANNA” at dawn.", "A lighthouse glowing at dawn."),
+            ("A tower at dusk, “ANNA”.", "A tower at dusk."),
         ] {
             #expect(CoverPlanner.withoutTitle(scene, words: ["ANNA"]) == kept, "\(scene)")
+        }
+    }
+
+    /// Lettering that named someone is taken out whole: never "someone"
+    /// where text is drawn, and the picture then has no text at all.
+    @Test func aLetteredNameLeavesNoTextBehind() async throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let dir = try meeting(fixture)
+        for scene in [
+            "A lighthouse poster at night; its title, ANNA, glows in neon.",
+            "A poster with the word ANNA in huge letters across the top.",
+            "A lighthouse under a banner reading “ANNA”.",
+        ] {
+            let answer = Self.one(scene: scene, word: "ANNA")
+            let client = client(answer, answer)
+            let plan = try await planner(client).plan(meetingDir: dir, style: .filmPoster)
+            let prompt = CoverPrompt.imagePrompt(for: plan.scene)
+            #expect(!prompt.localizedCaseInsensitiveContains("someone"), "\(scene)")
+            #expect(!prompt.localizedCaseInsensitiveContains("anna"), "\(scene)")
+            #expect(prompt.contains(CoverPrompt.noText), "\(scene)")
         }
     }
 

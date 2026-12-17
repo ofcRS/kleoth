@@ -93,7 +93,7 @@ public struct CoverNameGuard: Sendable, Equatable {
         guard folded.count > 1, let initial = word.first else { return false }
         // "a jar labelled petrova" is a name; "roman numerals" and "aloe vera" are words.
         if !initial.isUppercase {
-            return folded.count >= 4 && !Self.isWord(folded) && isSpelledHit(folded)
+            return folded.count >= 6 && !Self.isWord(folded) && isSpelledHit(folded)
         }
         // Li, Bo: as written; AI and LI in capitals are initialisms.
         if folded.count == 2 {
@@ -132,14 +132,16 @@ public struct CoverNameGuard: Sendable, Equatable {
     }
 
     /// A given name that is also a place or an adjective, where it reads as
-    /// one: "a Roman mosaic", "the Milan skyline", "a map of Asia", "a sunset
-    /// over Milan". "By Roman", "Roman holds…" and "for Victoria" are names.
+    /// one: after "a" or "the" ("a Roman mosaic", "the Roman Empire", "the
+    /// Milan skyline"), before a noun it so often goes with ("Roman numerals",
+    /// "Victoria Station"), or for a place after "of", "in", "over" ("a map
+    /// of Asia"). "By Roman", "Roman holds…" and "for Victoria" are names.
     private static func readsAsPlace(_ folded: String, _ range: Range<String.Index>, in text: String) -> Bool {
         let place = placeWords.contains(folded)
         guard place || adjectiveWords.contains(folded) else { return false }
         let before = neighbour(before: range.lowerBound, in: text)?.lowercased()
-        if let before, determiners.contains(before),
-           neighbour(after: range.upperBound, in: text)?.first?.isLowercase == true { return true }
+        if let before, determiners.contains(before) { return true }
+        if let after = neighbour(after: range.upperBound, in: text)?.lowercased(), placeNouns.contains(after) { return true }
         return place && before.map(placePrepositions.contains) == true
     }
 
@@ -375,7 +377,12 @@ public struct CoverNameGuard: Sendable, Equatable {
                 // (QA, KPI); a longer one is a surname (Jean DUPONT).
                 let words = words(in: piece).map { String(piece[$0]) }
                     .filter { !(hasLowerCase && (2...4).contains($0.count) && $0 == $0.uppercased()) }
-                if words.contains(where: { isGroup($0.lowercased()) }) { continue }
+                // A team or a service is nobody: "Acme Support", "Lighthouse Engineering"
+                // (a service word that is also a given name may open a name: Dev Patel).
+                if words.enumerated().contains(where: { index, word in
+                    let lower = word.lowercased()
+                    return isGroup(lower) || (isService(lower) && !(index == 0 && serviceNames.contains(lower)))
+                }) { continue }
                 let capitalized = words.filter { $0.first?.isUppercase == true }
                 let kept = (capitalized.isEmpty ? words : capitalized).filter { $0.count > 1 && !roles.contains($0.lowercased()) }
                 people += kept.enumerated().map { (word: $0.element, isFirst: $0.offset == 0) }
@@ -395,18 +402,29 @@ public struct CoverNameGuard: Sendable, Equatable {
     }
 
     /// An address's local part as words: runs of three letters or more,
-    /// without particles (joao.da.silva@). None for a team, a list or a reply
-    /// service (support.team@, no-reply@), nor when every part is a role or a
-    /// service (ios@, jira@, billing.ops@). A role or a service word counts
-    /// only as the first part, where a first name stands (dev.patel@).
+    /// without particles (joao.da.silva@) or a person's role (kira.cto@).
+    /// A team, a list, a service or a tool anywhere makes the address a list
+    /// and nobody (support.team@, no-reply@, ios@, lighthouse-eng@,
+    /// acme-support@): a list named after a product never makes the product
+    /// a name. Only a service word that is also a given name may open a
+    /// person's address (dev.patel@ is Dev Patel; lighthouse-dev@ a list).
     private static func addressWords(_ address: String) -> [String] {
         let local = address.split(separator: "@", maxSplits: 1).first.map(String.init) ?? ""
-        let parts = local.split(whereSeparator: { !$0.isLetter }).map(String.init)
-        if parts.contains(where: { isGroup($0.lowercased()) || replyServices.contains($0.lowercased()) }) { return [] }
-        let named = parts.filter { !particles.contains($0.lowercased()) }
-        func isService(_ part: String) -> Bool { roles.contains(part.lowercased()) || notPeople.contains(part.lowercased()) }
-        guard named.contains(where: { $0.count >= 3 && !isService($0) }) else { return [] }
-        return named.enumerated().filter { $0.element.count >= 3 && ($0.offset == 0 || !isService($0.element)) }.map(\.element)
+        let parts = local.split(whereSeparator: { !$0.isLetter }).map { $0.lowercased() }
+        let named = parts.filter { !particles.contains($0) }
+        for (index, part) in named.enumerated() where isGroup(part) || replyServices.contains(part) || isService(part) {
+            guard index == 0, serviceNames.contains(part), named.count > 1 else { return [] }
+        }
+        let people = named.enumerated().filter { index, part in
+            part.count >= 3 && !(roles.contains(part) && !(index == 0 && serviceNames.contains(part)))
+        }
+        let original = local.split(whereSeparator: { !$0.isLetter }).map(String.init).filter { !particles.contains($0.lowercased()) }
+        return people.map { original[$0.offset] }
+    }
+
+    /// A word that names a team, a service or a tool in an address.
+    private static func isService(_ part: String) -> Bool {
+        notPeople.contains(part) || addressServices.contains(part)
     }
 
     /// Reads the names out of `meta.json`, `speakers.json` and `summary.json`,
@@ -457,6 +475,19 @@ public struct CoverNameGuard: Sendable, Equatable {
 
     /// Particles inside a name, in an address too (maria.de.la.cruz@).
     private static let particles = set("von van de der den di da la le el al bin ibn du del della dos das ter")
+
+    /// Roles that are also a team or a service in an address (support@,
+    /// design-team@): beside `notPeople`, they make it a list. The other roles
+    /// (cto, pm, lead) describe the person and are dropped.
+    private static let addressServices = set("""
+        support marketing finance legal ops office admin info hello contact mail help calendar booking backend frontend
+        mobile web data infra platform docs security analytics content growth devops design product project qa hr sales
+        team
+        """)
+
+    /// Service words that are also given names: one may open a person's
+    /// address (dev.patel@).
+    private static let serviceNames = set("dev")
 
     /// Address parts of a reply or bounce service: never a person.
     private static let replyServices = set("reply noreply donotreply mailer daemon bounce bounces postmaster notification notifications alerts")
@@ -517,10 +548,20 @@ public struct CoverNameGuard: Sendable, Equatable {
 
     private static let placePrepositions = set("of in across over around throughout near into through above below beyond")
 
+    /// Nouns that make the word before them the adjective or the place:
+    /// "Roman numerals", "Milan Cathedral", "Victoria Station".
+    private static let placeNouns = set("""
+        numerals numeral empire emperor emperors mosaic mosaics column columns arch arches road roads bath baths coin coins
+        soldier soldiers legion legions helmet helmets villa forum statue statues temple temples ruins type candle candles
+        blinds nose aqueduct galley senate god gods army armies gladiator gladiators amphitheatre amphitheater city street
+        station cathedral river harbour harbor bridge opera skyline airport square ink sponge falls lake bay coast
+        """)
+
     /// Lower-case words that are also names, beyond `ordinaryWords`: in lower
     /// case they are the word ("aloe vera", "толстый роман").
     private static let lowerCaseWords = set("""
-        gene art bob don drew eve norm herb vera роман вера надежда любовь лев роза слава лада мир
+        gene art bob don drew eve norm herb vera destiny harmony liberty felicity patience prudence charity mercy serenity
+        heaven honor honour sunny rice роман вера надежда любовь лев роза слава лада мир
         """)
 
     /// English words that are also names, or are spelled like one. In a

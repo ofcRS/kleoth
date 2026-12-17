@@ -131,24 +131,35 @@ public struct CoverPlanner: Sendable {
         return copy
     }
 
-    /// `text` without the clauses that name one of `words` as lettering:
-    /// "titled ANNA", "with the word ANNA", "“ANNA” in huge letters".
+    /// `text` without the lettering of `words`: what would be drawn as text is
+    /// never turned into "someone". The clause that names the lettering goes
+    /// with it ("titled ANNA", "with the word ANNA in huge letters across the
+    /// top", "; its title, ANNA, glows in neon", "“ANNA” in huge letters"); a
+    /// sign or a banner stays without its word; a quoted name goes wherever it
+    /// is. A plain mention ("Anna holds a lamp") is left to `redacted`.
     static func withoutTitle(_ text: String, words: [String]) -> String {
         var out = text
         let quote = #"["“”'‘’«»]?"#
+        let size = #"\s+in\s+(?:[\p{L}-]+\s+){0,2}?(?:letters|capitals|type|lettering|neon)"#
+        let place = #"(?:\s+(?:across|along|at|over|above|below|under|around)\s+(?:the|its)\s+[\p{L}-]+)?"#
         for word in words where !word.isEmpty {
-            let name = NSRegularExpression.escapedPattern(for: word)
-            for pattern in [
-                #"[,;]?\s*\b(?:titled|entitled|called|named|reading|lettered|labell?ed|marked|stamped|inscribed|that reads|with the (?:title|word|name))\s+"#
-                    + quote + name + quote + #"(?![\p{L}])"#,
-                #"[,;]?\s*"# + quote + #"\b"# + name + #"\b"# + quote
-                    + #"\s+in\s+(?:[\p{L}-]+\s+)?(?:letters|capitals|type|lettering)\b"#,
+            let named = quote + #"\b"# + NSRegularExpression.escapedPattern(for: word) + #"\b"# + quote
+            for (pattern, template) in [
+                (#"[,;]?\s*\b(?:its|the|a|an|their)\s+(?:title|word|name|sign|caption|lettering|label|headline)\s*,\s*"#
+                    + named + #"\s*,[^,;.!?]*"#, ""),
+                (#"[,;]?\s*\b(?:titled|entitled|called|named|reading|lettered|labell?ed|marked|stamped|inscribed|spelling|that reads|with the (?:title|word|name|letters))\s+"#
+                    + named + "(?:" + size + place + ")?", ""),
+                (#"[,;]?\s*"# + named + size + place, ""),
+                (#"\b(title|word|name|sign|banner|caption|lettering|label|headline|letters|logo|marquee)\s+"# + named, "$1"),
+                (#"\s*["“'‘«]\b"# + NSRegularExpression.escapedPattern(for: word) + #"\b["”'’»]"#, ""),
             ] {
-                out = out.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+                out = out.replacingOccurrences(of: pattern, with: template, options: [.regularExpression, .caseInsensitive])
             }
         }
         return out.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\s+([.,;:!?])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"[,;]+([.,;:!?])"#, with: "$1", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// The fields that are kept in `cover.json` but never drawn, with every
