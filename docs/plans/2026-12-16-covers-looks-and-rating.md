@@ -159,10 +159,12 @@ the review round (§11):
 - An address counts beside a display name only when one of its parts agrees with the name, or when the
   name is in a script that can't be compared with it (王伟 <wei.wang@…> gives both). Alone, it counts
   when it reads like a person's (anna@, anna.petrova@, joao.da.silva@ without "da"). Parts under three
-  letters never count (ml@, ai@). An address with a team, a list or a reply service in it is nobody
-  (support.team@, no-reply@), and so is one whose every part is a role or a service (ios@, jira@,
-  info@, billing.ops@); otherwise a role or service word counts only as the first part, where a first
-  name stands (dev.patel@ gives Dev and Patel, kira.cto@ only Kira).
+  letters never count (ml@, ai@). A team, a list, a reply service or any service or tool word anywhere
+  makes the address a list, and nobody (support.team@, no-reply@, ios@, info@, lighthouse-eng@,
+  acme-support@, support.acme@): a list named after a product never makes the product a name. A
+  person's role in it is dropped (kira.cto@ gives Kira). Only a service word that is also a given name
+  may open a person's address (dev.patel@ gives Dev and Patel; lighthouse-dev@ is a list). A display
+  name holding a team or service word is nobody too ("Acme Support", "Lighthouse Engineering").
 
 **Where:** everything the image engine would get — scene, look, the words to letter and the icons they
 are lettered on.
@@ -174,15 +176,16 @@ Julia; from two letters, so Макс is Max and Ян is Yan, Ian or Jan). Within
 are matched from four letters (Yulia and Julia, Sasha and Sacha), so Ian is never Jan and Kat never Cat.
 A word is let through only where it plainly reads as a word:
 
-- In lower case, a name counts when spelled exactly so or in the other script ("a jar labelled
-  petrova"), never when it is also a word ("roman numerals", "aloe vera", "a gene map", "роман" the
-  novel).
+- In lower case, a name of six letters or more counts when spelled exactly so or in the other script
+  ("a jar labelled petrova"), never when it is also a word ("aloe vera", "a gene map", "destiny",
+  "роман" the novel); a shorter one is too often a word ("rice", "sunny", "anna").
 - A surname that is also a word does not count where a sentence opens ("Stone steps lead up"); a first
   name does ("Max holds a lamp", "Rose petals fall" with a Rose in the meeting).
 - A given name that is also a place or an adjective (Roman, Victoria, Milan, Jordan, Asia) is a name,
-  except where it reads as the place or the adjective: after "a", "the" and the like before a noun ("a
-  Roman mosaic", "the Milan skyline"), or, for a place, after "of", "in", "over", "across" and the like
-  ("a map of Asia", "a sunset over Milan"). "By Roman", "for Victoria", "Roman holds…" are names.
+  except where it reads as the place or the adjective: after "a", "the" and the like ("a Roman mosaic",
+  "the Roman Empire", "the Milan skyline"), before a noun it so often goes with ("Roman numerals",
+  "Victoria Station"), or, for a place, after "of", "in", "over", "across" and the like ("a map of
+  Asia", "a sunset over Milan"). "By Roman", "for Victoria", "Roman holds…" are names.
 - Two letters in a sentence count only written as a name is (Li, never LI or AI).
 - The days, the holidays and the months' short forms that are nobody's name are matched only as
   written.
@@ -193,8 +196,11 @@ word included (ROMAN for Роман, MAX for Макс, AI for a participant call
 **On a hit:** one more call with a line that names the rule and the words; its own 120 s; both calls'
 costs are added. If the second answer names someone too, or the second call fails, the names are taken
 out of what is drawn: "someone" in the scene and the look, and a lettered name not lettered (a poster
-then has no title, and the clause that named it goes too, "titled ANNA" or "with the word ANNA", so no
-engine letters "someone"; a set loses all its words and is One set). The cover is drawn. A false hit so costs
+then has no title; a set loses all its words and is One set). Lettering is never turned into
+"someone": the clause that names it goes with it ("titled ANNA", "with the word ANNA in huge letters
+across the top", "; its title, ANNA, glows in neon", "“ANNA” in huge letters"), a sign or a banner
+stays without its word, and a quoted name goes wherever it is. The image prompt then says no text. A
+plain mention ("Anna holds a lamp") becomes "someone". The cover is drawn. A false hit so costs
 one more call at most, never the cover, and a real name still never reaches the image engine. A
 cancel still cancels.
 
@@ -457,3 +463,21 @@ and a dropped word, so the check should lean towards catching participants' name
 Not taken: the probe that lettered AI and MAX should not count for participants called Ai and Max. It
 contradicts the probe that MAX counts for Макс and the rule of leaning towards names; lettered words
 count in every spelling.
+
+### 11.2 Final review (2026-12-17)
+
+Ready to merge, with two fixes, both made with tests that failed first:
+
+1. **A mailing list named after a product made the product a name again** (lighthouse-eng@,
+   acme-support@, support.acme@). Now a service or tool word anywhere in an address makes it a list,
+   and so does one in a display name ("Acme Support"); a person's role is dropped (kira.cto@); only
+   "dev" may open a person's address (dev.patel@). Read over the owner's 225 calendar attendee entries
+   (28 distinct, every one with its address as its name, so all through the address-only path):
+   nothing reads differently from the round before.
+2. **Taking a lettered name out left text an engine may letter** ("its title, someone, glows in
+   neon"; "A poster in huge letters across the top."). Now the clause about the lettering goes whole
+   (§3.4), and the prompt says no text.
+
+From the reviewer's probes, also: "the Roman Empire" and "Roman numerals ring…" read as the adjective,
+and a lower-case name counts from six letters ("rice", "sunny" are words).
+

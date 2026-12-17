@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1453 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1455 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -353,9 +353,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   spelling; a word is let through only where it reads as one (lower case that is a word, a surname-word opening a
   sentence, a place/adjective after "a"/"the" before a noun or after "of"/"in", two capitals in a sentence); "PM Anna"
   keeps Anna, a role before nothing/a preposition describes; group/list/bot/plural role is nobody, address included;
-  summary brackets are people; addresses drop particles, a service word counts only first (dev.patel@) → one more ask
-  naming the words, then the names are TAKEN OUT of what is drawn ("someone", a lettered name and its "titled …" clause
-  dropped); a hit never fails a cover, and every paid call's cost is in `cover.json`. The rating row's state is
+  summary brackets are people; addresses drop particles and a person's role, any service word makes a list (only "dev"
+  may open one: dev.patel@) → one more ask naming the words, then the names are TAKEN OUT of what is drawn ("someone"
+  for a mention; lettering never becomes "someone": its clause goes whole, the prompt says no text); a hit never fails a cover, and every paid call's cost is in `cover.json`. The rating row's state is
   `CoverRatingCache` (per cover `created_at`, generations, background refresh on activation). Comments may change
   taste, never the hard rules. Comments go to
   the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row asks
@@ -862,7 +862,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   roles before names, address particles, another script's address), a poster drops its "titled …" clause, the rating
   row is `CoverRatingCache` (per-cover, generations, background refresh), wording says only participants are checked.
   Verified: core 1453 / CLI 23 / capture 120, red first, 35 more mutations all red, both probe files (all but the
-  lettered-AI/MAX probe, which contradicts the rule), the 12 scratch covers of real meetings: no hit. Not yet: the
-  cached rating row by eye.
+  lettered-AI/MAX probe, which contradicts the rule), the 12 scratch covers of real meetings: no hit. Final review
+  (§11.2): a list named after a product is a list (any service word), lettering never becomes "someone". Verified: core
+  1455, red first, 17 more mutations all red, all three probe files (but the one), the owner's 225 attendee entries
+  read as before. Not yet: the cached rating row by eye.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
