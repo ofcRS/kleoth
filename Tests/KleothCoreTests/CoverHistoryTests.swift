@@ -188,4 +188,15 @@ import Testing
         #expect(taste.range(of: "too dark")!.lowerBound < taste.range(of: "liked 9")!.lowerBound)
         #expect(taste.contains("liked 5") && !taste.contains("liked 4"))
     }
+
+    /// The owner's comments shape the taste, never the hard rules (design §11).
+    @Test func commentsShapeTasteButNeverTheHardRules() {
+        let head = CoverHistory.tasteHead
+        #expect(!head.contains("also where the brief says never"))
+        for rule in [
+            "nobody who was in the meeting is named or shown", "no realistic face of a real person",
+            "no character owned by a film, TV, cartoon or game company", "nothing sexual, cruel or degrading",
+            "what counts as sensitive",
+        ] { #expect(head.contains(rule), "\(rule)") }
+    }
 }

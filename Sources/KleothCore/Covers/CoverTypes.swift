@@ -39,6 +39,23 @@ public enum CoverStyle: String, Codable, CaseIterable, Sendable, Identifiable {
         }
     }
 
+    /// The look as far as neighbours go: One set with words is One set with
+    /// words on it, so a set never follows a set (design §11). Ratings stay
+    /// per look.
+    public var family: CoverStyle { self == .oneSetWords ? .oneSet : self }
+
+    /// A look by its id or its name as Settings shows it, in any case, with
+    /// spaces, hyphens or underscores: "One set with words", "film_poster".
+    public init?(named name: String) {
+        func key(_ text: String) -> String {
+            text.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" || $0 == "_" }).joined(separator: "-")
+        }
+        let wanted = key(name)
+        guard let style = Self.allCases.first(where: { key($0.rawValue) == wanted || key($0.displayName) == wanted })
+        else { return nil }
+        self = style
+    }
+
     /// The name of the style in a `cover.json`, the four of Kleoth ≤ 0.8
     /// included: they are no longer drawn, but their covers still show.
     public static func displayName(forStored raw: String) -> String {

@@ -35,14 +35,17 @@ public enum CoverStylePicker {
 
     /// The looks in the draw, in `CoverStyle.allCases` order; never empty. The
     /// last-two rule gives way first, then the disliked looks; the replaced
-    /// look stays out as long as there is another.
+    /// look stays out as long as there is another. Each rule leaves out a
+    /// look's whole family: One set and One set with words are one picture
+    /// but for the words (design §11).
     static func candidates(
         recent: [CoverStyle], replacing: CoverStyle?, disliked: Set<CoverStyle>
     ) -> [CoverStyle] {
-        let replaced = Set([replacing].compactMap { $0 })
-        let last = Set(recent.prefix(recentCount))
-        for out in [replaced.union(disliked).union(last), replaced.union(disliked), replaced] {
-            let left = CoverStyle.allCases.filter { !out.contains($0) }
+        let replaced = Set([replacing].compactMap { $0?.family })
+        let unliked = Set(disliked.map(\.family))
+        let last = Set(recent.prefix(recentCount).map(\.family))
+        for out in [replaced.union(unliked).union(last), replaced.union(unliked), replaced] {
+            let left = CoverStyle.allCases.filter { !out.contains($0.family) }
             if !left.isEmpty { return left }
         }
         return CoverStyle.allCases

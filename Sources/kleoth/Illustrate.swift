@@ -27,7 +27,7 @@ struct Illustrate: AsyncParsableCommand {
     @Option(name: .long, help: "Image model (defaults to cover_models, else the engine's own default). Codex takes none.")
     var model: String?
 
-    @Option(name: .long, help: "Look: \(Illustrate.styleNames). Defaults to cover_style in config.json, else random.")
+    @Option(name: .long, help: "Look: \(Illustrate.styleNames), or a look's name (\"One set with words\"). Defaults to cover_style in config.json, else random.")
     var style: String?
 
     @Option(name: .long, help: "Scene provider: openrouter, local, claude-code or codex. Defaults to settings / auto-detection.")
@@ -66,10 +66,10 @@ struct Illustrate: AsyncParsableCommand {
         // only an absent `--style` falls back to the config.
         let style: CoverStyle?
         if let raw = self.style {
-            let name = raw.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "-")
+            let name = raw.trimmingCharacters(in: .whitespaces).lowercased()
             if name == CoverSettings.randomStyleValue || name == "auto" {
                 style = nil
-            } else if let parsed = CoverStyle(rawValue: name) {
+            } else if let parsed = CoverStyle(named: raw) {
                 style = parsed
             } else {
                 throw illustrateFail("Unknown look '\(raw)'. Use \(Self.styleNames).")

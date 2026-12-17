@@ -149,9 +149,20 @@ import Testing
         #expect(CoverError.refused("moderation").localizedDescription == "The image model refused this scene — try New Cover")
         #expect(CoverError.dataPolicy(model: "m").localizedDescription
             == "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Meetings")
-        #expect(CoverError.namedSomeone.localizedDescription == "The scene kept naming someone from the meeting")
         #expect(CoverError.noSummary.localizedDescription == "Needs a summary")
         #expect(CoverError.noImage.localizedDescription == "The image model returned no image")
         #expect(CoverError.http(status: 503, body: "x").localizedDescription == "HTTP 503")
+    }
+
+    /// `--style` takes a look's id or its name as Settings shows it, in any case.
+    @Test func aLookIsFoundByIdOrName() {
+        for style in CoverStyle.allCases {
+            #expect(CoverStyle(named: style.rawValue) == style)
+            #expect(CoverStyle(named: style.displayName) == style)
+            #expect(CoverStyle(named: "  " + style.displayName.uppercased() + " ") == style)
+        }
+        #expect(CoverStyle(named: "one set with words") == .oneSetWords)
+        #expect(CoverStyle(named: "film_poster") == .filmPoster)
+        for other in ["", "random", "auto", "clay", "one set words please"] { #expect(CoverStyle(named: other) == nil, "\(other)") }
     }
 }

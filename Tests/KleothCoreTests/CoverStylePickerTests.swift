@@ -39,22 +39,22 @@ import Testing
     }
 
     @Test func theLastTwoLooksAreLeftOut() {
-        #expect(reachable(recent: [.filmPoster, .oneSet]) == [.freeHand, .oneSetWords, .oneStory, .brandWorld])
+        #expect(reachable(recent: [.filmPoster, .oneStory]) == [.freeHand, .oneSet, .oneSetWords, .brandWorld])
         // Only the last two: the third newest is back in the draw.
         #expect(reachable(recent: [.filmPoster, .oneSet, .freeHand]).contains(.freeHand))
     }
 
     @Test func theReplacedLookAndTheDislikedOnesAreLeftOut() {
-        let left = reachable(recent: [.filmPoster, .oneSet], replacing: .freeHand, disliked: [.brandWorld])
-        #expect(left == [.oneSetWords, .oneStory])
+        let left = reachable(recent: [.filmPoster, .oneStory], replacing: .freeHand, disliked: [.brandWorld])
+        #expect(left == [.oneSet, .oneSetWords])
     }
 
     /// Nothing left: the last-two rule gives way first, then the disliked
     /// looks; the look being replaced never comes straight back.
     @Test func rulesGiveWayInOrderWhenNothingIsLeft() {
         let recentGivesWay = reachable(
-            recent: [.filmPoster, .oneSet], replacing: .freeHand, disliked: [.brandWorld, .oneSetWords, .oneStory])
-        #expect(recentGivesWay == [.filmPoster, .oneSet])
+            recent: [.filmPoster, .oneStory], replacing: .freeHand, disliked: [.brandWorld, .oneSetWords])
+        #expect(recentGivesWay == [.filmPoster, .oneStory])
 
         let dislikedGivesWay = reachable(
             recent: [.filmPoster, .oneSet], replacing: .freeHand, disliked: Set(CoverStyle.allCases))
@@ -88,5 +88,19 @@ import Testing
         // The number itself, not the constant: a floor of 0 would meet that.
         #expect(shares.allSatisfy { $0 >= 0.05 })
         #expect(reachable(stars: stars).contains(.filmPoster))
+    }
+
+    /// One set and One set with words are one composition: as a neighbour, a
+    /// replaced cover or a disliked one, either leaves out both (design §11).
+    /// Their stars stay their own.
+    @Test func theTwoSetsAreOneFamily() {
+        #expect(reachable(recent: [.oneSet, .filmPoster]) == [.freeHand, .oneStory, .brandWorld])
+        #expect(reachable(recent: [.oneSetWords]) == Set(CoverStyle.allCases).subtracting([.oneSet, .oneSetWords]))
+        #expect(!reachable(replacing: .oneSet).contains(.oneSetWords))
+        #expect(reachable(replacing: .oneSetWords).isDisjoint(with: [.oneSet, .oneSetWords]))
+        #expect(!reachable(disliked: [.oneSetWords]).contains(.oneSet))
+        #expect(CoverStyle.oneSetWords.family == .oneSet)
+        #expect(CoverStyle.oneSet.family == .oneSet)
+        #expect(CoverStyle.oneStory.family == .oneStory)
     }
 }
