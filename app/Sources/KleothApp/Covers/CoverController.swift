@@ -73,13 +73,12 @@ final class CoverController: ObservableObject {
     /// Meetings whose rating question was asked back with Rate This Cover…
     private var reopenedRatings: Set<String> = []
     /// What the rating row shows, per standardized path, read off the main
-    /// actor once per cover (design §11): the page asks on every redraw, and
-    /// transcription progress redraws it often. Dropped when this controller
-    /// changes the cover and whenever the app comes forward (a cover drawn by
-    /// `kleoth illustrate` meanwhile). Not published: a finished read bumps
-    /// `revision`.
-    private var ratingStates: [String: CoverRatingState] = [:]
-    private var ratingReads: Set<String> = []
+    /// actor once per cover (design §11; `CoverRatingCache`): the page asks on
+    /// every redraw, and transcription progress redraws it often. Checked
+    /// against the cover `cover.json` names at every ask, dropped when this
+    /// controller changes the cover, read again in the background when the
+    /// app comes forward. Not published: a finished read bumps `revision`.
+    private var ratingCache = CoverRatingCache()
     private var activation: NSObjectProtocol?
     /// `DemoDirector`'s verification frames only: the state the row shows in a
     /// demo launch, which otherwise never asks. Nothing is ever saved there.
@@ -93,8 +92,9 @@ final class CoverController: ObservableObject {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.ratingStates.isEmpty else { return }
-                self.ratingStates = [:]
+                // Shown as it is until the new read lands: a row being typed in stays.
+                guard let self else { return }
+                self.ratingCache.refreshAll()
                 self.revision &+= 1
             }
         }
@@ -174,7 +174,7 @@ final class CoverController: ObservableObject {
         saveDraft(in: dir)
         do {
             try store.remove(in: dir, now: Date()) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
-            ratingStates[path] = nil
+            ratingCache.invalidate(path)
             revision &+= 1
             failures[path] = nil
             RecordingController.shared?.coverChanged(in: dir)
@@ -223,7 +223,7 @@ final class CoverController: ObservableObject {
         let path = key(dir)
         failures[path] = nil
         ratingDrafts[path] = nil
-        ratingStates[path] = nil
+        ratingCache.invalidate(path)
         jobs[path]?.cancel()
     }
 
@@ -231,34 +231,29 @@ final class CoverController: ObservableObject {
 
     /// What the rating row under this meeting's cover shows. The first ask
     /// for a cover starts a read off the main actor and shows nothing until it
-    /// lands (a frame or two); later asks are answered from memory.
+    /// lands (a frame or two); later asks are answered from memory, as long as
+    /// `cover.json` still names the same cover (one small read, as the band's).
     func ratingState(for dir: URL) -> CoverRatingState {
         if DemoMode.isOn { return demoRating?.state ?? .none }
         guard engine != nil else { return .none }
         let path = key(dir)
-        guard let state = ratingStates[path] else {
-            readRating(in: dir)
-            return .none
-        }
+        let (state, read) = ratingCache.show(path, cover: store.record(in: dir)?.createdAt)
+        if let read { readRating(read, in: dir) }
         if case .dismissed(let record) = state, reopenedRatings.contains(path) { return .ask(record) }
         return state
     }
 
     /// Safe to call from `body`: it changes nothing published until the read
-    /// lands, on a later turn.
-    private func readRating(in dir: URL) {
-        let path = key(dir)
-        guard ratingReads.insert(path).inserted else { return }
+    /// lands, on a later turn. A read the cache no longer wants (the cover
+    /// changed meanwhile) is thrown away there.
+    private func readRating(_ read: CoverRatingCache.Read, in dir: URL) {
         let store = self.store, feedback = self.feedback
         Task { [weak self] in
-            let state = await Task.detached(priority: .userInitiated) {
-                CoverRatingState.of(meetingDir: dir, covers: store, feedback: feedback)
+            let (state, cover) = await Task.detached(priority: .userInitiated) {
+                let record = store.record(in: dir)
+                return (CoverRatingState.of(record: record, meetingDir: dir, covers: store, feedback: feedback), record?.createdAt)
             }.value
-            guard let self else { return }
-            self.ratingReads.remove(path)
-            // A change that landed while it read decides; the next ask reads again.
-            guard self.ratingStates[path] == nil else { return }
-            self.ratingStates[path] = state
+            guard let self, self.ratingCache.finish(read, state: state, cover: cover) else { return }
             self.revision &+= 1
         }
     }
@@ -313,7 +308,7 @@ final class CoverController: ObservableObject {
         ratingDrafts[path] = nil
         reopenedRatings.remove(path)
         // Only while the row still shows that cover: a redraw meanwhile reads afresh.
-        if ratingStates[path]?.record?.createdAt == state.record?.createdAt { ratingStates[path] = state }
+        ratingCache.saved(path, state: state)
         revision &+= 1
     }
 
@@ -437,7 +432,7 @@ final class CoverController: ObservableObject {
             saveDraft(in: dir)
             // Written even when cancelled meanwhile: the files changed, so
             // the list and the page must say so.
-            ratingStates[key(dir)] = nil
+            ratingCache.invalidate(key(dir))
             revision &+= 1
             RecordingController.shared?.coverChanged(in: dir)
             switch outcome {

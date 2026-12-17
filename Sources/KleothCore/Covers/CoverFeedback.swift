@@ -178,7 +178,15 @@ public enum CoverRatingState: Sendable, Equatable {
     public static func of(
         meetingDir: URL, covers: CoverStore = .init(), feedback: CoverFeedbackStore = .init()
     ) -> CoverRatingState {
-        guard let record = covers.record(in: meetingDir), record.state == .drawn, record.coverStyle != nil,
+        of(record: covers.record(in: meetingDir), meetingDir: meetingDir, covers: covers, feedback: feedback)
+    }
+
+    /// The state for `record`, the meeting's `cover.json` as already read: the
+    /// caller keeps it with the state (`CoverRatingCache`).
+    public static func of(
+        record: CoverRecord?, meetingDir: URL, covers: CoverStore = .init(), feedback: CoverFeedbackStore = .init()
+    ) -> CoverRatingState {
+        guard let record, record.state == .drawn, record.coverStyle != nil,
               covers.imageURL(in: meetingDir)?.lastPathComponent == CoverStore.imageFileName else { return .none }
         guard let rating = feedback.rating(of: record, in: meetingDir) else { return .ask(record) }
         if rating.stars != nil { return .rated(record, rating) }
