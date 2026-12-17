@@ -9,9 +9,6 @@ public enum CoverError: Error, LocalizedError, Equatable, Sendable {
     case noSummary
     /// The scene step's answer did not decode; the detail is for the log only.
     case sceneUnreadable(String)
-    /// The scene named a participant, and named one again when asked to write
-    /// it without. Who it was is not kept: errors are logged.
-    case namedSomeone
     /// The image call succeeded but carried no picture.
     case noImage
     /// The bytes that came back are not a PNG, JPEG or WebP ImageIO can read.
@@ -32,8 +29,6 @@ public enum CoverError: Error, LocalizedError, Equatable, Sendable {
             return "Needs a summary"
         case .sceneUnreadable:
             return "The scene came back unreadable"
-        case .namedSomeone:
-            return "The scene kept naming someone from the meeting"
         case .noImage:
             return "The image model returned no image"
         case .unreadableImage:

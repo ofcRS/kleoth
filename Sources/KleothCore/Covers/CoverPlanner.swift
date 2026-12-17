@@ -43,9 +43,14 @@ public struct CoverPlanner: Sendable {
 
     /// `style` is a look asked for by name or pinned in Settings; nil is Random.
     ///
+    /// A scene that names a participant is asked for once more, naming them.
+    /// If the second answer names someone too, or the second call fails, the
+    /// names are taken out of what is drawn (`drawnWithoutNames`): a name never
+    /// reaches the image engine, and a false hit never costs the owner a cover
+    /// (design §11). Every answer's cost is in the plan.
+    ///
     /// Throws `CoverError.noSummary` before any call when there is no summary,
-    /// `CoverError.namedSomeone` when the second answer still names a
-    /// participant, else the scene call's own error. Reads files only.
+    /// a cancellation, else the first scene call's own error. Reads files only.
     public func plan(meetingDir: URL, style: CoverStyle?) async throws -> CoverPlan {
         let (title, summary) = try Self.loadInputs(meetingDir: meetingDir)
         let history = CoverHistory(meetingDir: meetingDir)
@@ -53,22 +58,28 @@ public struct CoverPlanner: Sendable {
             recent: history.recentStyles, replacing: history.replacing, disliked: history.dislikedStyles,
             stars: history.stars, unit: random()
         )
+        let code = makeCode()
         var input = CoverSceneInput(
             title: title, summary: summary, neighbours: history.neighbours(), earlier: history.earlier(),
-            taste: history.taste(code: makeCode())
+            taste: history.taste(code: code), code: code
         )
         let names = CoverNameGuard(meetingDir: meetingDir)
 
         var (scene, cost) = try await ask(input, style: picked)
-        let named = Self.named(in: scene, names)
+        var named = Self.named(in: scene, names)
         if !named.isEmpty {
             try Task.checkCancellation()
             input.named = named
-            let second = try await ask(input, style: picked)
-            guard Self.named(in: second.scene, names).isEmpty else { throw CoverError.namedSomeone }
-            scene = second.scene
-            cost += second.cost
+            do {
+                let second = try await ask(input, style: picked)
+                (scene, named) = (second.scene, Self.named(in: second.scene, names))
+                cost += second.cost
+            } catch {
+                // The first answer stands, without its names.
+                if DictationTranscription.isCancellation(error) || Task.isCancelled { throw error }
+            }
         }
+        if !named.isEmpty { scene = Self.drawnWithoutNames(scene, names) }
         return CoverPlan(scene: Self.withoutNames(scene, names), cost: cost)
     }
 
@@ -92,6 +103,21 @@ public struct CoverPlanner: Sendable {
         found += lettered.flatMap { names.hits(in: $0.icon) }
         var seen = Set<String>()
         return found.filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// What is drawn, with every participant taken out: "someone" in the scene
+    /// and the look, and a lettered name not lettered at all (a poster then has
+    /// no title, a set no words: one word for each thing or none).
+    static func drawnWithoutNames(_ scene: CoverScene, _ names: CoverNameGuard) -> CoverScene {
+        var copy = scene
+        copy.scene = names.redacted(scene.scene)
+        copy.look = names.redacted(scene.look)
+        if let word = scene.word, names.isHit(word: word) { copy.word = nil }
+        if scene.topics.contains(where: { $0.word.map(names.isHit(word:)) == true }) {
+            for index in copy.topics.indices { copy.topics[index].word = nil }
+            if copy.style == .oneSetWords { copy.style = .oneSet }
+        }
+        return copy
     }
 
     /// The fields that are kept in `cover.json` but never drawn, with every

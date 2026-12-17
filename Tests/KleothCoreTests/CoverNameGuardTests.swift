@@ -11,7 +11,7 @@ import Testing
 
     @Test func aWholeWordIsAHitAndPartOfAWordIsNot() {
         #expect(hits(["Anna Petrova"], in: "A red kite held by Anna above the sea") == ["Anna"])
-        #expect(hits(["Anna Petrova"], in: "the petrova logo") == ["petrova"])
+        #expect(hits(["Anna Petrova"], in: "the Petrova logo") == ["Petrova"])
         #expect(hits(["Anna Petrova"], in: "The white wall of Annapurna at dawn").isEmpty)
         #expect(hits(["Max Ivanov"], in: "a maximal tower of Maxwell jars").isEmpty)
         #expect(hits(["Ada"], in: "Cicada on an adapter in Nevada").isEmpty)
@@ -40,7 +40,7 @@ import Testing
         }
         #expect(!hits(["Пётр Хромов"], in: "a giant called Petr").isEmpty)
         #expect(!hits(["Пётр Хромов"], in: "a giant called Pyotr").isEmpty)
-        #expect(!hits(["Пётр Хромов"], in: "the khromov tower").isEmpty)
+        #expect(!hits(["Пётр Хромов"], in: "the Khromov tower").isEmpty)
         #expect(!hits(["Щукин"], in: "the tower of Shchukin").isEmpty)
     }
 
@@ -114,7 +114,11 @@ import Testing
                 tldr: "x", actionItems: [("Oleg", "paint it", nil), ("unassigned", "lamp", nil)], highlights: ["Vera": ["y"]]),
             speakers: ["speaker_0": "Ivan Grom", "speaker_1": "Them"],
             context: [
-                "calendar_attendees": [["name": "Zoe Quill", "email": "z.q@example.com", "is_user": false]],
+                "calendar_attendees": [
+                    ["name": "Zoe Quill", "email": "z.q@example.com", "is_user": false],
+                    // A group's address is judged with its name, never alone.
+                    ["name": "Night Owls Team", "email": "night.owls@example.com", "is_user": false],
+                ],
                 "calendar_organizer": ["email": "nils.holm@example.com"],
             ])
         let names = CoverNameGuard(meetingDir: dir)
@@ -122,10 +126,153 @@ import Testing
             #expect(!names.hits(in: "a boat with \(name) on it").isEmpty, "\(name)")
         }
         #expect(names.hits(in: "a boat with them on it and an unassigned lamp").isEmpty)
+        #expect(names.hits(in: "a poster of Night Owls").isEmpty)
 
         try Data("not json".utf8).write(to: dir.appendingPathComponent("meta.json"))
         let fewer = CoverNameGuard(meetingDir: dir)
         #expect(fewer.hits(in: "a boat with Anna").isEmpty)
         #expect(!fewer.hits(in: "a boat with Vera").isEmpty)
+    }
+
+    // MARK: - Review round (design §11): ordinary words never block
+
+    /// A name is written with a capital, in both scripts: "roman numerals",
+    /// "the petrova jar" and "роман" (a novel) are words.
+    @Test func aLowerCaseWordIsNeverAName() {
+        #expect(hits(["Роман Петров"], in: "roman numerals on a clock face").isEmpty)
+        #expect(hits(["Anna Petrova"], in: "the petrova jar and an anna bell").isEmpty)
+        #expect(hits(["Роман"], in: "толстый роман на столе").isEmpty)
+        #expect(hits(["Роман"], in: "Роман держит лампу") == ["Роман"])
+    }
+
+    /// Words English always writes with a capital tell nothing by it.
+    @Test func properWordsThatAreAlsoNamesAreWords() {
+        #expect(hits(["Роман Петров"], in: "a lighthouse built as a Roman mosaic").isEmpty)
+        #expect(hits(["Roman Petrov"], in: "a lighthouse built as a Roman mosaic").isEmpty)
+        #expect(hits(["Ася Ким"], in: "a paper map of Asia under a lamp").isEmpty)
+        #expect(hits(["Ян Ли"], in: "a calendar page for Jan").isEmpty)
+        // Lettered: the name as spelled counts, a variant of a proper word does not.
+        #expect(!CoverNameGuard(names: ["Ася Ким"]).isHit(word: "ASIA"))
+        #expect(!CoverNameGuard(names: ["Роман Петров"]).isHit(word: "ROMAN"))
+        #expect(CoverNameGuard(names: ["Roman Petrov"]).isHit(word: "ROMAN"))
+    }
+
+    /// Spelling variants only between names long enough to be one name, and
+    /// across the scripts: three Latin letters are matched as written.
+    @Test func variantsDoNotReachOtherWords() {
+        #expect(hits(["Max Ivanov"], in: "Two silver Macs glow on a stage").isEmpty)
+        #expect(hits(["Ian Wu"], in: "a calendar page for Jan with a lamp").isEmpty)
+        #expect(hits(["Kat"], in: "a yellow Cat excavator").isEmpty)
+        #expect(hits(["Макс"], in: "a statue of Max") == ["Max"])
+        #expect(hits(["Ian Wu"], in: "a statue of Ian") == ["Ian"])
+        #expect(hits(["Макс"], in: "Two silver Macs glow on a stage").isEmpty)
+    }
+
+    /// Two letters: only a name written exactly so, never an initialism.
+    @Test func twoLettersAreANameOnlyAsWritten() {
+        #expect(hits(["Bo Li"], in: "a lamp held by Li") == ["Li"])
+        #expect(hits(["Bo Li", "Ai Mori"], in: "an AI chip; BO and LI on a box").isEmpty)
+        #expect(hits(["ml@acme.example"], in: "an ML model as a glass brain").isEmpty)
+        #expect(hits(["ai@acme.example"], in: "a huge AI chip on a beach").isEmpty)
+        #expect(!CoverNameGuard(names: ["ai@acme.example"]).isHit(word: "AI"))
+    }
+
+    /// A team, a list or a bot is nobody, address included.
+    @Test func groupsListsAndBotsAreNobody() {
+        #expect(CoverNameGuard.nameWords("iOS Team").isEmpty)
+        #expect(CoverNameGuard.nameWords("Mobile Engineers").isEmpty)
+        #expect(CoverNameGuard.nameWords("Release managers").isEmpty)
+        #expect(CoverNameGuard.nameWords("Jira Bot").isEmpty)
+        #expect(CoverNameGuard.nameWords("Meeting Notetaker").isEmpty)
+        #expect(hits(["iOS Team", "ios@acme.example"], in: "a giant iOS home screen made of jelly").isEmpty)
+        #expect(hits(["Android Team <android@acme.example>"], in: "a green Android robot climbs a tower").isEmpty)
+        #expect(hits(["Release managers", "release@acme.example"], in: "a rocket on the Release pad").isEmpty)
+        #expect(hits(["jira@acme.example"], in: "a tower of Jira tickets").isEmpty)
+        #expect(hits(["Platform Team <alex.kim@acme.example>"], in: "Alex and Kim on a boat").isEmpty)
+    }
+
+    /// An address alone counts when it reads like a person's (first or
+    /// first.last), never a role, a team, a list or a tool; beside a display
+    /// name, only when it agrees with it.
+    @Test func anAddressCountsWhenItIsAPersonsName() {
+        #expect(hits(["anna@acme.example"], in: "a statue of Anna") == ["Anna"])
+        for list in ["ios", "android", "jira", "release", "deploy", "support", "hello", "billing", "design", "careers",
+                     "info", "admin", "office", "sales", "no-reply", "do-not-reply", "calendar", "mailer-daemon"] {
+            #expect(CoverNameGuard.nameWords("\(list)@acme.example").isEmpty, "\(list)")
+        }
+        #expect(hits(["bo.li@acme.example"], in: "a lamp held by Li").isEmpty)
+        #expect(hits(["support.team@acme.example", "kim.noreply@acme.example"], in: "Support, Team and Kim signs").isEmpty)
+        #expect(hits(["vera.lind@acme.example"], in: "a statue of Vera") == ["Vera"])
+        #expect(hits(["Anna <anna.petrova@acme.example>"], in: "a statue of Petrova") == ["Petrova"])
+        #expect(hits(["Anna Petrova <night.shift@acme.example>"], in: "a Night Shift poster").isEmpty)
+        #expect(hits(["Anna Petrova <night.shift@acme.example>"], in: "a statue of Anna") == ["Anna"])
+    }
+
+    // MARK: - Review round (design §11): people are not missed
+
+    /// A role or a team beside a name drops only itself.
+    @Test func aRoleOrTeamBesideANameKeepsThePerson() {
+        #expect(hits(["Anna Petrova, Team Lead"], in: "a lamp held by Anna above the sea") == ["Anna"])
+        #expect(!hits(["Иван Петров, команда платформы"], in: "a ship called Ivan").isEmpty)
+        #expect(hits(["Petrova, Anna"], in: "Anna and Petrova on a roof") == ["Anna", "Petrova"])
+        #expect(hits(["Ivan Grom - Platform team"], in: "a ship called Grom") == ["Grom"])
+    }
+
+    /// A spelling variant at the start of a sentence is still the name.
+    @Test func aVariantOpeningASentenceIsFound() {
+        #expect(!hits(["Yulia Sokolova"], in: "Julia holds a giant lamp.").isEmpty)
+        #expect(!hits(["Yulia Sokolova"], in: "The hero: Julia on a rock.").isEmpty)
+        #expect(!hits(["Sasha Ivanova"], in: "a boat for Sacha").isEmpty)
+        #expect(!hits(["Саша"], in: "Sacha waves from the pier.").isEmpty)
+        #expect(hits(["Kat"], in: "A cat on a mat. Cat eyes.").isEmpty)
+    }
+
+    // MARK: - Real-world shapes (design §11): what calendars and summaries write
+
+    /// A calendar entry whose name is its address: the domain is nobody.
+    @Test func anAddressAsTheNameGivesNoDomain() {
+        #expect(CoverNameGuard.nameWords("vera.lind@acme.example <vera.lind@acme.example>") == ["vera", "lind"])
+        #expect(CoverNameGuard.nameWords("oleg@acme.example <oleg@acme.example>") == ["oleg"])
+        #expect(hits(["vera.lind@acme.example <vera.lind@acme.example>"], in: "the Acme lighthouse").isEmpty)
+        #expect(CoverNameGuard.nameWords("\"Vera Lind\" <vera.lind@acme.example>") == ["Vera", "Lind"])
+    }
+
+    /// A summary's owner or speaker written as a description ("the speaker
+    /// on X", "a colleague who ran Y") names a product, not a person.
+    @Test func aDescriptionIsNotAName() {
+        for entry in [
+            "Докладчик по Harbor/Beacon", "Коллега, чинивший Beacon", "Участник по новым KPI", "Модератор созвона",
+            "Представитель заказчика", "Ответственный за релиз", "Speaker on Harbor", "Owner of Beacon", "Claude Code",
+            "Новенькие", "Разработчик, который спрашивал про Beacon", "Them (Организатор/Ментор)",
+        ] {
+            #expect(CoverNameGuard.nameWords(entry).isEmpty, "\(entry)")
+        }
+        #expect(CoverNameGuard.nameWords("Dr Anna Petrova") == ["Anna", "Petrova"])
+        #expect(CoverNameGuard.nameWords("Анна и Борис") == ["Анна", "Борис"])
+        #expect(CoverNameGuard.nameWords("Vera / команда") == ["Vera"])
+        #expect(CoverNameGuard.nameWords("петров, иван") == ["петров", "иван"])
+        #expect(CoverNameGuard.nameWords("Kira / HRX") == ["Kira"])
+        #expect(CoverNameGuard.nameWords("Nils, VPN") == ["Nils"])
+        #expect(CoverNameGuard.nameWords("ANNA PETROVA") == ["ANNA", "PETROVA"])
+    }
+
+    /// A summary names people in brackets after a label ("Them (Kira)"); a
+    /// calendar puts a company there ("Vera Lind (Lighthouse)").
+    @Test func aSummaryNamesPeopleInBrackets() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let dir = try fixture.meeting(
+            "meeting-2026-12-01-100000", title: "Lighthouse", participants: ["Vera Lind (Lighthouse)"],
+            summary: LibraryFixture.summary(
+                tldr: "x",
+                actionItems: [("Them (Kira/Nils)", "paint it", nil), ("QA (Мила, Тоня и команда)", "test it", nil),
+                              ("Oleg (другой участник)", "lamp", nil), ("Участник (вопросы по бюджету)", "y", nil)],
+                highlights: ["Them (Радим)": ["y"]]),
+            speakers: ["speaker_0": "Ivan (со стороны Them/Context)", "speaker_1": "Them (Rolf)"])
+        let names = CoverNameGuard(meetingDir: dir)
+        for name in ["Kira", "Nils", "Mila", "Tonia", "Oleg", "Radim", "Ivan", "Rolf", "Vera", "Lind"] {
+            #expect(!names.hits(in: "a boat with \(name) on it").isEmpty, "\(name)")
+        }
+        #expect(names.hits(in: "the Lighthouse, a KPI chart, a Context menu, a QA badge").isEmpty)
     }
 }

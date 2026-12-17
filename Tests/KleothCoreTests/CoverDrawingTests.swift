@@ -499,7 +499,6 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
             == prefix + "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Meetings")
         #expect(message(CoverError.refused("x")) == prefix + "The image model refused this scene — try New Cover")
         #expect(message(CoverError.sceneUnreadable("x")) == prefix + "The scene came back unreadable")
-        #expect(message(CoverError.namedSomeone, .codex) == prefix + "The scene kept naming someone from the meeting")
         // The scene step's HTTP failure: the same error type whether the scene
         // came from OpenRouter or a local server, so the line names neither
         // and never carries the body.
@@ -556,7 +555,6 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
             CoverError.refused("x"),
             CoverError.dataPolicy(model: "m"),
             CoverError.unreadableImage,
-            CoverError.namedSomeone,
             ProviderError.unreachable(url: URL(string: "http://localhost:11434/v1")!),
             ProviderError.timedOut,
             ProviderError.backend("x"),
