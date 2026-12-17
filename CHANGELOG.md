@@ -6,6 +6,8 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-17
+
 ### Changed
 
 - **Covers now send product, project, customer and brand names to the image engine.** Kleoth checks each scene for the names of the meeting's participants and takes out any it finds. If you have covers turned on, this applies from this version on, without asking again: to show what a meeting was about, the scene that goes to the image engine (OpenAI through Codex, or OpenRouter; a local server keeps it on your Mac) can name the meeting's products, projects, customers, companies and brands, and three of the looks can draw one into the picture. Before, it was free of names. To keep names on your Mac, set Settings → Meetings → Covers to a local server, or to Off. When the check finds a participant's name, Kleoth asks for the scene once more, then takes out any name still in it before anything is drawn. Only the meeting's participants are checked: someone who was only talked about can still be named, and the check can miss a spelling. A team or a mailing list in the invite does not count as a person, so a word like iOS stays in the picture. The provider that writes the scene, the one that writes your summaries, now reads the whole summary and the action items for it, not just the TL;DR and the start of the overview. A meeting that looks personal still gets no picture.
