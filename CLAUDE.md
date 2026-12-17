@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1439 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1453 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -347,12 +347,16 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   latest comments (all three LiveCheckPrompt-fenced with one code per request; comments scrubbed, 300 chars a field; none =
   byte-identical request, SHA-256-pinned). One set and One set with words are one FAMILY for every leave-out rule (stars
   stay per look). Products, projects, customers, companies and brands MAY reach the image engine (before: none; existing
-  users are TOLD, not asked: the owner, 2026-12-17); participants never: `CoverNameGuard` (meta, calendar `Name
-  <address>`, speakers, owners; capitalized whole words only, variants Latin ↔ Cyrillic from 3 letters and within Latin
-  from 4, two letters only as written, `properWords` (Roman, Asia, Jan) never; a part opening with a role describes, a
-  group/list/bot/plural role is nobody, address included; summary brackets are people; an address alone counts unless
-  a role, team or service) → one more ask naming the words, then the names are TAKEN OUT of what is drawn ("someone", a
-  lettered name dropped); a hit never fails a cover, and every paid call's cost is in `cover.json`. Comments may change
+  users are TOLD, not asked: the owner, 2026-12-17); participants are checked: `CoverNameGuard` (meta, calendar `Name
+  <address>`, speakers, owners) LEANS TOWARDS NAMES since a false hit costs one call + a dropped word: whole words and
+  compound parts ("AnnaBot"), variants Latin ↔ Cyrillic from 2 letters and within Latin from 4, lettered words in every
+  spelling; a word is let through only where it reads as one (lower case that is a word, a surname-word opening a
+  sentence, a place/adjective after "a"/"the" before a noun or after "of"/"in", two capitals in a sentence); "PM Anna"
+  keeps Anna, a role before nothing/a preposition describes; group/list/bot/plural role is nobody, address included;
+  summary brackets are people; addresses drop particles, a service word counts only first (dev.patel@) → one more ask
+  naming the words, then the names are TAKEN OUT of what is drawn ("someone", a lettered name and its "titled …" clause
+  dropped); a hit never fails a cover, and every paid call's cost is in `cover.json`. The rating row's state is
+  `CoverRatingCache` (per cover `created_at`, generations, background refresh on activation). Comments may change
   taste, never the hard rules. Comments go to
   the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row asks
   only for a `drawn` cover in a new look, never in demo mode. `cover.json` `created_at` is the cover's identity.
@@ -853,6 +857,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   one family; comments never override the hard rules; rating state read/written off main; every scene call's cost kept;
   `--style` takes names; existing users told, not asked (the owner). Verified: core 1439 / CLI 23 / capture 120, red
   first, every mutation red (37, then 19 on the later name rules), the reviewer's probes, a local read of the owner's attendee/owner strings (nothing in the
-  repo), two text-only scenes with fenced neighbours, the release smoke test. Not yet: the cached rating row by eye.
+  repo), two text-only scenes with fenced neighbours, the release smoke test. Second review (design §11.1, same day):
+  the name check leans towards names (given names that are places, first names opening a sentence, lower case, compounds,
+  roles before names, address particles, another script's address), a poster drops its "titled …" clause, the rating
+  row is `CoverRatingCache` (per-cover, generations, background refresh), wording says only participants are checked.
+  Verified: core 1453 / CLI 23 / capture 120, red first, 35 more mutations all red, both probe files (all but the
+  lettered-AI/MAX probe, which contradicts the rule), the 12 scratch covers of real meetings: no hit. Not yet: the
+  cached rating row by eye.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

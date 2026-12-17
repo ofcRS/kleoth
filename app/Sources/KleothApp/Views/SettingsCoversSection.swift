@@ -143,9 +143,9 @@ struct SettingsCoversSection: View {
         let what = "Your summary provider writes a scene from the meeting's title, summary and action items, the covers of the meetings around it, and your comments on covers."
         let random = "Random skips the last two looks and favours the ones you rate well."
         func names(_ engine: String) -> String {
-            "Product, project, customer and brand names from your meetings now go to \(engine); people's names don't."
+            "Product, project, customer and brand names from your meetings go to \(engine). Kleoth checks each scene for the names of the meeting's participants and takes out any it finds."
         }
-        let only = "gets only that scene, and some looks write one of those names into the picture. Kleoth checks that the scene names none of the participants."
+        let only = "gets only that scene, and some looks write one of those names into the picture."
         switch pickedEngine {
         case nil:
             return "Draws one picture per meeting that shows what it was about, across the top of the meeting page. Pick an engine to turn it on."

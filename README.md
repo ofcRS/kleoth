@@ -238,8 +238,9 @@ Your AI provider first writes a scene from the meeting's title and summary — n
 with a line about each of the covers around it and your latest comments. Only that scene goes to the
 image engine. **It can name the products, projects, customers, companies and brands of the meeting**
 (earlier versions named none; covers already turned on get this too), and some looks write such a name
-into the picture. People's names are kept out: a scene that names a participant is written again, and
-a name still in it is taken out before anything is drawn. A meeting that looks personal (health,
+into the picture. Kleoth checks each scene for the names of the meeting's participants: a scene that
+names one is written again, and a name still in it is taken out before anything is drawn. Only
+participants are checked, and the check can miss a spelling. A meeting that looks personal (health,
 performance, pay, hiring, legal matters, family) gets no picture.
 
 | Engine | What it needs | What leaves your Mac |
@@ -370,7 +371,8 @@ server — there isn't one. What does leave, and when:
   on-device model in Settings → Accounts (see [Bring your own AI](#bring-your-own-ai)).
 - **Meeting covers** (off by default): a scene written from the summary goes to the image engine you
   pick — to OpenAI through Codex, or to OpenRouter; a local server keeps it on your Mac. It can name the
-  meeting's products, projects, customers, companies and brands, never its participants. What you write about a
+  meeting's products, projects, customers, companies and brands; Kleoth checks each scene for the names of
+  the meeting's participants and takes out any it finds. What you write about a
   cover goes to your summary provider with the next covers; Kleoth sends it nowhere else (it stays in
   the meeting's folder, where a command of yours run after a meeting can read it). See
   [Meeting covers](#meeting-covers).

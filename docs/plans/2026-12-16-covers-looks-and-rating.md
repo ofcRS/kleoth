@@ -130,7 +130,10 @@ start without an error (`OLLAMA_CONTEXT_LENGTH`, as for summaries).
 ### 3.4 Names
 
 The scene step may now name products, projects and brands: that is the point. People are still never
-named. The prompt says so, and `CoverNameGuard` checks it without asking a model.
+to be named. The prompt says so, and `CoverNameGuard` checks it for the meeting's participants without
+asking a model. A false hit costs one more call and at worst a word taken out, never the cover; a miss
+puts a participant's name in front of the image engine. So since the second review the check leans
+towards names.
 
 **Who is checked:** `meta.json` participants, calendar attendees and the organizer, `speakers.json`,
 owners of action items and speakers of highlights. Labels ("You", "Speaker 2", "unassigned") and roles
@@ -139,40 +142,59 @@ the review round (§11):
 
 - A calendar attendee is one entry, `Name <address>`, so the address is judged with its name. A
   calendar that repeats the address as the name gives the address alone (never its domain).
-- The parts between commas and semicolons are judged one by one. A part that opens with a role or a
-  label describes someone and names nobody ("Product manager", "Speaker on Harbor", "Докладчик по …",
-  "Коллега, чинивший …"); so does a later part that opens in lower case. The rest splits at "/",
+- The parts between commas and semicolons are judged one by one. A role before a name describes the
+  person and the name stays ("PM Anna", "Тимлид Иван", "Lead Engineer Kira Lind"). A role with no name
+  after it, or followed by a lower-case word or a preposition, describes someone unnamed ("Product
+  manager", "Speaker on Harbor", "Докладчик по …", "Модератор созвона"); so does a later part that opens
+  in lower case. The rest splits at "/",
   "and", "и", "&", and a piece holding a team, a list, a bot, a room or a plural role (engineers) is
   left out: "Anna Petrova, Team Lead" is Anna Petrova, "Мила и команда" Мила, "Petrova, Anna" both
-  words. A word in capitals beside lower case is an initialism (QA, KPI), not a name. A display name
+  words. A word of two to four capitals beside lower case is an initialism (QA, KPI), not a name; a
+  longer one is a surname (Jean DUPONT). A display name
   with no person in it (iOS Team, Release managers, a notetaker, Claude Code) is nobody, and so is its
   address.
 - Summaries and renamed speakers put names in brackets after a label ("Them (Kira)", "QA (Mila and the
   team)"): there the brackets are read as people. In participants and calendar names they hold a
   company and are dropped.
-- An address counts beside a display name only when one of its parts agrees with the name; alone, when
-  it reads like a person's (anna@, anna.petrova@). Parts under three letters never count (ml@, ai@), nor
-  an address with a role, a team, a service or a tool in it (support.team@, no-reply@, ios@, jira@,
-  info@).
+- An address counts beside a display name only when one of its parts agrees with the name, or when the
+  name is in a script that can't be compared with it (王伟 <wei.wang@…> gives both). Alone, it counts
+  when it reads like a person's (anna@, anna.petrova@, joao.da.silva@ without "da"). Parts under three
+  letters never count (ml@, ai@). An address with a team, a list or a reply service in it is nobody
+  (support.team@, no-reply@), and so is one whose every part is a role or a service (ios@, jira@,
+  info@, billing.ops@); otherwise a role or service word counts only as the first part, where a first
+  name stands (dev.patel@ gives Dev and Patel, kira.cto@ only Kira).
 
 **Where:** everything the image engine would get — scene, look, the words to letter and the icons they
 are lettered on.
 
-**How:** whole words only, so "Annapurna" is not Anna. Possessives and accents do not matter. A name is
-written with a capital, in both scripts, so a word in lower case never counts ("roman numerals", "роман"
-the novel). A Cyrillic name is compared in its usual Latin spellings and a Latin one with a Cyrillic word
-(Юлия: Yulia, Yuliya, Iuliia, Julia; from three letters, so Макс is Max). Within Latin, spellings of one
-name are matched from four letters (Yulia and Julia, Sasha and Sacha), so Ian is never Jan and Kat never
-Cat. A name that is also an ordinary English word (Rose, Mark, Fox) does not count where a sentence
-opens. A word English always writes with a capital that is also a name or a spelling of one (Roman,
-Asia, Jan, the months' short forms, a few places) never counts in a sentence, and is lettered only as
-spelled. Two letters count only written exactly so (Li, never LI or AI). Lettered words count in any
-case.
+**How:** whole words, so "Annapurna" is not Anna; a name inside a compound with its own capital counts
+("AnnaBot", the someoneBot when taken out). Possessives and accents do not matter. A Cyrillic name is
+compared in its usual Latin spellings and a Latin one with a Cyrillic word (Юлия: Yulia, Yuliya, Iuliia,
+Julia; from two letters, so Макс is Max and Ян is Yan, Ian or Jan). Within Latin, spellings of one name
+are matched from four letters (Yulia and Julia, Sasha and Sacha), so Ian is never Jan and Kat never Cat.
+A word is let through only where it plainly reads as a word:
+
+- In lower case, a name counts when spelled exactly so or in the other script ("a jar labelled
+  petrova"), never when it is also a word ("roman numerals", "aloe vera", "a gene map", "роман" the
+  novel).
+- A surname that is also a word does not count where a sentence opens ("Stone steps lead up"); a first
+  name does ("Max holds a lamp", "Rose petals fall" with a Rose in the meeting).
+- A given name that is also a place or an adjective (Roman, Victoria, Milan, Jordan, Asia) is a name,
+  except where it reads as the place or the adjective: after "a", "the" and the like before a noun ("a
+  Roman mosaic", "the Milan skyline"), or, for a place, after "of", "in", "over", "across" and the like
+  ("a map of Asia", "a sunset over Milan"). "By Roman", "for Victoria", "Roman holds…" are names.
+- Two letters in a sentence count only written as a name is (Li, never LI or AI).
+- The days, the holidays and the months' short forms that are nobody's name are matched only as
+  written.
+
+Lettered words have no sentence around them, so every spelling counts there, a place or an ordinary
+word included (ROMAN for Роман, MAX for Макс, AI for a participant called Ai).
 
 **On a hit:** one more call with a line that names the rule and the words; its own 120 s; both calls'
 costs are added. If the second answer names someone too, or the second call fails, the names are taken
 out of what is drawn: "someone" in the scene and the look, and a lettered name not lettered (a poster
-then has no title; a set loses all its words and is One set). The cover is drawn. A false hit so costs
+then has no title, and the clause that named it goes too, "titled ANNA" or "with the word ANNA", so no
+engine letters "someone"; a set loses all its words and is One set). The cover is drawn. A false hit so costs
 one more call at most, never the cover, and a real name still never reaches the image engine. A
 cancel still cancels.
 
@@ -180,10 +202,12 @@ cancel still cancels.
 
 Known limits: a nickname that is not in any list (Sasha for Alexander), a person talked about who was
 not there, names in scripts other than Latin and Cyrillic as the model would spell them, a surname that
-opens a sentence and is also an ordinary word, a name written in lower case, a person named Roman,
-Asia or the like, a service address or a group whose words are in no list (it then blocks its word at
-worst: one more call, and the word not drawn), and a person of another meeting named in one of the
-owner's comments. The prompt rule is the only guard for these.
+opens a sentence and is also an ordinary word ("Stone steps…" with an Anna Stone), a name in lower case
+that is also a word ("vera"), a given name that is also a place used after "of" ("a portrait of
+Victoria"), a short surname in capitals beside lower case ("Jean KIM" reads as an initialism), and a
+person of another meeting named in one of the owner's comments. The prompt rule is the only guard for
+these. Leaning towards names has its own cost: a meeting about AI with a participant called Ai loses
+the lettered AI, and "Rose petals fall" with a Rose in the meeting asks once more.
 
 ### 3.5 Lettering
 
@@ -395,5 +419,41 @@ what changed, each proved by a test that failed first and by mutation:
 covers on should confirm once before product, project, customer and brand names start going to the
 image engine. The owner's answer: "Just tell them". No pause and no one-time confirmation: the
 CHANGELOG's first entry says it, and Settings → Meetings → Covers opens its Codex and OpenRouter
-captions with "Product, project, customer and brand names from your meetings now go to …; people's
-names don't." A local server keeps them on the Mac, as before.
+captions with "Product, project, customer and brand names from your meetings go to …. Kleoth checks each
+scene for the names of the meeting's participants and takes out any it finds." (The second review asked
+for that wording: only participants are checked, and the check has gaps, so neither says people's
+names never go there.) A local server keeps them on the Mac, as before.
+
+### 11.1 Second review (2026-12-17)
+
+A second independent review of the fixes, with the rule that a false hit now costs only one more call
+and a dropped word, so the check should lean towards catching participants' names:
+
+1. **Given names on the "proper words" list reached the engine** (Roman for Роман, Victoria, Jan,
+   Milan, Jordan; ROMAN and MILAN lettered), and a first name that is also a word opening a sentence
+   ("Max holds…" for Макс). Now: that list holds only days, holidays and the months' short forms; a
+   place or an adjective is a word only where it reads as one; lettered words count in every spelling;
+   a first name counts where a sentence opens. Also taken from the reviewer's probes, in the same
+   spirit: a lower-case name that is no word, a name inside a compound ("AnnaBot"), Ян as Yan, and a
+   surname in capitals (Jean DUPONT).
+2. **Entries:** a role before a name kept nothing ("PM Anna", "Клиент … Сидоров"); an address lost
+   everything to one particle or role (joao.da.silva@, dev.patel@); a display name in another script
+   lost its address. All three keep the name now (§3.4).
+3. **The rating cache** emptied on every activation (the row was torn down under a comment being
+   typed), and a read that landed after a cover change was kept as the new cover's. Now
+   `CoverRatingCache` (pure, tested): each state belongs to one cover's `created_at` and is checked
+   against `cover.json` at every ask, so a cover drawn by `kleoth illustrate` while the page is open is
+   read again instead of showing the old question; every change starts a generation and a late read is
+   thrown away; activation re-reads in the background and keeps the row as it is until the read lands.
+4. **Wording:** the CHANGELOG, README and the Settings caption no longer say people's names never go to
+   the engine. They say Kleoth checks each scene for the names of the meeting's participants and takes
+   out any it finds; the CHANGELOG adds that only participants are checked and the check can miss a
+   spelling. The caption drops "now".
+5. **A poster whose title was a name** lost the clause that named it, so the scene no longer reads
+   "titled someone" (§3.4).
+6. A test name that occurs in the owner's own meetings was replaced by an invented one; test names are
+   now checked against the owner's transcripts too (locally, read only).
+
+Not taken: the probe that lettered AI and MAX should not count for participants called Ai and Max. It
+contradicts the probe that MAX counts for Макс and the rule of leaning towards names; lettered words
+count in every spelling.
