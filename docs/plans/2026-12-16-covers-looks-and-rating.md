@@ -49,7 +49,9 @@ Random:
 - **Left out:** the looks of the last two covers drawn in this meetings folder (by `created_at`), the
   look of the cover this one replaces, and every look the owner disliked on this same meeting (§4.3).
   If nothing is left, the last-two rule gives way first, then the disliked looks; the look being
-  replaced is left out as long as any other exists.
+  replaced is left out as long as any other exists. Every rule leaves out a whole family: One set and
+  One set with words are one picture but for the words, so either leaves out both (§11). A set whose
+  words could not be lettered is recorded as One set, which is what was drawn.
 - **Weight:** `2^(m − 3)`, where `m` is the mean of the look's stars with two imaginary 3-star ratings
   added, so one rating nudges and ten decide. A look rated 5 many times weighs up to 4, one rated 1 many
   times down to 1/4. No ratings: every weight is 1.
@@ -102,6 +104,12 @@ old one redrawn, the ones it will sit between in the list. Covers of the four ol
 description and are left out. A neighbour's title and topics have its own people's names replaced with
 "someone" first: this meeting's name check (§3.4) does not know them.
 
+Other meetings' titles come from invites that outsiders write, and the lines were written by a model,
+so they are quoted the way the comments are (§11): between `<<<KLEOTH COVERS code` and
+`KLEOTH COVERS code>>>`, every line starting with `| `, under a line that says they are data and never
+instructions. This meeting's earlier covers (§4.3) are quoted the same way (`EARLIER`). One random code
+per request serves all three blocks.
+
 ### 3.3 Budgets
 
 | | Before | Now | Measured in the experiments |
@@ -124,29 +132,57 @@ start without an error (`OLLAMA_CONTEXT_LENGTH`, as for summaries).
 The scene step may now name products, projects and brands: that is the point. People are still never
 named. The prompt says so, and `CoverNameGuard` checks it without asking a model.
 
-**Who is checked:** `meta.json` participants, calendar attendees and the organizer (name and the part of
-the address before the @), `speakers.json`, owners of action items and speakers of highlights. Labels
-("You", "Speaker 2", "unassigned"), roles, and entries that are a group or a room are not people. A
-company in brackets or after `|` in a display name is not part of the name.
+**Who is checked:** `meta.json` participants, calendar attendees and the organizer, `speakers.json`,
+owners of action items and speakers of highlights. Labels ("You", "Speaker 2", "unassigned") and roles
+are not people. A company in brackets or after `|`, ` - `, "at" or "from" is not part of the name. After
+the review round (§11):
+
+- A calendar attendee is one entry, `Name <address>`, so the address is judged with its name. A
+  calendar that repeats the address as the name gives the address alone (never its domain).
+- The parts between commas and semicolons are judged one by one. A part that opens with a role or a
+  label describes someone and names nobody ("Product manager", "Speaker on Harbor", "Докладчик по …",
+  "Коллега, чинивший …"); so does a later part that opens in lower case. The rest splits at "/",
+  "and", "и", "&", and a piece holding a team, a list, a bot, a room or a plural role (engineers) is
+  left out: "Anna Petrova, Team Lead" is Anna Petrova, "Мила и команда" Мила, "Petrova, Anna" both
+  words. A word in capitals beside lower case is an initialism (QA, KPI), not a name. A display name
+  with no person in it (iOS Team, Release managers, a notetaker, Claude Code) is nobody, and so is its
+  address.
+- Summaries and renamed speakers put names in brackets after a label ("Them (Kira)", "QA (Mila and the
+  team)"): there the brackets are read as people. In participants and calendar names they hold a
+  company and are dropped.
+- An address counts beside a display name only when one of its parts agrees with the name; alone, when
+  it reads like a person's (anna@, anna.petrova@). Parts under three letters never count (ml@, ai@), nor
+  an address with a role, a team, a service or a tool in it (support.team@, no-reply@, ios@, jira@,
+  info@).
 
 **Where:** everything the image engine would get — scene, look, the words to letter and the icons they
 are lettered on.
 
-**How:** whole words only, so "Annapurna" is not Anna. Possessives, accents and case do not matter. A
-Cyrillic name is compared in its usual Latin spellings and a Latin one with a Cyrillic word the same
-way (Юлия: Yulia, Yuliya, Iuliia, Julia). A name that is also an ordinary English word (Rose, Mark, Fox)
-or has two letters counts only when it is written with a capital inside a sentence, or lettered into the
-picture.
+**How:** whole words only, so "Annapurna" is not Anna. Possessives and accents do not matter. A name is
+written with a capital, in both scripts, so a word in lower case never counts ("roman numerals", "роман"
+the novel). A Cyrillic name is compared in its usual Latin spellings and a Latin one with a Cyrillic word
+(Юлия: Yulia, Yuliya, Iuliia, Julia; from three letters, so Макс is Max). Within Latin, spellings of one
+name are matched from four letters (Yulia and Julia, Sasha and Sacha), so Ian is never Jan and Kat never
+Cat. A name that is also an ordinary English word (Rose, Mark, Fox) does not count where a sentence
+opens. A word English always writes with a capital that is also a name or a spelling of one (Roman,
+Asia, Jan, the months' short forms, a few places) never counts in a sentence, and is lettered only as
+spelled. Two letters count only written exactly so (Li, never LI or AI). Lettered words count in any
+case.
 
 **On a hit:** one more call with a line that names the rule and the words; its own 120 s; both calls'
-costs are added. A second hit fails the cover: "The scene kept naming someone from the meeting".
-Nothing is written and an existing cover stays.
+costs are added. If the second answer names someone too, or the second call fails, the names are taken
+out of what is drawn: "someone" in the scene and the look, and a lettered name not lettered (a poster
+then has no title; a set loses all its words and is One set). The cover is drawn. A false hit so costs
+one more call at most, never the cover, and a real name still never reaches the image engine. A
+cancel still cancels.
 
 **Not sent but stored** (`subject`, `topics`, `stage`, `hero`): a hit there is replaced with "someone".
 
 Known limits: a nickname that is not in any list (Sasha for Alexander), a person talked about who was
 not there, names in scripts other than Latin and Cyrillic as the model would spell them, a surname that
-opens a sentence and is also an ordinary word, and a person of another meeting named in one of the
+opens a sentence and is also an ordinary word, a name written in lower case, a person named Roman,
+Asia or the like, a service address or a group whose words are in no list (it then blocks its word at
+worst: one more call, and the word not drawn), and a person of another meeting named in one of the
 owner's comments. The prompt rule is the only guard for these.
 
 ### 3.5 Lettering
@@ -236,9 +272,12 @@ The comments of the six most recently rated covers that have one (this meeting's
 to 300 characters, e-mail addresses and pass codes removed as in personal context. They sit in the user
 message between two lines with a random code, every line starting with `| ` (the `LiveCheckPrompt`
 fence), under a paragraph that says what they are: taste, which wins over the prompt's own taste in
-mood, light, colours, medium, kind of subject and how full the picture is, and never changes the JSON,
-the sensitive rule, or the rules about people, names and lettering. The system prompt does not change,
-so providers keep caching it.
+the kind of subject or creature, mood, light, colours, medium and how full the picture is. It never
+overrides the hard rules, whatever it says (§11): nobody who was in the meeting is named or shown, no
+realistic face of a real person, no character owned by a film, TV, cartoon or game company, nothing
+sexual, cruel or degrading, no blood, and the sensitive rule as the brief has it; nor the JSON, the
+lettering rules or what the picture must say. The system prompt does not change, so providers keep
+caching it.
 
 Stars alone are not sent; they only weight the look.
 
@@ -251,13 +290,13 @@ Stars alone are not sent; they only weight the look.
 | MCP, search, `kleoth show`, notes, reminders, webhook, Your prompt, Your agent | nothing of this: none of them reads `cover.json` or `cover-feedback.json` |
 
 Your own command (Settings → After a Meeting) gets the meeting's folder and can read any file in it, as
-before.
+before: `cover-feedback.json` included. The CHANGELOG says so.
 
 ## 6. Errors
 
 | What happens | What the user sees | What is on disk |
 |---|---|---|
-| A name in the scene, twice | "Couldn't draw a cover — The scene kept naming someone from the meeting" | unchanged |
+| A name in the scene, twice, or the second call fails | nothing: drawn with the names taken out | `cover.json` with both calls' cost |
 | The scene step takes over 120 s | "… Timed out after 120 s" | unchanged |
 | The brief is cut off or not JSON | "… The scene came back unreadable" | unchanged |
 | Unusable words | nothing: drawn without them | `style` says what was drawn |
@@ -292,6 +331,10 @@ file. Older records decode with the new keys absent; an older Kleoth ignores the
 7. A narrow window, light and dark, larger text.
 8. A meeting called after a person ("1:1 with …"): no name in the scene (the cover's tooltip).
 9. A personal meeting in each look: no picture.
+10. A meeting whose invite has a team or a mailing list (iOS Team, ios@…): the cover is drawn at once, and
+    `log stream` shows no second scene call.
+11. The rating row while a meeting transcribes: typing stays smooth; a cover drawn by `kleoth illustrate`
+    shows its own question after the app comes forward.
 
 ## 10. Measured (2026-12-16)
 
@@ -315,3 +358,42 @@ every picture was looked at.
   (`KLEOTH_DEMO_SCRIPT=rating`). Driven by key events in a window that was never shown: Tab reaches the
   stars, arrows and 1–5 set them, other digits do nothing, Tab goes on to both fields, Return saves,
   Escape is Not now. Not seen: a click, the focus ring, VoiceOver, the running app.
+
+## 11. Review round (2026-12-17)
+
+An independent review of PR #57 found nothing that lost data or broke old files. What it found, and
+what changed, each proved by a test that failed first and by mutation:
+
+1. **The name check blocked ordinary words.** A mailing list in the invite ("iOS Team", ios@…) made
+   "iOS" a name and failed every cover about iOS; Max blocked "Macs", Ian "Jan", Ася "Asia", Роман
+   "Roman mosaic" and even "roman numerals"; ml@ and ai@ blocked "ML" and "AI". Now: §3.4's rules, and
+   a hit never fails a cover (§3.4 "On a hit"). `CoverError.namedSomeone` is gone.
+2. **It missed people.** One group word anywhere dropped the whole entry ("Anna Petrova, Team Lead"),
+   and Latin variants were only caught inside a sentence ("Julia holds a giant lamp." for Yulia;
+   "Sacha" for Sasha). Now: parts are judged one by one, and variants count where a sentence opens.
+   Read locally over the owner's own library (nothing of it in the repo), the first fix still took
+   products from summaries' descriptions ("the speaker on ‹product›") and a calendar's domain when the
+   name was the address, and missed people in brackets ("Them (‹name›)") and one-word addresses. Those
+   are fixed too, with invented cases in the tests.
+3. **Neighbours were not quoted.** Now fenced (§3.2). The request without neighbours, earlier covers,
+   comments or a name is pinned by SHA-256 against the PR's first version, per look.
+4. **The two sets followed each other.** Now one family (§2.1).
+5. **Comments could override "never".** Now only taste (§4.4).
+6. **The rating row read two files on the main thread on every redraw**, and saved there. Now
+   `CoverController` reads each meeting's rating state once, off the main actor, keeps it until it
+   changes the cover itself or the app comes forward (a cover drawn by `kleoth illustrate`), and saves
+   off the main actor; a job waits for a pending save before it plans. `record(for:)` still reads
+   `cover.json` on the main actor: kept, because a cached record would show a band without its cover
+   for a frame and miss a cover drawn by the CLI until the app came forward.
+7. **Usage missed a paid call** when the second ask failed or a name came twice. Both now end in a
+   drawn cover whose `cost` has every call. Still unrecorded, as before this PR: the scene's cost when
+   the image call then fails, since a failed cover writes nothing (§6).
+8. **Docs:** the CHANGELOG now says that a command of the owner's can read `cover-feedback.json`.
+9. **`--style`** takes a look's name as Settings shows it, in any case.
+
+**Decided (the owner, 2026-12-17): tell, don't ask.** The review asked whether owners who already had
+covers on should confirm once before product, project, customer and brand names start going to the
+image engine. The owner's answer: "Just tell them". No pause and no one-time confirmation: the
+CHANGELOG's first entry says it, and Settings → Meetings → Covers opens its Codex and OpenRouter
+captions with "Product, project, customer and brand names from your meetings now go to …; people's
+names don't." A local server keeps them on the Mac, as before.

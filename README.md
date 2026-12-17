@@ -236,10 +236,11 @@ with the meeting (`cover-feedback.json`), also when you redraw its cover.
 
 Your AI provider first writes a scene from the meeting's title and summary — never the transcript —
 with a line about each of the covers around it and your latest comments. Only that scene goes to the
-image engine. **It can name the products, projects, companies and brands of the meeting**, and some
-looks write such a name into the picture. People are kept out: a scene that names a participant is
-written again, or not drawn. A meeting that looks personal (health, performance, pay, hiring, legal
-matters, family) gets no picture.
+image engine. **It can name the products, projects, customers, companies and brands of the meeting**
+(earlier versions named none; covers already turned on get this too), and some looks write such a name
+into the picture. People's names are kept out: a scene that names a participant is written again, and
+a name still in it is taken out before anything is drawn. A meeting that looks personal (health,
+performance, pay, hiring, legal matters, family) gets no picture.
 
 | Engine | What it needs | What leaves your Mac |
 |---|---|---|
@@ -369,8 +370,9 @@ server — there isn't one. What does leave, and when:
   on-device model in Settings → Accounts (see [Bring your own AI](#bring-your-own-ai)).
 - **Meeting covers** (off by default): a scene written from the summary goes to the image engine you
   pick — to OpenAI through Codex, or to OpenRouter; a local server keeps it on your Mac. It can name the
-  meeting's products, projects, companies and brands, not its participants. What you write about a
-  cover goes to your summary provider with the next covers, and nowhere else. See
+  meeting's products, projects, customers, companies and brands, never its participants. What you write about a
+  cover goes to your summary provider with the next covers; Kleoth sends it nowhere else (it stays in
+  the meeting's folder, where a command of yours run after a meeting can read it). See
   [Meeting covers](#meeting-covers).
 - **Update checks** (on by default, Settings → General): once a day Kleoth reads its update feed from
   this repository's GitHub releases. Nothing about you or your data is sent, beyond what any download

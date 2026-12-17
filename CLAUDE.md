@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1419 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1439 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -344,9 +344,16 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (one injected number), leaves out the last two looks drawn, the replaced one and those disliked on this meeting, weight
   `2^(mean stars − 3)` with two imaginary 3-star ratings, floor 5 %. The scene step reads title, TL;DR, overview,
   highlights, tasks, one line for each of the 6 covers nearest in time, the meeting's earlier covers, and the owner's 6
-  latest comments (LiveCheckPrompt fence, scrubbed, 300 chars a field; none = byte-identical request). Products, projects,
-  companies and brands MAY reach the image engine (before: none); participants never: `CoverNameGuard` (meta, calendar,
-  speakers, owners; whole words, Latin ↔ Cyrillic) → one more ask naming the words, then `.namedSomeone`. Comments go to
+  latest comments (all three LiveCheckPrompt-fenced with one code per request; comments scrubbed, 300 chars a field; none =
+  byte-identical request, SHA-256-pinned). One set and One set with words are one FAMILY for every leave-out rule (stars
+  stay per look). Products, projects, customers, companies and brands MAY reach the image engine (before: none; existing
+  users are TOLD, not asked: the owner, 2026-12-17); participants never: `CoverNameGuard` (meta, calendar `Name
+  <address>`, speakers, owners; capitalized whole words only, variants Latin ↔ Cyrillic from 3 letters and within Latin
+  from 4, two letters only as written, `properWords` (Roman, Asia, Jan) never; a part opening with a role describes, a
+  group/list/bot/plural role is nobody, address included; summary brackets are people; an address alone counts unless
+  a role, team or service) → one more ask naming the words, then the names are TAKEN OUT of what is drawn ("someone", a
+  lettered name dropped); a hit never fails a cover, and every paid call's cost is in `cover.json`. Comments may change
+  taste, never the hard rules. Comments go to
   the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row asks
   only for a `drawn` cover in a new look, never in demo mode. `cover.json` `created_at` is the cover's identity.
 - **Meetings in the pill (2026-09-25):** the meeting bar shows for EVERY meeting (any start path; dictation off
@@ -841,5 +848,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`KLEOTH_DEMO_SCRIPT=rating make-app-demos.sh`, no window on screen), its keys in a window never shown. Not yet: the
   running app, a click on a star, VoiceOver, OpenRouter and a local server with the new prompts (design §9). Found and
   fixed: `make-app-demos.sh` had not launched since 0.5.5 (no Sparkle.framework in the demo copy).
+  Review round (design §11, 2026-12-17): the name check no longer blocks ordinary words or fails a cover (names taken
+  out after the retry), finds people beside roles, in brackets and at a sentence's start; neighbours fenced; the two sets
+  one family; comments never override the hard rules; rating state read/written off main; every scene call's cost kept;
+  `--style` takes names; existing users told, not asked (the owner). Verified: core 1439 / CLI 23 / capture 120, red
+  first, every mutation red (37, then 19 on the later name rules), the reviewer's probes, a local read of the owner's attendee/owner strings (nothing in the
+  repo), two text-only scenes with fenced neighbours, the release smoke test. Not yet: the cached rating row by eye.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

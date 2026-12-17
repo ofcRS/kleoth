@@ -135,21 +135,26 @@ struct SettingsCoversSection: View {
     // MARK: - Caption
 
     /// Who reads what, and what the picked engine sees and spends, in words
-    /// (covers looks and rating design §5). Never a price: money appears only
-    /// in Accounts → Usage.
+    /// (covers looks and rating design §5). A cloud engine's caption opens
+    /// with the names it now gets: the owner's call (design §11) was to tell
+    /// existing users, not to ask them again. Never a price: money appears
+    /// only in Accounts → Usage.
     private var caption: String {
         let what = "Your summary provider writes a scene from the meeting's title, summary and action items, the covers of the meetings around it, and your comments on covers."
-        let names = "It can name the meeting's products, projects, companies and brands, and some looks write one into the picture. Kleoth checks that it names none of the participants."
         let random = "Random skips the last two looks and favours the ones you rate well."
+        func names(_ engine: String) -> String {
+            "Product, project, customer and brand names from your meetings now go to \(engine); people's names don't."
+        }
+        let only = "gets only that scene, and some looks write one of those names into the picture. Kleoth checks that the scene names none of the participants."
         switch pickedEngine {
         case nil:
             return "Draws one picture per meeting that shows what it was about, across the top of the meeting page. Pick an engine to turn it on."
         case .localServer?:
             return "\(what) Your local server draws it on this Mac. \(random)"
         case .codex?:
-            return "\(what) Codex gets only that scene. \(names) About a minute per cover; it uses your ChatGPT plan's limits. \(random)"
+            return "\(names("OpenAI through Codex")) \(what) Codex \(only) About a minute per cover; it uses your ChatGPT plan's limits. \(random)"
         case .openRouter?:
-            return "\(what) OpenRouter gets only that scene. \(names) Each cover is billed to your OpenRouter account (Accounts → Usage). \(random)"
+            return "\(names("OpenRouter")) \(what) OpenRouter \(only) Each cover is billed to your OpenRouter account (Accounts → Usage). \(random)"
         }
     }
 
