@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`.
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1361 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1455 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -27,7 +27,7 @@ bash app/updater-e2e.sh [Kleoth.app]             # Sparkle end to end on copies 
 app/.build/debug/updatecheck <copy.app> --feed <url> | --compare <a> <b>   # Sparkle's updater on a COPY, printing driver (refuses /Applications, dev.kleoth.app)
 bun test ./app/make-appcast.test.ts ./marketing/sync.test.ts   # feed parts + release-gate parser
 swift run kleoth summarize <dir> --model <slug> --provider claude-code|codex|local|openrouter  # re-summarize in place
-swift run kleoth illustrate <dir>... [--engine codex|openrouter|local] [--style …] [--dry-run] [--force]   # meeting covers
+swift run kleoth illustrate <dir>... [--engine codex|openrouter|local] [--style random|free-hand|one-set|one-set-words|one-story|film-poster|brand-world] [--dry-run] [--force]   # meeting covers; --dry-run = scene only
 swift run kleoth list|show <meeting>|search <words> [--dir d] [--json]   # read only; search --stats; KLEOTH_SEARCH_CACHE=<dir> moves the cache
 swift run kleoth mcp [--dir d]                   # read-only MCP server on stdio; test with a scripted client over pipes, NEVER by adding it to the owner's AI app config
 swift run kleoth actions status|run <meeting> --action notes|webhook|agent|prompt|command|test   # after-meeting actions headless (prompt: a stub OpenAI-compatible server on 127.0.0.1; agent: never a real host); probe with CFFIXED_USER_HOME=<scratch> (config.json) + --dir, invented folders, never the owner's scripts
@@ -71,7 +71,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `DictationTranscription` = Scribe budget + retry policy, `DictationAudioStore` = kept clips,
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
   (defaults, geometry, session machine, audio math, `Record`/`Store` transcript sidecar), `Usage/`,
-  `Covers/` (drawing, store, engines), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
+  `Covers/` (`CoverPlanner` = look → scene → name check, `CoverStylePicker`, `CoverHistory` = neighbours, earlier covers, taste,
+  `CoverNameGuard`, `CoverScenePrompts`, `CoverFeedback`, drawing, store, engines), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
   `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext` + `MeetingAttendee`, `MeetingNaming`,
   `CalendarEventMatcher` (+ pinned `CalendarEventKey`, `UpcomingEvents` = Up next)), `PersonalContext/`
   (`PersonalContextPrompt` = the pure block builder, `PersonalContextFiles`, `ContextMeetingScan` + `EarlierMeetings`,
@@ -163,8 +164,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   variant, removed when a summary is written without one; `left_out: "transcript_too_long"` = built, not sent). Key `personal_context` (`"true"` opt-in; Keychain in the
   app, config.json for the CLI). UserDefaults `dev.kleoth.calendar.suggestionDismissed`.
 - Meeting covers: `cover.jpg` + `cover.json` (`CoverRecord`: `drawn`/`skipped`/`removed`; `skipped`/`removed`
-  block automatic redraws) in the meeting folder; a dropped-in `cover.png` shows too; no key in `meta.json`.
-  Keys `cover_engine` (Off is written `"off"`, never empty), `cover_automatic`, `cover_style`, `cover_models`.
+  block automatic redraws) in the meeting folder; a dropped-in `cover.png` shows too; no key in `meta.json`. Since
+  2026-12-16 `cover.json` also says what it shows (`subject`, `topics` [`topic`, `share`, `icon`, `word`], `stage`, `hero`,
+  `look`, `word`). `cover-feedback.json` beside it = the owner's ratings, one entry per cover keyed by its `created_at`
+  (`version`, `ratings` [`cover_created_at`, `style`, `subject`, `hero`, `look`, `stars`, `liked`, `disliked`, `rated_at`,
+  `dismissed_at` = Not now]): kept through New Cover/Remove Cover, unknown keys and undecodable entries kept, a non-JSON
+  file moved aside (`cover-feedback.unreadable-<seconds>.json`), an unreadable one never written over.
+  Keys `cover_engine` (Off is written `"off"`, never empty), `cover_automatic`, `cover_style` (`random` or a look;
+  the values of ≤ 0.8.1 — `auto`, `animation`, `illustration`, `sketch`, `clay` — read as random), `cover_models`.
 - Dictations: `~/Kleoth/dictations/<yyyy-MM-dd>.json`; dictionary `~/.config/kleoth/dictionary.json` = ONE list
   (`PersonalDictionaryStore.sentTerms()`, first 100 valid): dictation + cloud-meeting Scribe keyterms, polish + summary
   "Preferred spellings" (none when empty: requests unchanged). On-device Whisper gets none (no prompt tokens).
@@ -317,9 +324,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - **Meeting covers (2026-09-24):** Off by default; engines Codex (`codex exec` `image_gen`, `--ephemeral`, ChatGPT
   plan), OpenRouter (`POST /api/v1/images`, `google/gemini-3.1-flash-lite-image`) and a local server (Ollama
   `x/flux2-klein`). No Apple `ImageCreator`: deprecated 2026-06-11, dead on macOS 27, background-forbidden on 26.
-  A scene step through the summary provider sees only the title + TL;DR + the first 1,500 overview chars; the
-  image engine gets only the scene. Sensitive → `skipped`, no image call. One retry 2 s after a transient
-  failure (HTTP engines only); budgets: scene 60 s (never retried), image local 300 / Codex 240 / OpenRouter
+  A scene step runs through the summary provider; the image engine gets only the scene (what both may see and
+  name: the next item). Sensitive → `skipped`, no image call. One retry 2 s after a transient
+  failure (HTTP engines only); budgets: scene 120 s (asked again only for a name), image local 300 / Codex 240 / OpenRouter
   90 s. Cloud jobs run on `CoverController`'s own serial tail, local ones via `enqueuePipelineJob`; a cover
   never marks a meeting processing. Money only in Settings → Usage (the covers row sums `cover.json` `cost`).
   Presentation (2026-09-25): the meeting page is one scroll (player included) that opens with the cover full width
@@ -328,9 +335,31 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   on click, the menu on right-click / `…` or a header chip without a picture; rows 56 pt only with a picture or a
   job; a demo launch shows covers (`showsCovers`) and draws none. Design: `docs/plans/2026-09-24-meeting-illustrations.md`
   (§10 addendum for the full-width cover). Wide since 2026-09-28 (§10 landscape addendum): every `cover.jpg` is a
-  centred 16:9 crop ≤ 1536 px wide (OpenRouter `aspect_ratio` 16:9, Codex and local 1536×1024), the prompt keeps
+  centred 16:9 crop ≤ 1536 px wide (OpenRouter `aspect_ratio` 16:9, Codex 1536×864, local 1536×1024), the prompt keeps
   the characters together in the centre, and the 56 pt tile is a centre square sized by its SHORT side. Older
   square covers still show; New Cover redraws one wide.
+- **Cover looks + rating (2026-12-16, `feature/cover-looks`, design `docs/plans/2026-12-16-covers-looks-and-rating.md`;
+  the soft styles were "too abstract", "always the same"):** six looks (`CoverStyle`: free hand, one set, one set with
+  words, one story, film poster, brand world), each its own scene prompt. Random by default: `CoverStylePicker` is pure
+  (one injected number), leaves out the last two looks drawn, the replaced one and those disliked on this meeting, weight
+  `2^(mean stars − 3)` with two imaginary 3-star ratings, floor 5 %. The scene step reads title, TL;DR, overview,
+  highlights, tasks, one line for each of the 6 covers nearest in time, the meeting's earlier covers, and the owner's 6
+  latest comments (all three LiveCheckPrompt-fenced with one code per request; comments scrubbed, 300 chars a field; none =
+  byte-identical request, SHA-256-pinned). One set and One set with words are one FAMILY for every leave-out rule (stars
+  stay per look). Products, projects, customers, companies and brands MAY reach the image engine (before: none; existing
+  users are TOLD, not asked: the owner, 2026-12-17); participants are checked: `CoverNameGuard` (meta, calendar `Name
+  <address>`, speakers, owners) LEANS TOWARDS NAMES since a false hit costs one call + a dropped word: whole words and
+  compound parts ("AnnaBot"), variants Latin ↔ Cyrillic from 2 letters and within Latin from 4, lettered words in every
+  spelling; a word is let through only where it reads as one (lower case that is a word, a surname-word opening a
+  sentence, a place/adjective after "a"/"the" before a noun or after "of"/"in", two capitals in a sentence); "PM Anna"
+  keeps Anna, a role before nothing/a preposition describes; group/list/bot/plural role is nobody, address included;
+  summary brackets are people; addresses drop particles and a person's role, any service word makes a list (only "dev"
+  may open one: dev.patel@) → one more ask naming the words, then the names are TAKEN OUT of what is drawn ("someone"
+  for a mention; lettering never becomes "someone": its clause goes whole, the prompt says no text); a hit never fails a cover, and every paid call's cost is in `cover.json`. The rating row's state is
+  `CoverRatingCache` (per cover `created_at`, generations, background refresh on activation). Comments may change
+  taste, never the hard rules. Comments go to
+  the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row asks
+  only for a `drawn` cover in a new look, never in demo mode. `cover.json` `created_at` is the cover's identity.
 - **Meetings in the pill (2026-09-25):** the meeting bar shows for EVERY meeting (any start path; dictation off
   or the pill hidden for the hour too — the hot-mic rule). `.saving` is owner-checked (both captures use it);
   one queued confirmation slot with its owner. The pill's Meeting button just calls `start()` (consent = the
@@ -816,5 +845,26 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   meetings moved home, no retry after Deny or for -26275; re-review: a refused write is never counted as written,
   says "Your last change wasn't saved" with Try Again, and gets one more try at quit. Not yet: anything by eye, a real Deny then Allow after an
   update, a meeting moved home in the app (design §6, §8).
+- Unreleased (`feature/cover-looks`, 2026-12-16): six content-driven looks picked at random + the rating row (design
+  2026-12-16). Verified: tests (core 1419 / CLI 23 / capture 120; picker, name check, feedback store and
+  prompts red by mutation), the release build's smoke test, thirteen Codex covers on copies of real meetings (every look;
+  a "too dark, I like animals" comment moved the next scenes), the rating row and Settings → Covers as images
+  (`KLEOTH_DEMO_SCRIPT=rating make-app-demos.sh`, no window on screen), its keys in a window never shown. Not yet: the
+  running app, a click on a star, VoiceOver, OpenRouter and a local server with the new prompts (design §9). Found and
+  fixed: `make-app-demos.sh` had not launched since 0.5.5 (no Sparkle.framework in the demo copy).
+  Review round (design §11, 2026-12-17): the name check no longer blocks ordinary words or fails a cover (names taken
+  out after the retry), finds people beside roles, in brackets and at a sentence's start; neighbours fenced; the two sets
+  one family; comments never override the hard rules; rating state read/written off main; every scene call's cost kept;
+  `--style` takes names; existing users told, not asked (the owner). Verified: core 1439 / CLI 23 / capture 120, red
+  first, every mutation red (37, then 19 on the later name rules), the reviewer's probes, a local read of the owner's attendee/owner strings (nothing in the
+  repo), two text-only scenes with fenced neighbours, the release smoke test. Second review (design §11.1, same day):
+  the name check leans towards names (given names that are places, first names opening a sentence, lower case, compounds,
+  roles before names, address particles, another script's address), a poster drops its "titled …" clause, the rating
+  row is `CoverRatingCache` (per-cover, generations, background refresh), wording says only participants are checked.
+  Verified: core 1453 / CLI 23 / capture 120, red first, 35 more mutations all red, both probe files (all but the
+  lettered-AI/MAX probe, which contradicts the rule), the 12 scratch covers of real meetings: no hit. Final review
+  (§11.2): a list named after a product is a list (any service word), lettering never becomes "someone". Verified: core
+  1455, red first, 17 more mutations all red, all three probe files (but the one), the owner's 225 attendee entries
+  read as before. Not yet: the cached rating row by eye.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

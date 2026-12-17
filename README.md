@@ -225,12 +225,23 @@ Keys are stored in the macOS Keychain.
 ### Meeting covers
 
 Off by default. Turn covers on in Settings → Meetings → Covers and each summarized meeting gets a
-picture across the top of its page — cute animals or everyday objects acting out what the meeting
-was about, as Animation, Illustration, Sketch or Clay — and a thumbnail on its History row. Click
-the picture to see it full size. Your AI provider first writes a one-sentence scene from the
-meeting's title, TL;DR and the start of its overview — no names, quotes or transcript — and only
-that scene goes to the image engine. A meeting that looks personal (health, performance, pay,
-hiring, legal matters, family) gets no picture.
+picture across the top of its page that shows what it was about, and a thumbnail on its History row.
+Click the picture to see it full size. There are six looks — Free hand, One set, One set with words,
+One story, Film poster and Brand world — and each meeting gets one at random, never one of the last
+two; or pick one for all in Settings.
+
+Under a new cover you can rate it, one to five stars, and say what you like and what you don't. A
+look you rate well comes up more often, and what you write shapes the next covers. The rating stays
+with the meeting (`cover-feedback.json`), also when you redraw its cover.
+
+Your AI provider first writes a scene from the meeting's title and summary — never the transcript —
+with a line about each of the covers around it and your latest comments. Only that scene goes to the
+image engine. **It can name the products, projects, customers, companies and brands of the meeting**
+(earlier versions named none; covers already turned on get this too), and some looks write such a name
+into the picture. Kleoth checks each scene for the names of the meeting's participants: a scene that
+names one is written again, and a name still in it is taken out before anything is drawn. Only
+participants are checked, and the check can miss a spelling. A meeting that looks personal (health,
+performance, pay, hiring, legal matters, family) gets no picture.
 
 | Engine | What it needs | What leaves your Mac |
 |---|---|---|
@@ -238,7 +249,7 @@ hiring, legal matters, family) gets no picture.
 | Codex | the `codex` CLI installed and signed in | the scene, to OpenAI over your ChatGPT login — about a minute per cover, within your plan's limits |
 | OpenRouter | an API key | the scene — each cover is billed to your OpenRouter account |
 
-The summary itself goes only to the provider that already summarized the transcript. Right-click the
+The summary and your comments go only to the provider that writes your summaries. Right-click the
 cover on the meeting page (or use its `…` button) for **New Cover** or **Remove Cover**; a meeting without one has a
 **Draw Cover** chip; select older meetings and choose **Draw Covers** to give them one.
 
@@ -358,8 +369,12 @@ server — there isn't one. What does leave, and when:
   OpenAI under your account.
   To keep them on your Mac, pick a local server (Ollama, LM Studio) or, for dictation, Apple's
   on-device model in Settings → Accounts (see [Bring your own AI](#bring-your-own-ai)).
-- **Meeting covers** (off by default): a one-sentence scene written from the summary goes to the image
-  engine you pick — to OpenAI through Codex, or to OpenRouter; a local server keeps it on your Mac. See
+- **Meeting covers** (off by default): a scene written from the summary goes to the image engine you
+  pick — to OpenAI through Codex, or to OpenRouter; a local server keeps it on your Mac. It can name the
+  meeting's products, projects, customers, companies and brands; Kleoth checks each scene for the names of
+  the meeting's participants and takes out any it finds. What you write about a
+  cover goes to your summary provider with the next covers; Kleoth sends it nowhere else (it stays in
+  the meeting's folder, where a command of yours run after a meeting can read it). See
   [Meeting covers](#meeting-covers).
 - **Update checks** (on by default, Settings → General): once a day Kleoth reads its update feed from
   this repository's GitHub releases. Nothing about you or your data is sent, beyond what any download
@@ -392,6 +407,7 @@ summary.json   · summary.md           # the AI summary (if generated)
 speakers.json                         # speaker_0 / speaker_1 → display names (You / Them)
 meta.json                             # metadata: title, participants, timestamps, consent, tier, where it happened
 cover.jpg · cover.json                # the meeting's cover and how it was drawn (if covers are on)
+cover-feedback.json                   # your stars and comments on its covers (if you rated one)
 ```
 
 `meta.json` is written the moment a meeting stops, transcribed or not. It records where the meeting

@@ -1232,7 +1232,7 @@ public final class RecordingController: ObservableObject {
         CoverController.shared?.settingsChanged()
     }
 
-    /// Persists the cover style (nil = Automatic, stored as `"auto"`).
+    /// Persists the look of new covers (nil = Random, stored as `"random"`).
     public func updateCoverStyle(_ style: CoverStyle?) {
         var next = settings.coverSettings
         next.style = style

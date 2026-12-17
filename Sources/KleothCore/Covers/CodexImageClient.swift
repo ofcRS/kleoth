@@ -107,7 +107,7 @@ public struct CodexImageClient: CoverImageGenerating {
             "Do not ask questions; if something is ambiguous, follow the prompt as written.",
             "",
             "Requirements:",
-            "- Output size: 1536x1024, landscape (or the closest wide size the tool supports).",
+            "- Output size: 1536x864, landscape 16:9 (or the closest wide size the tool supports).",
             "",
             "Image prompt (follow it verbatim; do not add subjects, text or props):",
             "",

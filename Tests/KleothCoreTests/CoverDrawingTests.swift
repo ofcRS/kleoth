@@ -93,11 +93,11 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
 }
 
 /// The drawing (design doc 2026-09-24 §3.2 "Order", §3.4 "Retries"/"Budgets",
-/// §4.1, §5): summary → scene → image → `cover.jpg` + `cover.json`, with the
-/// engine's budget and retry rule, and the History line for every failure.
+/// §4.1, §5): plan → image → `cover.jpg` + `cover.json`, with the engine's
+/// budget and retry rule, and the History line for every failure.
 @Suite struct CoverDrawingTests {
-    private let good = #"{"sensitive":false,"style":"sketch","scene":"Two otters stack pebbles."}"#
-    private let sensitive = #"{"sensitive":true,"style":"sketch","scene":""}"#
+    private let good = #"{"sensitive":false,"subject":"the launch","associations":[],"idea":"","hero":"a paper rocket","scene":"A paper rocket stands on a pier.","look":"linocut, red and black","word":"ROCKET"}"#
+    private let sensitive = #"{"sensitive":true,"subject":"","associations":[],"idea":"","hero":"","scene":"","look":"","word":""}"#
     private let png = CoverTestImages.png(width: 64, height: 36)
     private let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_790_000_000) }
     private let store = CoverStore()
@@ -155,13 +155,15 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         trash: RecordingTrash = RecordingTrash()
     ) -> CoverDrawing {
         CoverDrawing(
-            sceneWriter: CoverSceneWriter(client: client, model: "sonnet"), sceneProvider: .claudeCode,
+            planner: CoverPlanner(sceneWriter: CoverSceneWriter(client: client, model: "sonnet")), sceneProvider: .claudeCode,
             generator: generator, retryDelay: retryDelay, now: now, trash: { try trash($0) }
         )
     }
 
-    private func request(_ dir: URL, engine: CoverEngine = .openRouter, model: String = "m") -> CoverDrawing.Request {
-        CoverDrawing.Request(meetingDir: dir, engine: engine, model: model, fixedStyle: nil)
+    private func request(
+        _ dir: URL, engine: CoverEngine = .openRouter, model: String = "m", style: CoverStyle? = .filmPoster
+    ) -> CoverDrawing.Request {
+        CoverDrawing.Request(meetingDir: dir, engine: engine, model: model, style: style)
     }
 
     private func drawnRecord(scene: String = "an owl reads") -> CoverRecord {
@@ -204,8 +206,13 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(record.state == .drawn)
         #expect(record.engine == "openrouter")
         #expect(record.model == "m")
-        #expect(record.style == "sketch")
-        #expect(record.scene == "Two otters stack pebbles.")
+        #expect(record.style == "film-poster")
+        #expect(record.scene == "A paper rocket stands on a pier.")
+        #expect(record.subject == "the launch")
+        #expect(record.hero == "a paper rocket")
+        #expect(record.look == "linocut, red and black")
+        #expect(record.word == "ROCKET")
+        #expect(record.topics == nil)
         #expect(record.sceneProvider == "claude-code")
         #expect(record.sceneModel == "sonnet")
         #expect(record.createdAt == CoverRecord.timestamp(now()))
@@ -213,7 +220,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(record.seconds != nil)
         #expect(store.record(in: dir) == record)
         // The engine got exactly the settled prompt for this scene, and the model as picked.
-        #expect(generator.prompts == [CoverPrompt.imagePrompt(scene: "Two otters stack pebbles.", style: .sketch)])
+        #expect(generator.prompts == [CoverPrompt.imagePrompt(for: try CoverSceneWriter.parse(good, style: .filmPoster))])
         #expect(generator.models == ["m"])
     }
 
@@ -380,7 +387,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
     /// budget the hang would hold the suite for an hour, and its own error
     /// (30 s, not 0.05 s) fails the match below.
     @Test func aHungSceneStepTimesOutAtTheSceneBudget() async throws {
-        #expect(CoverDrawing.sceneBudget == 60)
+        #expect(CoverPlanner.sceneBudget == 120)
         let dir = try makeMeeting()
         defer { removeRoot(of: dir) }
         let client = HangingSceneClient()
@@ -457,31 +464,6 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(generator.calls == 0)
     }
 
-    @Test func previousSceneIsPassedOnANewCover() async throws {
-        let dir = try makeMeeting()
-        defer { removeRoot(of: dir) }
-        try write("old", "cover.jpg", in: dir)
-        try store.writeRecord(drawnRecord(scene: "an owl reads"), in: dir)
-        let client = sceneClient(good)
-
-        _ = try await drawing(client: client, generator: StubGenerator([.image(png)])).draw(request(dir))
-
-        let user = try #require(client.calls.first?.messages.last?.content)
-        #expect(user.contains("Previous scene: an owl reads"))
-
-        let removed = try makeMeeting()
-        defer { removeRoot(of: removed) }
-        try store.writeRecord(
-            CoverRecord(state: .removed, scene: "an owl reads", createdAt: "2026-09-20T10:00:00Z"), in: removed
-        )
-        let second = sceneClient(good)
-
-        _ = try await drawing(client: second, generator: StubGenerator([.image(png)])).draw(request(removed))
-
-        let secondUser = try #require(second.calls.first?.messages.last?.content)
-        #expect(!secondUser.contains("Previous scene"))
-    }
-
     @Test func unreadableImageBytesFail() async throws {
         let dir = try makeMeeting()
         defer { removeRoot(of: dir) }
@@ -493,42 +475,6 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(generator.calls == 1)
         #expect(!exists("cover.jpg", in: dir))
         #expect(!exists("cover.json", in: dir))
-    }
-
-    // MARK: - Inputs
-
-    /// The summary's own title first (the model's specific name for the
-    /// meeting, as the look test ran it), then `meta.json`'s, then the folder.
-    @Test func titleComesFromTheSummaryThenTheMetaThenTheFolder() throws {
-        let dir = try makeMeeting()
-        defer { removeRoot(of: dir) }
-        #expect(try CoverDrawing.loadInputs(meetingDir: dir).title == "Launch plan")
-        #expect(try CoverDrawing.loadInputs(meetingDir: dir).summary.tldr == "We planned the launch.")
-
-        try write(#"{"title":"Q3 pricing","tldr":"We priced Q3."}"#, "summary.json", in: dir)
-        #expect(try CoverDrawing.loadInputs(meetingDir: dir).title == "Q3 pricing")
-
-        try write(#"{"title":"   ","tldr":"We priced Q3."}"#, "summary.json", in: dir)
-        #expect(try CoverDrawing.loadInputs(meetingDir: dir).title == "Launch plan")
-
-        try FileManager.default.removeItem(at: dir.appendingPathComponent("meta.json"))
-        #expect(try CoverDrawing.loadInputs(meetingDir: dir).title == "meeting-2026-09-24-100000")
-
-        try write("not json", "summary.json", in: dir)
-        #expect(throws: CoverError.noSummary) { _ = try CoverDrawing.loadInputs(meetingDir: dir) }
-    }
-
-    @Test func theSceneStepGetsTheTitle() async throws {
-        let dir = try makeMeeting()
-        defer { removeRoot(of: dir) }
-        try write(#"{"title":"Q3 pricing","tldr":"We priced Q3."}"#, "summary.json", in: dir)
-        let client = sceneClient(good)
-
-        _ = try await drawing(client: client, generator: StubGenerator([.image(png)])).draw(request(dir))
-
-        let user = try #require(client.calls.first?.messages.last?.content)
-        #expect(user.contains("Title: Q3 pricing"))
-        #expect(!user.contains("Launch plan"))
     }
 
     // MARK: - The History line

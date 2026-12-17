@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KleothCore
 import os
@@ -65,11 +66,38 @@ final class CoverController: ObservableObject {
     /// queued job has no entry yet: the generation check stops it instead.
     private var jobs: [String: Task<Void, Never>] = [:]
     private let store = CoverStore()
+    private let feedback = CoverFeedbackStore()
+    /// What the rating row holds but hasn't saved, per standardized path. Not
+    /// published: a keystroke redraws the row only, not History.
+    private var ratingDrafts: [String: CoverRatingDraft] = [:]
+    /// Meetings whose rating question was asked back with Rate This Cover…
+    private var reopenedRatings: Set<String> = []
+    /// What the rating row shows, per standardized path, read off the main
+    /// actor once per cover (design §11; `CoverRatingCache`): the page asks on
+    /// every redraw, and transcription progress redraws it often. Checked
+    /// against the cover `cover.json` names at every ask, dropped when this
+    /// controller changes the cover, read again in the background when the
+    /// app comes forward. Not published: a finished read bumps `revision`.
+    private var ratingCache = CoverRatingCache()
+    private var activation: NSObjectProtocol?
+    /// `DemoDirector`'s verification frames only: the state the row shows in a
+    /// demo launch, which otherwise never asks. Nothing is ever saved there.
+    @Published var demoRating: (state: CoverRatingState, draft: CoverRatingDraft?)?
     private let log = Logger(subsystem: "dev.kleoth", category: "Covers")
 
     init() {
         engine = AppConfig.settings().coverSettings.engine
         Self.shared = self
+        activation = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Shown as it is until the new read lands: a row being typed in stays.
+                guard let self else { return }
+                self.ratingCache.refreshAll()
+                self.revision &+= 1
+            }
+        }
     }
 
     // MARK: - Settings
@@ -126,8 +154,8 @@ final class CoverController: ObservableObject {
     }
 
     /// Draw Cover(s), New Cover and Try Again. Draw Cover and Try Again pass
-    /// `.settings`. New Cover ▸ passes its pick, `.automatic` or `.fixed`,
-    /// which wins over the Style setting (`CoverStyleChoice`). A meeting that
+    /// `.settings`. New Cover ▸ passes its pick, `.random` or `.fixed`,
+    /// which wins over the Look setting (`CoverStyleChoice`). A meeting that
     /// already has a job queued or running is left alone.
     func draw(_ meetings: [RecentMeeting], style: CoverStyleChoice = .settings) {
         for meeting in meetings {
@@ -143,8 +171,10 @@ final class CoverController: ObservableObject {
         guard engine != nil else { return }
         let dir = meeting.directory
         let path = key(dir)
+        saveDraft(in: dir)
         do {
             try store.remove(in: dir, now: Date()) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+            ratingCache.invalidate(path)
             revision &+= 1
             failures[path] = nil
             RecordingController.shared?.coverChanged(in: dir)
@@ -184,7 +214,7 @@ final class CoverController: ObservableObject {
         failures[key(dir)]
     }
 
-    /// A deleted meeting: drop its failure line, and cancel a running job for
+    /// A deleted meeting: drop its failure line and unsaved rating, and cancel a running job for
     /// it so a trashed meeting doesn't cost one more paid call. No generation
     /// bump: the job is still current, so `runJob` cleans up after it as
     /// usual, and `fail()` shows nothing for a cancelled job. A job still
@@ -192,7 +222,103 @@ final class CoverController: ObservableObject {
     func forget(_ dir: URL) {
         let path = key(dir)
         failures[path] = nil
+        ratingDrafts[path] = nil
+        ratingCache.invalidate(path)
         jobs[path]?.cancel()
+    }
+
+    // MARK: - Rating
+
+    /// What the rating row under this meeting's cover shows. The first ask
+    /// for a cover starts a read off the main actor and shows nothing until it
+    /// lands (a frame or two); later asks are answered from memory, as long as
+    /// `cover.json` still names the same cover (one small read, as the band's).
+    func ratingState(for dir: URL) -> CoverRatingState {
+        if DemoMode.isOn { return demoRating?.state ?? .none }
+        guard engine != nil else { return .none }
+        let path = key(dir)
+        let (state, read) = ratingCache.show(path, cover: store.record(in: dir)?.createdAt)
+        if let read { readRating(read, in: dir) }
+        if case .dismissed(let record) = state, reopenedRatings.contains(path) { return .ask(record) }
+        return state
+    }
+
+    /// Safe to call from `body`: it changes nothing published until the read
+    /// lands, on a later turn. A read the cache no longer wants (the cover
+    /// changed meanwhile) is thrown away there.
+    private func readRating(_ read: CoverRatingCache.Read, in dir: URL) {
+        let store = self.store, feedback = self.feedback
+        Task { [weak self] in
+            let (state, cover) = await Task.detached(priority: .userInitiated) {
+                let record = store.record(in: dir)
+                return (CoverRatingState.of(record: record, meetingDir: dir, covers: store, feedback: feedback), record?.createdAt)
+            }.value
+            guard let self, self.ratingCache.finish(read, state: state, cover: cover) else { return }
+            self.revision &+= 1
+        }
+    }
+
+    /// What was typed for this very cover and not saved yet.
+    func ratingDraft(for record: CoverRecord, in dir: URL) -> CoverRatingDraft? {
+        if DemoMode.isOn { return demoRating?.draft }
+        return ratingDrafts[key(dir)].flatMap { $0.record.createdAt == record.createdAt ? $0 : nil }
+    }
+
+    /// Mirrors the row's unsaved text; nil forgets it.
+    func keep(_ draft: CoverRatingDraft?, in dir: URL) {
+        ratingDrafts[key(dir)] = draft
+    }
+
+    /// Saves stars and comments to the meeting's `cover-feedback.json`, for the
+    /// cover they were given to. The write runs off the main actor.
+    func saveRating(_ draft: CoverRatingDraft, in dir: URL) async throws {
+        guard !DemoMode.isOn else { return }
+        var rating = CoverRating(of: draft.record)
+        rating.stars = draft.stars
+        rating.liked = draft.liked
+        rating.disliked = draft.disliked
+        rating.ratedAt = CoverRecord.timestamp(Date())
+        try await write(rating, in: dir, shows: .rated(draft.record, rating))
+    }
+
+    /// Not now: the question is put away for this cover.
+    func dismissRating(of record: CoverRecord, in dir: URL) async throws {
+        guard !DemoMode.isOn else { return }
+        var rating = CoverRating(of: record)
+        rating.dismissedAt = CoverRecord.timestamp(Date())
+        try await write(rating, in: dir, shows: .dismissed(record))
+    }
+
+    /// Rate This Cover… after a Not now.
+    func reopenRating(in dir: URL) {
+        reopenedRatings.insert(key(dir))
+        revision &+= 1
+    }
+
+    private func write(_ rating: CoverRating, in dir: URL, shows state: CoverRatingState) async throws {
+        let feedback = self.feedback
+        do {
+            try await Task.detached(priority: .userInitiated) { try feedback.save(rating, in: dir) }.value
+        } catch {
+            // The error names the file and the reason, never a comment.
+            log.error("rating not saved in \(dir.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+        let path = key(dir)
+        ratingDrafts[path] = nil
+        reopenedRatings.remove(path)
+        // Only while the row still shows that cover: a redraw meanwhile reads afresh.
+        ratingCache.saved(path, state: state)
+        revision &+= 1
+    }
+
+    /// Stars chosen but not saved count as given: saved before the cover they
+    /// belong to is replaced or removed, so the next one can use them. A job
+    /// waits for the returned write before it plans (its taste reads it).
+    @discardableResult
+    private func saveDraft(in dir: URL) -> Task<Void, Never>? {
+        guard let draft = ratingDrafts[key(dir)], draft.stars > 0 else { return nil }
+        return Task { try? await saveRating(draft, in: dir) }
     }
 
     // MARK: - Private
@@ -205,13 +331,14 @@ final class CoverController: ObservableObject {
     }
 
     /// Queues one cover for `dir` on the engine's queue (see the type's doc).
-    /// The engine is fixed here. The model and the Style setting (for
+    /// The engine is fixed here. The model and the Look setting (for
     /// `.settings`) are read when the job runs, so an edit made while it
     /// waits applies to it.
     private func enqueue(dir: URL, style: CoverStyleChoice) {
         guard let engine else { return }
         let path = key(dir)
         guard !busyPaths.contains(path) else { return }
+        let saving = saveDraft(in: dir)
         let gen = generation
         if engine == .localServer {
             guard let queue = RecordingController.shared else {
@@ -220,6 +347,7 @@ final class CoverController: ObservableObject {
             }
             busyPaths.insert(path)
             queue.enqueuePipelineJob { [weak self] in
+                await saving?.value
                 await self?.runJob(dir: dir, style: style, engine: engine, generation: gen)
             }
         } else {
@@ -227,6 +355,7 @@ final class CoverController: ObservableObject {
             let previous = cloudQueueTail
             cloudQueueTail = Task { [weak self] in
                 await previous?.value
+                await saving?.value
                 await self?.runJob(dir: dir, style: style, engine: engine, generation: gen)
             }
         }
@@ -258,7 +387,7 @@ final class CoverController: ObservableObject {
         }
     }
 
-    /// Resolves the scene writer and the image engine, then draws. Every
+    /// Resolves the scene provider and the image engine, then draws. Every
     /// failure becomes the meeting's cover line (the page chip and the menu)
     /// through `fail(_:in:error:)`; the copy is §5's, from
     /// `CoverDrawing.message(for:engine:)`, except the one line that names no
@@ -287,10 +416,10 @@ final class CoverController: ObservableObject {
         let settings = AppConfig.settings().coverSettings
         let request = CoverDrawing.Request(
             meetingDir: dir, engine: engine, model: settings.model(for: engine),
-            fixedStyle: style.fixedStyle(settingsStyle: settings.style)
+            style: style.style(settingsStyle: settings.style)
         )
         let drawing = CoverDrawing(
-            sceneWriter: writer, sceneProvider: selection.provider, generator: generator,
+            planner: CoverPlanner(sceneWriter: writer), sceneProvider: selection.provider, generator: generator,
             trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         )
         do {
@@ -299,13 +428,16 @@ final class CoverController: ObservableObject {
             // waits, ImageIO), and this actor only sees the outcome. (That holds
             // while the packages leave `NonisolatedNonsendingByDefault` off.)
             let outcome = try await drawing.draw(request)
+            // A comment typed under the old cover while this one was drawn.
+            saveDraft(in: dir)
             // Written even when cancelled meanwhile: the files changed, so
             // the list and the page must say so.
+            ratingCache.invalidate(key(dir))
             revision &+= 1
             RecordingController.shared?.coverChanged(in: dir)
             switch outcome {
             case .drawn(let record):
-                log.notice("drew \(record.engine ?? "", privacy: .public) cover in \(dir.lastPathComponent, privacy: .public)")
+                log.notice("drew \(record.engine ?? "", privacy: .public) \(record.style ?? "", privacy: .public) cover in \(dir.lastPathComponent, privacy: .public)")
             case .skipped:
                 log.notice("skipped (sensitive) \(dir.lastPathComponent, privacy: .public)")
             }

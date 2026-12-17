@@ -1,11 +1,12 @@
 import SwiftUI
 import KleothCore
 
-/// Settings → Meetings, after Summarization: meeting covers (design doc
-/// `2026-09-24-meeting-illustrations.md` §3.1). The engine picker is the
+/// Settings → Meetings, after Summarization: meeting covers (design docs
+/// `2026-09-24-meeting-illustrations.md` §3.1 and
+/// `2026-12-16-covers-looks-and-rating.md` §2, §5). The engine picker is the
 /// opt-in — Off by default, because every engine spends money, plan quota or
 /// GPU memory — with a live status line per engine; once an engine is picked,
-/// the automatic toggle, the style and (for the HTTP engines) the image model.
+/// the automatic toggle, the look and (for the HTTP engines) the image model.
 /// Plain rows and one caption per engine: no artwork in Settings, and no
 /// prices, since money stays in Accounts → Usage.
 ///
@@ -20,7 +21,7 @@ struct SettingsCoversSection: View {
     /// "off" or a `CoverEngine` raw value.
     @Binding var coverEngine: String
     @Binding var coverAutomatic: Bool
-    /// "auto" or a `CoverStyle` raw value.
+    /// "random" or a `CoverStyle` raw value.
     @Binding var coverStyle: String
     /// The picked engine's stored override ("" = its default, shown as the
     /// placeholder). Local server and OpenRouter only.
@@ -88,8 +89,9 @@ struct SettingsCoversSection: View {
                         controller.updateCoverAutomatic(newValue)
                     }
 
-                Picker("Style", selection: $coverStyle) {
-                    Text("Automatic").tag("auto")
+                Picker("Look", selection: $coverStyle) {
+                    Text("Random for each meeting").tag(CoverSettings.randomStyleValue)
+                    Divider()
                     ForEach(CoverStyle.allCases) { style in
                         Text(style.displayName).tag(style.rawValue)
                     }
@@ -132,18 +134,27 @@ struct SettingsCoversSection: View {
 
     // MARK: - Caption
 
-    /// What the picked engine sees and spends, in words (spec §3.1, verbatim).
-    /// Never a price: money appears only in Accounts → Usage.
+    /// Who reads what, and what the picked engine sees and spends, in words
+    /// (covers looks and rating design §5). A cloud engine's caption opens
+    /// with the names it now gets: the owner's call (design §11) was to tell
+    /// existing users, not to ask them again. Never a price: money appears
+    /// only in Accounts → Usage.
     private var caption: String {
+        let what = "Your summary provider writes a scene from the meeting's title, summary and action items, the covers of the meetings around it, and your comments on covers."
+        let random = "Random skips the last two looks and favours the ones you rate well."
+        func names(_ engine: String) -> String {
+            "Product, project, customer and brand names from your meetings go to \(engine). Kleoth checks each scene for the names of the meeting's participants and takes out any it finds."
+        }
+        let only = "gets only that scene, and some looks write one of those names into the picture."
         switch pickedEngine {
         case nil:
-            return "Draws one picture per meeting from its summary, across the top of the meeting page. Pick an engine to turn it on."
+            return "Draws one picture per meeting that shows what it was about, across the top of the meeting page. Pick an engine to turn it on."
         case .localServer?:
-            return "Drawn on this Mac by your local server. The scene is written from the summary by your summary provider."
+            return "\(what) Your local server draws it on this Mac. \(random)"
         case .codex?:
-            return "Kleoth sends Codex a one-sentence scene written from the summary — no names, quotes or transcript. About a minute per cover; it uses your ChatGPT plan's limits."
+            return "\(names("OpenAI through Codex")) \(what) Codex \(only) About a minute per cover; it uses your ChatGPT plan's limits. \(random)"
         case .openRouter?:
-            return "Kleoth sends OpenRouter a one-sentence scene written from the summary — no names, quotes or transcript. Each cover is billed to your OpenRouter account (Accounts → Usage)."
+            return "\(names("OpenRouter")) \(what) OpenRouter \(only) Each cover is billed to your OpenRouter account (Accounts → Usage). \(random)"
         }
     }
 

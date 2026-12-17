@@ -95,34 +95,22 @@ Meeting covers (`docs/plans/2026-09-24-meeting-illustrations.md`) are **user con
 family**. Each one pictures one of the user's meetings, drawn by the image engine the user picked,
 so none of the rules above applies to them. They never stand in for brand imagery (the icon, the
 empty states, the README hero) and never appear in Settings. Where the family is sculptural objects
-on transparent alpha with a generous margin, a cover is a coloured scene of cute animals or everyday
-objects that fills its square edge to edge — a matted picture reads as a pale square in the 56 pt
-History tile and as a pale frame inside the meeting page's full-width band.
+on transparent alpha with a generous margin, a cover is a bold 16:9 picture that fills its frame edge
+to edge — a matted picture reads as a pale square in the 56 pt History tile and as a pale frame inside
+the meeting page's full-width band.
 The in-app neutral tile (a History row whose first cover is being drawn) is the vector `LyreMark`,
 never generated; a meeting with no cover, or a skipped one, shows no tile.
 
-The image prompt is "A square cover illustration for a meeting. ‹scene› Style: ‹style sentence›
-‹composition› ‹guardrail›" (`CoverPrompt.imagePrompt`). The style sentences
-(`CoverStyle.promptSentence`), verbatim:
+Since 2026-12-16 a cover has one of six looks (`docs/plans/2026-12-16-covers-looks-and-rating.md`):
+**Free hand**, **One set**, **One set with words**, **One story**, **Film poster** and **Brand world**.
+There is no fixed style sentence any more: the scene step writes a medium, a light and a few named
+colours for each meeting (`CoverScenePrompts`), and `CoverPrompt.imagePrompt` adds only the composition
+and the lettering rule. What every look shares: one hero in the centre square that reads at the size of a
+fingernail, saturated colours, strong contrast, no pale wash, no border, no realistic face of a real
+person, and letters only where the look asks for them.
 
-- **Animation** — "soft 3D animated-film look, rounded plush-toy characters, warm pastel colours, soft even light."
-- **Illustration** — "flat 2D storybook illustration, simple rounded shapes, soft pastel palette, subtle paper grain, clean outlines."
-- **Sketch** — "friendly hand-drawn pencil sketch with light watercolour washes that fill the square, warm off-white paper tone."
-- **Clay** — "handmade clay-and-felt miniature diorama, stop-motion look, tactile textures, soft studio light."
-
-The composition (`CoverPrompt.composition`): "One clear focal scene, centred, simple uncluttered
-background; it must read as a small thumbnail. The picture fills the whole square edge to edge: no
-border, frame, mat, card or vignette."
-
-The guardrail (`CoverPrompt.guardrail`), verbatim and always last: "Strictly no text, letters,
-numbers, logos, signs, watermarks or captions. No humans, human faces or hands."
-
-**Look test (2026-09-24, verdict 2026-09-25).** 23 images of four synthetic meetings; the two
-sensitive ones were skipped, as they should be. Codex looked best: full-bleed every time, no frame,
-the least lettering, about 50 s a cover. Gemini 3.1 Flash Lite Image (Kleoth's OpenRouter default)
-carries Clay and Animation best at 40 pt. "Generous margins" drew a baked-in mat, card or border in
-10 of 23 images, and printed boxes and the word "puzzled" drew lettering and a "?" — hence the
-edge-to-edge composition, Sketch's washes that fill the square, and the scene prompt's list of
-things that carry print. The user kept all four styles. **Recraft and FLUX not listed yet; re-test
-after the wording fix** (the user, 2026-09-25): both pass this account's data policy, but each baked
-in a border and drew the otters as other animals.
+The four soft styles of 0.5.0–0.8.1 (Animation, Illustration, Sketch, Clay) and their look test are in
+the history of this file and in `docs/plans/2026-09-24-meeting-illustrations.md` §3.4. They were dropped
+because every cover looked alike and none said what its meeting was about (the user, 2026-12-16). What the
+test taught still holds: "generous margins" draws a baked-in mat, and anything that usually carries print
+(clocks, calendars, boxes, screens) draws lettering nobody asked for.

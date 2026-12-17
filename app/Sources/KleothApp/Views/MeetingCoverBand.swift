@@ -40,6 +40,9 @@ struct MeetingCoverMenuItems: View {
             Text(pictureLine)
             Menu("New Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!canDraw)
+            if case .dismissed = covers.ratingState(for: meeting.directory) {
+                Button("Rate This Cover…") { covers.reopenRating(in: meeting.directory) }
+            }
             // Not while a cover job is queued or running: it would install
             // its picture over the `removed` record afterwards, undoing the
             // removal (and its guard against the automatic hook) at the
@@ -59,24 +62,25 @@ struct MeetingCoverMenuItems: View {
         }
     }
 
-    /// New Cover ▸ / Draw Cover ▸: an explicit pick wins over the Style
-    /// setting, Automatic included (`CoverStyleChoice`). Disabled while this
+    /// New Cover ▸ / Draw Cover ▸: an explicit pick wins over the Look
+    /// setting, Random included (`CoverStyleChoice`). Disabled while this
     /// meeting's cover is being drawn: the controller would ignore it anyway.
     @ViewBuilder
     private func styleButtons(isBusy: Bool) -> some View {
-        Button("Automatic Style") { covers.draw([meeting], style: .automatic) }
+        Button("Random Look") { covers.draw([meeting], style: .random) }
             .disabled(isBusy)
+        Divider()
         ForEach(CoverStyle.allCases) { style in
             Button(style.displayName) { covers.draw([meeting], style: .fixed(style)) }
                 .disabled(isBusy)
         }
     }
 
-    /// "Illustration · OpenRouter" from `cover.json`. A picture the user
+    /// "Film poster · Codex" from `cover.json`. A picture the user
     /// dropped into the folder has no record naming either, so it says "Cover".
     private var pictureLine: String {
         let parts = [
-            record?.style.flatMap(CoverStyle.init(rawValue:))?.displayName,
+            record?.style.map(CoverStyle.displayName(forStored:)),
             record?.engine.flatMap(CoverEngine.init(rawValue:))?.displayName,
         ].compactMap { $0 }
         return parts.isEmpty ? "Cover" : parts.joined(separator: " · ")
@@ -166,12 +170,13 @@ struct MeetingCoverBand: View {
             // the corner `…` button (the overlay below) stays its own element.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Meeting cover, show full size")
+            .accessibilityValue(record?.legend ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { previewURL = picture }
             .contextMenu { MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record) }
             .overlay(alignment: .bottomTrailing) { cornerControls(isBusy: isBusy, record: record) }
-            // The tooltip is the scene that was sent (§3.5).
-            .help(record?.scene ?? "")
+            // What the picture shows and what each thing stands for.
+            .help(record?.legend ?? "")
     }
 
     /// Bottom-trailing: the "Drawing a new cover…" capsule while a New Cover

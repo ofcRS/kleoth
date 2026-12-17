@@ -4,6 +4,13 @@ _2026-09-24. Built 2026-09-25 on `feat/meeting-covers`; §10 lists the deviation
 planning round; siblings: context-aware dictation, meetings in the pill + mic-usage detection, truncated
 summaries + the onboarding Skip dead end._
 
+> **Partly superseded on 2026-12-16 by `docs/plans/2026-12-16-covers-looks-and-rating.md`:** the four styles and
+> their pick by mood (§3.1 Style, §3.3), what the scene step reads and writes (§3.3), the picture's wording
+> (§3.4), the `--style` names (§3.7), the values of `cover_style` and the keys of `cover.json` (§4.5), the scene
+> budget (60 → 120 s) and the scene prompt revisions of §10. Still binding: the engines, when a cover is drawn,
+> skipped and removed covers, the tile and the full-width band, Usage, the stored engine keys and the error
+> matrix.
+
 ## 1 The ask
 
 User (dictated): "Explore generating illustrations for meetings using image generation (e.g., DALL-E 3
@@ -196,6 +203,9 @@ already summarized the whole transcript.
 
 ### 3.3 The scene
 
+_Superseded 2026-12-16 (see the top): the scene step now reads the whole summary and may name products and
+brands; only the sensitive rule below still holds, for every look._
+
 The scene is one call through the summary task's provider: the same `ProviderResolver` resolution and model
 as summaries.
 
@@ -230,6 +240,8 @@ as summaries.
   400 characters.
 
 ### 3.4 The picture
+
+_The wording is superseded 2026-12-16 (see the top). The crop, the size and the file are not._
 
 The wording below is the look test's settled text (Lane 0, the user's verdict of 2026-09-25: prompt
 revision 3; the scene prompt has since moved to revision 4, §10 addendum). It replaces this section's first draft in two places: the image template drops "generous
@@ -597,7 +609,7 @@ goes here, with `-weak_framework ImagePlayground` next to FoundationModels (`app
 |---|---|---|
 | `cover_engine` | `off` / `local` / `codex` / `openrouter` | `off`, written as `"off"`, never empty (an empty Keychain write deletes the key) |
 | `cover_automatic` | `true` / `false` | `true` (anything but `"false"`) |
-| `cover_style` | `auto` / `animation` / `illustration` / `sketch` / `clay` | `auto` |
+| `cover_style` | `random` or one of the six looks since 2026-12-16; `auto` / `animation` / `illustration` / `sketch` / `clay` before, read as Random now | `random` |
 | `cover_models` | JSON `{"local": "…", "openrouter": "…"}` | `{}` |
 
 Meeting folder: `cover.jpg` (the picture) and `cover.json` (`CoverRecord`). `meta.json` is unchanged: there is

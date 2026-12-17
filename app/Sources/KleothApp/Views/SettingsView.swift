@@ -96,13 +96,13 @@ struct SettingsView: View {
     @State private var promptTally: AfterMeetingPromptTally?
 
     /// Meeting covers (`SettingsCoversSection`): the engine ("off" or a
-    /// `CoverEngine` raw value), the automatic toggle, the style ("auto" or a
+    /// `CoverEngine` raw value), the automatic toggle, the look ("random" or a
     /// `CoverStyle` raw value) and the picked engine's image-model override.
     /// Here rather than in the section so `commitAll()` can flush an
     /// unsubmitted model edit.
     @State private var coverEngine: String = CoverEngine.offValue
     @State private var coverAutomatic: Bool = true
-    @State private var coverStyle: String = "auto"
+    @State private var coverStyle: String = CoverSettings.randomStyleValue
     @State private var coverModel: String = ""
 
     /// Provider prefixes that 404 under this account's no-train data policy (see

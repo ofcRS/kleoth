@@ -45,8 +45,9 @@ server. It is free and open source (Apache-2.0).
    retried once. If it's still incomplete, the meeting shows "Summary failed" with the reason and
    a **Summarize** button to try again. It is never saved half-empty.
 5. **A cover, if you want one.** Off by default. With covers on, each summarized meeting gets a
-   picture across the top of its page, cute animals or everyday objects acting out what it was
-   about; click it to see it full size. See [Meeting covers](../README.md#meeting-covers).
+   picture across the top of its page that shows what it was about, in one of six looks picked at
+   random; click it to see it full size. Rate it under the picture, and the next ones follow your
+   taste. See [Meeting covers](../README.md#meeting-covers).
 
 ## Calls that ask to be recorded
 
@@ -87,6 +88,7 @@ to tell a Meet tab from other sites; a title that names no meeting is never save
   speakers.json                         speaker_0 / speaker_1 → names
   meta.json                             title, participants, timestamps, consent, engine, where it happened
   cover.jpg · cover.json                the cover and how it was drawn (if covers are on)
+  cover-feedback.json                   your stars and comments on its covers (if you rated one)
 ```
 
 `meta.json` is written the moment a meeting stops, whether you transcribe it or not, and whether call
@@ -122,9 +124,10 @@ folders, and so do the Raycast extension and the `kleoth://` URL scheme.
   that is the first one found (local server, Claude Code, Codex, OpenRouter). With no local server
   running and the Claude Code or Codex CLI signed in, that means Anthropic's or OpenAI's servers,
   under your account. To keep transcripts on the Mac, pick a local server in Settings → Accounts.
-- **Covers**, if you turn them on: your AI provider writes a one-sentence scene from the summary,
-  and only that scene goes to the image engine you pick: to OpenAI through Codex, or to
-  OpenRouter. A local image server keeps it on your Mac.
+- **Covers**, if you turn them on: your AI provider writes a scene from the summary, with your
+  comments on earlier covers, and only that scene goes to the image engine you pick: to OpenAI
+  through Codex, or to OpenRouter. It can name the meeting's products, projects, companies and
+  brands, not its participants. A local image server keeps it on your Mac.
 - **Call detection** sends nothing anywhere: which app holds the microphone, the matched window
   title and the calendar event are read on your Mac and kept in the meeting's `meta.json` (its title
   and participants also go with the transcript for the summary, above).
