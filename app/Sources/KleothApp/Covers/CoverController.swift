@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KleothCore
 import os
@@ -71,6 +72,15 @@ final class CoverController: ObservableObject {
     private var ratingDrafts: [String: CoverRatingDraft] = [:]
     /// Meetings whose rating question was asked back with Rate This Cover…
     private var reopenedRatings: Set<String> = []
+    /// What the rating row shows, per standardized path, read off the main
+    /// actor once per cover (design §11): the page asks on every redraw, and
+    /// transcription progress redraws it often. Dropped when this controller
+    /// changes the cover and whenever the app comes forward (a cover drawn by
+    /// `kleoth illustrate` meanwhile). Not published: a finished read bumps
+    /// `revision`.
+    private var ratingStates: [String: CoverRatingState] = [:]
+    private var ratingReads: Set<String> = []
+    private var activation: NSObjectProtocol?
     /// `DemoDirector`'s verification frames only: the state the row shows in a
     /// demo launch, which otherwise never asks. Nothing is ever saved there.
     @Published var demoRating: (state: CoverRatingState, draft: CoverRatingDraft?)?
@@ -79,6 +89,15 @@ final class CoverController: ObservableObject {
     init() {
         engine = AppConfig.settings().coverSettings.engine
         Self.shared = self
+        activation = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.ratingStates.isEmpty else { return }
+                self.ratingStates = [:]
+                self.revision &+= 1
+            }
+        }
     }
 
     // MARK: - Settings
@@ -155,6 +174,7 @@ final class CoverController: ObservableObject {
         saveDraft(in: dir)
         do {
             try store.remove(in: dir, now: Date()) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+            ratingStates[path] = nil
             revision &+= 1
             failures[path] = nil
             RecordingController.shared?.coverChanged(in: dir)
@@ -203,19 +223,44 @@ final class CoverController: ObservableObject {
         let path = key(dir)
         failures[path] = nil
         ratingDrafts[path] = nil
+        ratingStates[path] = nil
         jobs[path]?.cancel()
     }
 
     // MARK: - Rating
 
-    /// What the rating row under this meeting's cover shows, read fresh (the
-    /// page re-reads it on every publish, as it does `record(for:)`).
+    /// What the rating row under this meeting's cover shows. The first ask
+    /// for a cover starts a read off the main actor and shows nothing until it
+    /// lands (a frame or two); later asks are answered from memory.
     func ratingState(for dir: URL) -> CoverRatingState {
         if DemoMode.isOn { return demoRating?.state ?? .none }
         guard engine != nil else { return .none }
-        let state = CoverRatingState.of(meetingDir: dir, covers: store, feedback: feedback)
-        if case .dismissed(let record) = state, reopenedRatings.contains(key(dir)) { return .ask(record) }
+        let path = key(dir)
+        guard let state = ratingStates[path] else {
+            readRating(in: dir)
+            return .none
+        }
+        if case .dismissed(let record) = state, reopenedRatings.contains(path) { return .ask(record) }
         return state
+    }
+
+    /// Safe to call from `body`: it changes nothing published until the read
+    /// lands, on a later turn.
+    private func readRating(in dir: URL) {
+        let path = key(dir)
+        guard ratingReads.insert(path).inserted else { return }
+        let store = self.store, feedback = self.feedback
+        Task { [weak self] in
+            let state = await Task.detached(priority: .userInitiated) {
+                CoverRatingState.of(meetingDir: dir, covers: store, feedback: feedback)
+            }.value
+            guard let self else { return }
+            self.ratingReads.remove(path)
+            // A change that landed while it read decides; the next ask reads again.
+            guard self.ratingStates[path] == nil else { return }
+            self.ratingStates[path] = state
+            self.revision &+= 1
+        }
     }
 
     /// What was typed for this very cover and not saved yet.
@@ -230,23 +275,23 @@ final class CoverController: ObservableObject {
     }
 
     /// Saves stars and comments to the meeting's `cover-feedback.json`, for the
-    /// cover they were given to.
-    func saveRating(_ draft: CoverRatingDraft, in dir: URL) throws {
+    /// cover they were given to. The write runs off the main actor.
+    func saveRating(_ draft: CoverRatingDraft, in dir: URL) async throws {
         guard !DemoMode.isOn else { return }
         var rating = CoverRating(of: draft.record)
         rating.stars = draft.stars
         rating.liked = draft.liked
         rating.disliked = draft.disliked
         rating.ratedAt = CoverRecord.timestamp(Date())
-        try write(rating, in: dir)
+        try await write(rating, in: dir, shows: .rated(draft.record, rating))
     }
 
     /// Not now: the question is put away for this cover.
-    func dismissRating(of record: CoverRecord, in dir: URL) throws {
+    func dismissRating(of record: CoverRecord, in dir: URL) async throws {
         guard !DemoMode.isOn else { return }
         var rating = CoverRating(of: record)
         rating.dismissedAt = CoverRecord.timestamp(Date())
-        try write(rating, in: dir)
+        try await write(rating, in: dir, shows: .dismissed(record))
     }
 
     /// Rate This Cover… after a Not now.
@@ -255,9 +300,10 @@ final class CoverController: ObservableObject {
         revision &+= 1
     }
 
-    private func write(_ rating: CoverRating, in dir: URL) throws {
+    private func write(_ rating: CoverRating, in dir: URL, shows state: CoverRatingState) async throws {
+        let feedback = self.feedback
         do {
-            try feedback.save(rating, in: dir)
+            try await Task.detached(priority: .userInitiated) { try feedback.save(rating, in: dir) }.value
         } catch {
             // The error names the file and the reason, never a comment.
             log.error("rating not saved in \(dir.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -266,14 +312,18 @@ final class CoverController: ObservableObject {
         let path = key(dir)
         ratingDrafts[path] = nil
         reopenedRatings.remove(path)
+        // Only while the row still shows that cover: a redraw meanwhile reads afresh.
+        if ratingStates[path]?.record?.createdAt == state.record?.createdAt { ratingStates[path] = state }
         revision &+= 1
     }
 
     /// Stars chosen but not saved count as given: saved before the cover they
-    /// belong to is replaced or removed, so the next one can use them.
-    private func saveDraft(in dir: URL) {
-        guard let draft = ratingDrafts[key(dir)], draft.stars > 0 else { return }
-        try? saveRating(draft, in: dir)
+    /// belong to is replaced or removed, so the next one can use them. A job
+    /// waits for the returned write before it plans (its taste reads it).
+    @discardableResult
+    private func saveDraft(in dir: URL) -> Task<Void, Never>? {
+        guard let draft = ratingDrafts[key(dir)], draft.stars > 0 else { return nil }
+        return Task { try? await saveRating(draft, in: dir) }
     }
 
     // MARK: - Private
@@ -293,7 +343,7 @@ final class CoverController: ObservableObject {
         guard let engine else { return }
         let path = key(dir)
         guard !busyPaths.contains(path) else { return }
-        saveDraft(in: dir)
+        let saving = saveDraft(in: dir)
         let gen = generation
         if engine == .localServer {
             guard let queue = RecordingController.shared else {
@@ -302,6 +352,7 @@ final class CoverController: ObservableObject {
             }
             busyPaths.insert(path)
             queue.enqueuePipelineJob { [weak self] in
+                await saving?.value
                 await self?.runJob(dir: dir, style: style, engine: engine, generation: gen)
             }
         } else {
@@ -309,6 +360,7 @@ final class CoverController: ObservableObject {
             let previous = cloudQueueTail
             cloudQueueTail = Task { [weak self] in
                 await previous?.value
+                await saving?.value
                 await self?.runJob(dir: dir, style: style, engine: engine, generation: gen)
             }
         }
@@ -385,6 +437,7 @@ final class CoverController: ObservableObject {
             saveDraft(in: dir)
             // Written even when cancelled meanwhile: the files changed, so
             // the list and the page must say so.
+            ratingStates[key(dir)] = nil
             revision &+= 1
             RecordingController.shared?.coverChanged(in: dir)
             switch outcome {

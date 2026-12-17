@@ -167,6 +167,14 @@ public enum CoverRatingState: Sendable, Equatable {
     case dismissed(CoverRecord)
     case rated(CoverRecord, CoverRating)
 
+    /// The cover the state is about; nil for `.none`.
+    public var record: CoverRecord? {
+        switch self {
+        case .none: return nil
+        case .ask(let record), .dismissed(let record), .rated(let record, _): return record
+        }
+    }
+
     public static func of(
         meetingDir: URL, covers: CoverStore = .init(), feedback: CoverFeedbackStore = .init()
     ) -> CoverRatingState {

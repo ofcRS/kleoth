@@ -227,4 +227,12 @@ import Testing
         try Data("x".utf8).write(to: dir.appendingPathComponent("cover.png"))
         #expect(state() == .none)
     }
+
+    @Test func aStateNamesItsCover() {
+        let record = CoverRecord(state: .drawn, style: "one-set", createdAt: "2026-12-01T11:00:00Z")
+        #expect(CoverRatingState.none.record == nil)
+        #expect(CoverRatingState.ask(record).record == record)
+        #expect(CoverRatingState.dismissed(record).record == record)
+        #expect(CoverRatingState.rated(record, CoverRating(of: record)).record == record)
+    }
 }

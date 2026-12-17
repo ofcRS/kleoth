@@ -22,6 +22,8 @@ struct CoverRatingRow: View {
     @State private var draft: CoverRatingDraft
     @State private var isEditing: Bool
     @State private var problem: String?
+    /// A write is on its way: a second Save or Not now waits for it.
+    @State private var isSaving = false
 
     init(directory: URL, record: CoverRecord, rating: CoverRating?, draft: CoverRatingDraft?, isWide: Bool) {
         self.directory = directory
@@ -131,13 +133,18 @@ struct CoverRatingRow: View {
     }
 
     private func save() {
-        guard draft.stars > 0 else { return }
-        do {
-            try covers.saveRating(draft, in: directory)
-            problem = nil
-            change { isEditing = false }
-        } catch {
-            problem = "Couldn't save your rating — \(error.localizedDescription)"
+        guard draft.stars > 0, !isSaving else { return }
+        isSaving = true
+        let draft = self.draft
+        Task {
+            defer { isSaving = false }
+            do {
+                try await covers.saveRating(draft, in: directory)
+                problem = nil
+                change { isEditing = false }
+            } catch {
+                problem = "Couldn't save your rating — \(error.localizedDescription)"
+            }
         }
     }
 
@@ -151,10 +158,15 @@ struct CoverRatingRow: View {
             }
             return
         }
-        do {
-            try covers.dismissRating(of: record, in: directory)
-        } catch {
-            problem = "Couldn't save that — \(error.localizedDescription)"
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                try await covers.dismissRating(of: record, in: directory)
+            } catch {
+                problem = "Couldn't save that — \(error.localizedDescription)"
+            }
         }
     }
 
