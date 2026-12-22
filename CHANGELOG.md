@@ -310,7 +310,7 @@ First public release.
 
 ### Known limitations
 
-- The app is not notarized. Right-click → Open on first launch.
+- The app is not notarized, so you must allow the first launch by hand.
 - Actions may not appear in Shortcuts or Spotlight.
 
 [0.2.0]: ../../releases/tag/v0.2.0
