@@ -37,8 +37,12 @@ else
 fi
 mkdir -p "$OUT"
 FILM_TIMEOUT="${FILM_TIMEOUT:-90}"
-swift build --package-path "$DIR" --product pillsandbox >"$OUT/build.log" 2>&1 \
+# The SDK flags make-app.sh links with: the films check the pill the shipped app has.
+LINK_FLAGS="$(bash "$DIR/sdk-stamp.sh" flags)" || exit 1
+# shellcheck disable=SC2086  # several words on purpose
+swift build --package-path "$DIR" --product pillsandbox $LINK_FLAGS >"$OUT/build.log" 2>&1 \
   || { tail -n 30 "$OUT/build.log" >&2; echo "film check: build failed ($OUT/build.log)" >&2; exit 1; }
+bash "$DIR/sdk-stamp.sh" check "$DIR/.build/debug/pillsandbox" || exit 1
 SANDBOX="${PILLSANDBOX:-$DIR/.build/debug/pillsandbox}"   # PILLSANDBOX: another binary (the script's own test)
 
 FAILED=0

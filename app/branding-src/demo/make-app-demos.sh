@@ -55,7 +55,11 @@ DATA="$(cd "$DATA" && pwd)"
 [ -f "$DATA/.kleoth-demo" ] || { echo "$DATA was not made by make-demo-data.ts (no .kleoth-demo)" >&2; exit 1; }
 
 # --- KleothDemo.app: the app under another identity, with nothing it could ask for ---
-swift build --package-path app --product KleothApp
+# The SDK flags make-app.sh links with: the films show the controls the shipped app has.
+LINK_FLAGS="$(bash app/sdk-stamp.sh flags)"
+# shellcheck disable=SC2086  # several words on purpose
+swift build --package-path app --product KleothApp $LINK_FLAGS
+bash app/sdk-stamp.sh check app/.build/debug/KleothApp
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp app/bundle/Info.plist "$APP/Contents/Info.plist"
 PLIST="$APP/Contents/Info.plist"

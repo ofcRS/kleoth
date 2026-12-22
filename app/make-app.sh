@@ -23,7 +23,11 @@ if grep -rnE 'Bundle\.module|bundle: *\.module' "$DIR/Sources" --include='*.swif
 fi
 
 echo "==> swift build ($CONFIG)"
-swift build --package-path "$DIR" -c "$CONFIG"
+# The app says which SDK it was built with, or macOS 26 and 27 draw it with the old controls
+# (app/sdk-stamp.sh). By product: the flags hold the app's minimum, which the tool below must not get.
+LINK_FLAGS="$(bash "$DIR/sdk-stamp.sh" flags)"
+# shellcheck disable=SC2086  # several words on purpose
+swift build --package-path "$DIR" -c "$CONFIG" --product KleothApp $LINK_FLAGS
 # The `kleoth` command-line tool rides along for `kleoth mcp` (meetings-MCP design §8): built from
 # the root package through this one, so KleothCore compiles once.
 swift build --package-path "$DIR" -c "$CONFIG" --product kleoth
@@ -31,6 +35,8 @@ swift build --package-path "$DIR" -c "$CONFIG" --product kleoth
 BIN="$DIR/.build/$CONFIG/KleothApp"
 CLI="$DIR/.build/$CONFIG/kleoth"
 APP="$DIR/dist/Kleoth.app"
+
+bash "$DIR/sdk-stamp.sh" check "$BIN"
 
 # The same trap in any DEPENDENCY: a live `Bundle.module` leaves this Mac's build path in the binary
 # (a release build strips the unused ones). Allowed: swift-transformers' Hub, reached only for a

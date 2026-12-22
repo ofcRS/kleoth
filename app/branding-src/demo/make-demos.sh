@@ -15,8 +15,12 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 command -v ffmpeg >/dev/null || { echo "ffmpeg not found (brew install ffmpeg)" >&2; exit 1; }
 
-swift build --package-path app --product pillsandbox
+# The SDK flags make-app.sh links with: the films show the pill the shipped app has.
+LINK_FLAGS="$(bash app/sdk-stamp.sh flags)"
+# shellcheck disable=SC2086  # several words on purpose
+swift build --package-path app --product pillsandbox $LINK_FLAGS
 BIN="app/.build/debug/pillsandbox"
+bash app/sdk-stamp.sh check "$BIN"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
