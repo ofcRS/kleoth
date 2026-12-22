@@ -163,11 +163,8 @@ final class DemoDirector {
                 return NSApp.terminate(nil)
             }
             if script == .viewer {
-                // The list and its selection exist before the window does: an
-                // empty Recordings detail ("Select a recording") inflates the
-                // split view's first layout (its message is measured at zero
-                // width, ~900 pt tall), and the detail's title-bar backdrop
-                // stays where that layout put it.
+                // The list and its selection exist before the window does, so
+                // the film opens on the recording, not on "Select a recording".
                 screen.reloadRecordings()
                 for _ in 0..<100 where screen.recordings.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
                 guard let first = screen.recordings.first else { return Self.quit("no screen recordings in the demo folder") }
@@ -565,7 +562,7 @@ final class DemoDirector {
                     // window's own orientation.
                     let top = box.maxY * window.frame.height
                     let fromTop = pageTop - top
-                    guard fromTop >= 0, fromTop < visible, box.minX * window.frame.width > visibleRect.minX else { continue }
+                    guard fromTop >= 0, fromTop < visible, box.minX * window.frame.width > visibleRect.minX + insets(of: scrollView).left else { continue }
                     for title in titles where sectionOffsets[title] == nil
                         && text.localizedCaseInsensitiveContains(title) {
                         sectionOffsets[title] = offset + fromTop
@@ -614,10 +611,10 @@ final class DemoDirector {
     /// they are the scroll view's own `contentInsets` (probed); on 14.4–15 the
     /// effective one may live on the clip view instead (not probed), so this
     /// takes the larger of the two.
-    private func insets(of scrollView: NSScrollView) -> (top: CGFloat, bottom: CGFloat) {
+    private func insets(of scrollView: NSScrollView) -> (top: CGFloat, left: CGFloat, bottom: CGFloat) {
         let outer = scrollView.contentInsets
         let clip = scrollView.contentView.contentInsets
-        return (max(outer.top, clip.top), max(outer.bottom, clip.bottom))
+        return (max(outer.top, clip.top), max(outer.left, clip.left), max(outer.bottom, clip.bottom))
     }
 
     /// How much of the page the scroll view shows: the clip less the part
@@ -644,7 +641,9 @@ final class DemoDirector {
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// The tallest scroll view right of the sidebar: the meeting detail.
+    /// The tallest scroll view that reaches the window's right half: the page
+    /// beside the sidebar. On macOS 26 the page also runs under the sidebar, so
+    /// its left edge says nothing.
     private func detailScrollView(in window: NSWindow) -> NSScrollView? {
         var found: [NSScrollView] = []
         func walk(_ view: NSView) {
@@ -653,7 +652,7 @@ final class DemoDirector {
         }
         if let content = window.contentView { walk(content) }
         return found
-            .filter { $0.convert($0.bounds, to: nil).minX > 200 }
+            .filter { $0.convert($0.bounds, to: nil).maxX > window.frame.width / 2 }
             .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
     }
 }

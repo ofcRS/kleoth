@@ -4,14 +4,14 @@ import KleothCore
 // MARK: - Liquid Glass adoption (macOS 26 "Tahoe"), gracefully degrading
 
 extension View {
-    /// The single prominent "hero" action. Liquid Glass on macOS 26, classic
-    /// bordered-prominent below. Apple's guidance: reserve glass for the most
-    /// important functional element, so only the record button uses this.
+    /// The one main action of a page: the system's prominent button, a capsule on
+    /// macOS 26. Not `.glassProminent`: its label takes on the tint (cyan on blue,
+    /// pink on red) and is hard to read.
     @ViewBuilder func kleothProminentButton() -> some View {
         if #available(macOS 26, *) {
-            self.buttonStyle(.glassProminent)
+            buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         } else {
-            self.buttonStyle(.borderedProminent)
+            buttonStyle(.borderedProminent)
         }
     }
 
@@ -22,6 +22,20 @@ extension View {
             self.scrollEdgeEffectStyle(.soft, for: .all)
         } else {
             self
+        }
+    }
+
+    /// A control pinned above a sidebar list. The macOS 26 sidebar is glass, and
+    /// a bar material behind the control shows on it as a lighter box, so there
+    /// the system hides the rows that scroll under it. Hard, not soft: a selected
+    /// row under a soft edge puts blue behind the control's labels.
+    @ViewBuilder func kleothSidebarHeader<Header: View>(@ViewBuilder _ header: () -> Header) -> some View {
+        if #available(macOS 26, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+                .safeAreaBar(edge: .top, spacing: 0, content: header)
+        } else {
+            let header = header()
+            safeAreaInset(edge: .top, spacing: 0) { header.background(.bar) }
         }
     }
 }
@@ -104,7 +118,9 @@ struct ContentUnavailableCompat: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 320)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A height of its own: SwiftUI measures the text at zero width, one word
+        // or letter a line, and would ask for a window about 1,000 pt tall.
+        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
         .padding()
     }
 }

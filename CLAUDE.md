@@ -9,7 +9,7 @@ Keep this file short: commands, architecture, decisions, gotchas. Session narrat
 
 ## Environment
 macOS 26 (Tahoe), Apple Silicon, Swift 6.4, Xcode 27.0 (since 2026-10). Floors: KleothCore/CLI = macOS 13; app = 14.4.
-Liquid Glass gated behind `if #available(macOS 26, *)`.
+Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill only (sidebars and toolbars are the system's).
 
 ## Commands
 ```bash
@@ -43,7 +43,8 @@ swift build --package-path app --product livecheck && app/.build/debug/livecheck
 swift build --package-path app --product screenrec && app/.build/debug/screenrec 10 [--inspect f.mp4] [--extract f.mp4] [--words f.m4a] [--sidecar f.mp4 --title T]
 swift build --package-path app --product micwatch && caffeinate -s -i app/.build/debug/micwatch --seconds 25 --detector   # who holds the mic: bundle ids, pids, owner method, offers; never titles. --titles only with the user (the terminal's grants)
 swift build --package-path app --product micopen && caffeinate -s -i app/.build/debug/micopen 13   # holds the mic from another process, samples discarded; exit 3 without an existing mic grant (never prompts)
-swift run --package-path app pillsandbox                                # pill playground
+swift run --package-path app $(bash app/sdk-stamp.sh flags) pillsandbox # pill playground (without the flags: the pre-26 look)
+bash app/sdk-stamp.sh check <binary>              # minimum 14.4 and SDK ≥ 26 in the binary, or exit 1 (make-app, the demo and the film scripts run it)
 app/.build/debug/pillsandbox --film <dir> --edge right --sequence idle,armed,listening,done,idle   # filmstrip PNGs (step@secs; --demo dictation|screen composes README frames)
 app/.build/debug/pillsandbox --film <dir> [--start-delay s] [--start-block s] --sequence peek,press:center,move:240:80@1,release   # a real drag (lose-mouseup = a lost mouse-up); app-like start timing
 bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-content --motion on`: fails on a settled EMPTY pill, a stuck transition, a capture with no bar; --quick = CI's 4 (~45 s)
@@ -551,6 +552,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
 
 ## Gotchas
+- macOS draws the 26/27 controls only for a binary whose `LC_BUILD_VERSION` `sdk` is 26 or newer, and SwiftPM stamps the
+  minimum (14.4) there: up to 0.9.0 the app ran in the old look. The app, `pillsandbox` and the demo copy are linked with
+  `app/sdk-stamp.sh flags` (minimum from Info.plist, SDK from Xcode; an SDK below 26 stops the build). A plain
+  `swift build`/`swift run` shows the old look; the `kleoth` tool gets no flag (13.0). In the new look: a page's scroll
+  view runs under the sidebar (its `minX` is 0), `.background(.bar)` in a sidebar is a visible box
+  (`kleothSidebarHeader`), and `.glassProminent` tints its own label (use `kleothProminentButton`).
+- Text that wraps freely (`.fixedSize(vertical: true)`) in a split view's column is measured at zero width, one letter a
+  line: give its container a `minHeight` or the window's minimum height becomes ~1,000 pt (`ContentUnavailableCompat`).
 - Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
   first read after EVERY update prompts. Deny, Cancel, sleep or no UI (-128, -60008, -25308, -25293; a reader of
   another cdhash with no UI got -25293 here) must read as unavailable, never empty: an empty read once opened
@@ -745,7 +754,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   landing page at **shck.dev/kleoth** (`~/projects/shck.dev`), fed from `positioning.json` (`marketing/README.md`).
 - Demo films (2026-09-25, merged PR #7; no captions under the GIFs by choice): pill GIFs + meeting/viewer GIFs + screenshot, the last three from a
   `-KleothDemo` copy of the app (isolation verified: real data/defaults/Keychain/saved state unchanged). Found, not fixed
-  (design `docs/plans/2026-09-24-demo-mode.md` §6): the Recordings empty state forces a ~900 pt History minimum height.
+  (design `docs/plans/2026-09-24-demo-mode.md` §6): the Recordings empty state forces a ~900 pt History minimum height
+  (fixed 2026-12-23).
 - v0.5.4 (2026-11-16): the wide microphone fix + landscape covers. The second Mac (macOS 27.2, `shck@192.168.0.81`,
   updated by hand over SSH) lost a meeting's microphone to a 3-channel input. Verified: capture tests red without
   the fix and green with it, core tests, both builds. Not yet: a real recording on that Mac. Wanted next: a microphone

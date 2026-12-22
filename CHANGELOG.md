@@ -6,6 +6,14 @@ All notable changes to Kleoth are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Windows and controls use the current macOS look on macOS 26 and 27.
+
+### Fixed
+
+- The History window can be made shorter when nothing is selected.
+
 ## [0.9.0] — 2026-12-17
 
 ### Changed
