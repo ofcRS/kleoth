@@ -127,6 +127,8 @@ shasum -a 256 app/dist/Kleoth-<version>.dmg
 
 - [ ] Move the `[Unreleased]` notes (if any) into a dated `[<version>]` section in
       `CHANGELOG.md` (Keep a Changelog format).
+- [ ] Short and plain: one line per change, no selling, no bold headlines, no backstory. Always say, in
+      one line, what data leaves the Mac and what the user must do by hand.
 
 ## 9. The in-app update feed
 
@@ -189,10 +191,12 @@ git push origin v<version>
 gh release create v<version> \
   app/dist/Kleoth-<version>.dmg app/dist/Kleoth-<version>.dmg.sha256 app/dist/appcast.xml \
   --title "Kleoth <version>" \
-  --notes-file <(sed -n '/## \[<version>\]/,/## \[/p' CHANGELOG.md)
+  --notes-file <(sed -n '/^## \[<version>\]/,/^## \[/p' CHANGELOG.md | sed '/^## \[/d'
+    echo "SHA-256: \`$(cut -d' ' -f1 app/dist/Kleoth-<version>.dmg.sha256)\`")
 ```
 
-- [ ] Release notes include the **SHA-256** from step 5/7.
+- [ ] Release notes are the changelog lines plus the **SHA-256** from step 5/7, and nothing else that
+      isn't needed. A known untested part goes in the PR, not here.
 - [ ] The DMG, its `.sha256` and `appcast.xml` are attached. Without `appcast.xml` the latest
       release has no feed and **no installed Kleoth sees this or any later update**.
 - [ ] The live feed names the new version:
