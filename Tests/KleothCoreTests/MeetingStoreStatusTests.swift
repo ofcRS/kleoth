@@ -159,7 +159,7 @@ import Testing
 
         try store.removeTranscription(in: dir, trash: false)
 
-        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["meta.json", "mic.m4a"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == [".save.lock", "meta.json", "mic.m4a"])
     }
 
     // MARK: - A summary from an earlier transcript

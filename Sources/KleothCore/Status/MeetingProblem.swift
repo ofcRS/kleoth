@@ -65,7 +65,11 @@ public enum MeetingProblem: Sendable, Equatable {
 extension MeetingProblem {
     /// A transcription run that threw: it never started, or it failed.
     public static func transcription(_ error: any Error, _ engine: MeetingEngine) -> MeetingProblem {
-        if case MeetingStoreError.transcriptNotPutAway = error { return .transcriptNotPutAway(error.localizedDescription, engine) }
+        switch error {
+        case MeetingStoreError.transcriptNotPutAway, MeetingStoreError.transcriptFileUnreadable:
+            return .transcriptNotPutAway(error.localizedDescription, engine)
+        default: break
+        }
         return .transcriptionFailed(reason(for: error, engine: engine), engine)
     }
 
