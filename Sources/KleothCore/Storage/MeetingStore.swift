@@ -701,6 +701,17 @@ public struct TranscriptVariantInfo: Codable, Sendable {
         self.summaryFailure = summaryFailure
     }
 
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        transcriptTier = try values.decodeIfPresent(String.self, forKey: .transcriptTier)
+        model = try values.decodeIfPresent(String.self, forKey: .model)
+        languageCode = try values.decodeIfPresent(String.self, forKey: .languageCode)
+        cost = try values.decodeIfPresent(CostBreakdown.self, forKey: .cost)
+        outdatedSummary = try values.decodeIfPresent(Bool.self, forKey: .outdatedSummary)
+        // A later Kleoth can know other steps: only the failure is dropped.
+        summaryFailure = try? values.decodeIfPresent(MeetingFailure.self, forKey: .summaryFailure)
+    }
+
     /// Dates as in `status.json`, for `summaryFailure`.
     init(contentsOf url: URL) throws {
         let decoder = MeetingStore.makeDecoder()

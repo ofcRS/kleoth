@@ -277,6 +277,16 @@ import Testing
         #expect(info.outdatedSummary == true && info.model == "m")
     }
 
+    /// A later Kleoth's failure is dropped alone, not with everything else.
+    @Test func aVersionSurvivesAFailureItCannotRead() throws {
+        for failure in [#"{"at": "2026-01-05T10:00:00Z", "step": "translation", "message": "New"}"#, #""new""#] {
+            try Data(#"{"transcript_tier": "sota-scribe", "model": "m", "outdated_summary": true, "summary_failure": \#(failure)}"#.utf8)
+                .write(to: url("variant.json"))
+            let info = try TranscriptVariantInfo(contentsOf: url("variant.json"))
+            #expect(info.model == "m" && info.outdatedSummary == true && info.summaryFailure == nil)
+        }
+    }
+
     /// `kleoth rename`, or another Mac, while the model writes; what the request
     /// carried (`Ines`, the placeholder title) is in its answer.
     @Test func aSummaryKeepsTheTitleAndNamesGivenMeanwhile() throws {
