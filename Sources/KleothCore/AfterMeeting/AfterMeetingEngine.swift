@@ -62,6 +62,10 @@ public struct AfterMeetingEngine: Sendable {
         /// Another process (the CLI, another copy of the app) is running an
         /// action on this meeting right now.
         case runningElsewhere
+        /// The summary is from an earlier transcript (`MeetingStatus.outdatedSummary`):
+        /// nothing ran and nothing was written, so a pending round waits as it
+        /// is for a new summary.
+        case waitsForSummary
 
         public var entry: AfterMeetingEntry? {
             if case .ran(let entry, _) = self { return entry }
@@ -113,7 +117,16 @@ public struct AfterMeetingEngine: Sendable {
         case .unavailable: break    // a folder Kleoth can't write: the record write decides
         }
         defer { runLock?.release() }
-        return await attemptHoldingRunLock(action, in: dir, retries: retries)
+        guard let meeting = Self.current(dir) else { return .waitsForSummary }
+        return await attemptHoldingRunLock(action, on: meeting, in: dir, retries: retries)
+    }
+
+    /// The meeting to send, or why it can't be read; nil when its summary is
+    /// from an earlier transcript. The mark is read after the files: it is
+    /// set before a new transcript is written.
+    private static func current(_ dir: URL) -> Result<AfterMeetingMeeting, any Error>? {
+        let meeting = Result { try AfterMeetingMeeting.load(from: dir) }
+        return MeetingStatusStore().load(in: dir).outdatedSummary ? nil : meeting
     }
 
     /// `kleoth actions run`: a new round by hand and its one attempt, both
@@ -128,11 +141,13 @@ public struct AfterMeetingEngine: Sendable {
         case .unavailable: break    // `begin` throws if the record can't be written either
         }
         defer { runLock?.release() }
+        guard let meeting = Self.current(dir) else { return .waitsForSummary }
         try begin(action, in: dir, trigger: .byHand)
-        return await attemptHoldingRunLock(action, in: dir, retries: retries)
+        return await attemptHoldingRunLock(action, on: meeting, in: dir, retries: retries)
     }
 
-    private func attemptHoldingRunLock(_ action: AfterMeetingAction, in dir: URL, retries: Bool) async -> Attempt {
+    private func attemptHoldingRunLock(_ action: AfterMeetingAction, on meeting: Result<AfterMeetingMeeting, any Error>,
+                                       in dir: URL, retries: Bool) async -> Attempt {
         // Count the attempt (or fail an exhausted round), under the write lock.
         var exhausted = false
         // An earlier attempt of this round was counted and never recorded an
@@ -167,17 +182,7 @@ public struct AfterMeetingEngine: Sendable {
 
         let outcome: AfterMeetingOutcome
         do {
-            let meeting = try AfterMeetingMeeting.load(from: dir)
-            if MeetingStatusStore().load(in: dir).outdatedSummary {
-                // Later the new summary may be there. After an attempt that may
-                // have arrived there is no "later": it could arrive twice.
-                let reason = "the summary is from the earlier transcript."
-                outcome = interrupted
-                    ? .permanent("Not sent again: the last attempt may have arrived, and " + reason)
-                    : .transient("Not sent: " + reason)
-            } else {
-                outcome = await perform(action, on: meeting, entry: &entry, dir: dir, interrupted: interrupted)
-            }
+            outcome = await perform(action, on: try meeting.get(), entry: &entry, dir: dir, interrupted: interrupted)
         } catch AfterMeetingMeeting.LoadError.missing {
             return .nothingPending
         } catch {

@@ -12,6 +12,8 @@ struct AfterMeetingActionsView: View {
     @EnvironmentObject private var after: AfterMeetingController
 
     let directory: URL
+    /// The summary is from an earlier transcript: nothing runs until there is a new one.
+    var waitsForSummary = false
 
     @State private var expanded: Bool?
     @State private var copiedAnswer = false
@@ -120,6 +122,7 @@ struct AfterMeetingActionsView: View {
         if running { return "Running…" }
         guard let entry else { return "Not run" }
         if entry.state == .pending, !enabled { return "Off in Settings — waits until it is on again" }
+        if entry.state == .pending, waitsForSummary { return "Waits for a new summary" }
         if entry.state == .failed, entry.dismissedAt != nil { return "\(AfterMeetingScan.describe(entry)) · Dismissed" }
         return AfterMeetingScan.describe(entry)
     }

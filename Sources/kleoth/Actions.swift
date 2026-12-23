@@ -88,7 +88,8 @@ struct ActionsCommand: AsyncParsableCommand {
             discussion: """
             Without --action: every action that is on in config.json. One attempt each, no waiting and no \
             retry left behind: a failure worth retrying is recorded as failed, to run again by hand, and \
-            exits 75. Exit status: 0 all done, 75 one is worth running again later, 1 one failed.
+            exits 75. With a summary from an earlier transcript nothing runs or is recorded, and it exits 75. \
+            Exit status: 0 all done, 75 one is worth running again later, 1 one failed.
             """
         )
 
@@ -198,6 +199,9 @@ struct ActionsCommand: AsyncParsableCommand {
                 switch attempt {
                 case .runningElsewhere:
                     LibraryFormat.stderr("\(action.title): an action is running on this meeting elsewhere (the app?): try again later.")
+                    if worst == 0 { worst = 75 }
+                case .waitsForSummary:
+                    LibraryFormat.stderr("\(action.title): not run, the summary is from the earlier transcript: summarize the meeting again first.")
                     if worst == 0 { worst = 75 }
                 case .nothingPending:
                     LibraryFormat.stderr("\(action.title): the meeting folder is gone.")

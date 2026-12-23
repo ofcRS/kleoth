@@ -108,6 +108,21 @@ import KleothCore
         #expect(entry.lastError?.contains("run it again by hand") == true)
     }
 
+    /// Nothing runs, nothing is recorded: the summary is from an earlier transcript.
+    @Test func anOutdatedSummaryExits75AndRecordsNothing() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-cli-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let dir = try AfterMeetingSample.write(in: parent)
+        try MeetingStatusStore().setOutdatedSummary(true, in: dir)
+        var settings = AfterMeetingSettings()
+        settings.commandPath = "/usr/bin/true"
+
+        let run = try ActionsCommand.Run.parse(["x", "--action", "command"])
+        let status = try await run.perform([.command], in: dir, engine: AfterMeetingEngine(settings: settings))
+        #expect(status == 75)
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("actions.json").path))
+    }
+
     @Test func statusAndTestParse() throws {
         let status = try ActionsCommand.Status.parse(["--dir", "/tmp/Kleoth", "--failed", "--json"])
         #expect(status.meeting == nil && status.failed && status.json)

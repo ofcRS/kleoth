@@ -174,7 +174,7 @@ struct MeetingDetailView: View {
         }
         // After this meeting (design 2026-12-06 §9): only with a summary, the trigger.
         if summary != nil {
-            AfterMeetingActionsView(directory: meeting.directory)
+            AfterMeetingActionsView(directory: meeting.directory, waitsForSummary: meeting.status.outdatedSummary)
         }
     }
 
