@@ -8,7 +8,8 @@ import Testing
         var facts = SettingsOverview.Facts(
             modelDownloaded: false, autoTranscribe: false, hasElevenLabsKey: false, summaries: nil,
             coverEngine: nil, coverEngines: [:], coversAutomatic: true, afterMeeting: AfterMeetingSetup(settings: AfterMeetingSettings()),
-            dictation: .off, liveCheck: .off, connectedApps: [], permissions: [:])
+            dictation: .off, dictationAI: .notSetUp, localServer: ProviderSettings.defaultLocalServerURL,
+            liveCheck: .off, hasContextFile: false, connectedApps: [], permissions: [:])
         change(&facts)
         return facts
     }
@@ -74,6 +75,22 @@ import Testing
         }
         #expect(try row("Your AI apps", fresh).detail == "Not connected")
         #expect(try row("Automations", fresh).line == "Notes folder, Reminders, Webhook, Your agent, Your prompt, Command")
+    }
+
+    /// Everyone who gets something is named, and only then.
+    @Test func whatYouCanStartNamesWhoGetsWhat() throws {
+        let there = URL(string: "http://devbox.example.test:11434/v1")!
+        for (ai, server, line) in [
+            (AIInUse.named(.claudeCode), there, "Hold fn and shift. The sound goes to ElevenLabs, the text to Claude Code."),
+            (.named(.localServer), there, "Hold fn and shift. The sound goes to ElevenLabs, the text to your local server."),
+            (.named(.localServer), ProviderSettings.defaultLocalServerURL, "Hold fn and shift. The sound goes to ElevenLabs. The text stays on this Mac."),
+            (.notSetUp, there, "Hold fn and shift. The sound goes to ElevenLabs. No AI is set up, so the text is pasted as heard."),
+        ] {
+            #expect(try row("Dictation", facts { $0.dictationAI = ai; $0.localServer = server }).line == line)
+        }
+        #expect(try row("Check that", facts()).line == "Asks your agent during a call. ElevenLabs gets the sound, your agent the words and the invite.")
+        #expect(try row("Check that", facts { $0.hasContextFile = true }).line
+            == "Asks your agent during a call. ElevenLabs gets the sound, your agent the words, the invite and your context file.")
     }
 
     @Test func theRowsInOrder() {
@@ -289,7 +306,6 @@ import Testing
         }
         let dictation = try row("Dictation", known)
         #expect(dictation.state == .needs("Needs an ElevenLabs key"))
-        #expect(dictation.line == "Hold fn and shift. The sound goes to ElevenLabs.")
         #expect(dictation.page == .dictation)
         let check = try row("Check that", known)
         #expect(check.state == .needs("Needs a T3 project"))

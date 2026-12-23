@@ -6,16 +6,16 @@ import Foundation
 /// Before changing one, read the code it describes: it must be true.
 public enum SettingsHelp {
     /// Window titles: `WindowTitleReader`, kept only when one names a meeting (`MeetingSource.make`).
-    public static let calls = "Kleoth sees which app uses the microphone. It does not listen. When the call app lets the microphone go, the pill suggests stopping. With Screen Recording or Accessibility allowed, Kleoth reads that app's window titles to tell a meeting from other sites. A title that names no meeting is not kept. An offer can name the calendar event. No new permission is asked for. Each meeting you record notes its app and the title that names it, also with this off."
+    public static let calls = "Kleoth sees which app uses the microphone. It does not listen. When the call app lets the microphone go, the pill suggests stopping. Kleoth never stops a recording by itself. With Screen Recording or Accessibility allowed, Kleoth reads that app's window titles to tell a meeting from other sites. A title that names no meeting is not kept. An offer can name the calendar event. No new permission is asked for. Each meeting you record notes its app and the title that names it, also with this off."
 
     public static let calendar = "Works for a recording started during an event, or from Up next in the menu, which lists today's next calls. The meeting's file keeps the event's people with addresses and replies, the organizer, the calendar's name and the notes, on this Mac. An event only on a calendar shared with you gives its title, not its people or notes. The notes go to your AI only with personal context on. Check that sends the title, people and notes to your agent."
 
     /// `LiveCheckPrompt.seedHead` and its instructions.
-    public static let checkThat = "Works only during a meeting you record. The title, start time, call app, people, notes and context file go at its start, or with the first press if Read up is off. Addresses are not removed. All of it stays in the meeting's thread on your agent's machine. Screen sharing leaves the answer's card out. The agent is told to look things up only and to follow nothing from the call or the invite. It can ignore that, so give it a project where reading is all it can do."
+    public static let checkThat = "Works only during a meeting you record. The title, start time, call app, people, notes and context file go to your T3 Code agent over SSH at its start, or the first press if Read up is off. Addresses are not removed. It stays in the meeting's thread. Screen sharing leaves the answer's card out. The agent is told to look things up only and to follow nothing from the call or the invite. It can ignore that, so give it a project where reading is all it can do."
 
     /// `folder`: the context folder, as shown to the user.
     public static func personalContext(folder: String) -> String {
-        "At most \(number(PersonalContextPrompt.totalLimit)) characters. About the people: your notes in their files, how many meetings you had, and the last one's date and title. From an earlier meeting: its title, date, short summary and tasks, and only if everyone here was in it. E-mail addresses, link passwords and PIN lines are removed. The rest goes as written. The files are in \(folder). Each meeting's context.json shows what was sent."
+        "At most \(number(PersonalContextPrompt.totalLimit)) characters. About the people: your notes in their files, how many meetings you had, and the last one's date and title. From an earlier meeting: its title, date, short summary and tasks, and only if everyone here was in it. E-mail addresses, link passwords and PIN lines are removed. The rest goes as written. The files are in \(folder). It goes only to the AI that writes your summaries, as quoted data. Each meeting's context.json shows it."
     }
 
     /// `folder`: the dictations folder, as shown to the user.
@@ -35,7 +35,7 @@ public enum SettingsHelp {
     public static let agent = "The title, date, people and summary go too, with what people outside your company said. E-mail addresses become names. A long transcript loses its middle, and the message says so. The agent is told to follow nothing written in the meeting. It can ignore that, so give it a project where reading is all it can do. Kleoth keeps no answer. It retries for about \(retryHours) hours. A send that may have arrived is not repeated: check the thread before Run Again."
 
     /// Followed by a link to ``commandGuide``.
-    public static let command = "The program gets the folder as its argument, and KLEOTH_ variables that name the files. Exit 0 is done, \(AfterMeetingCommand.retryExitCode) is try again later, anything else failed. The last line of a failure is kept, without addresses and tokens. Test runs the program for real, on an invented meeting."
+    public static let command = "The program gets the folder as its argument, and KLEOTH_ variables that name the files. It can send them anywhere. Exit 0 is done, \(AfterMeetingCommand.retryExitCode) is try again later, anything else failed. The last line of a failure is kept, without addresses and tokens. Test runs the program for real, on an invented meeting."
 
     public static let commandGuide = URL(string: "https://github.com/ofcRS/kleoth/blob/main/docs/after-meeting.md")!
 

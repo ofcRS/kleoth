@@ -43,7 +43,12 @@ public enum SettingsOverview {
         public var coversAutomatic: Bool
         public var afterMeeting: AfterMeetingSetup
         public var dictation: FeatureReadiness
+        /// The AI that gets a dictation's text, and the local server's address.
+        public var dictationAI: AIInUse
+        public var localServer: URL
         public var liveCheck: FeatureReadiness
+        /// Check that has a context file, which goes to the agent.
+        public var hasContextFile: Bool
         public var connectedApps: [AIApp]
         /// A permission that is left out counts as `.unknown`.
         public var permissions: [Permission: Permission.State]
@@ -51,7 +56,8 @@ public enum SettingsOverview {
         public init(modelDownloaded: Bool, autoTranscribe: Bool, hasElevenLabsKey: Bool,
                     summaries: Result<AIProvider, ProviderError>?, coverEngine: CoverEngine?,
                     coverEngines: [CoverEngine: ProviderAvailability], coversAutomatic: Bool, afterMeeting: AfterMeetingSetup,
-                    dictation: FeatureReadiness, liveCheck: FeatureReadiness, connectedApps: [AIApp],
+                    dictation: FeatureReadiness, dictationAI: AIInUse, localServer: URL,
+                    liveCheck: FeatureReadiness, hasContextFile: Bool, connectedApps: [AIApp],
                     permissions: [Permission: Permission.State]) {
             self.modelDownloaded = modelDownloaded
             self.autoTranscribe = autoTranscribe
@@ -62,7 +68,10 @@ public enum SettingsOverview {
             self.coversAutomatic = coversAutomatic
             self.afterMeeting = afterMeeting
             self.dictation = dictation
+            self.dictationAI = dictationAI
+            self.localServer = localServer
             self.liveCheck = liveCheck
+            self.hasContextFile = hasContextFile
             self.connectedApps = connectedApps
             self.permissions = permissions
         }
@@ -181,10 +190,10 @@ public enum SettingsOverview {
         let apps = facts.connectedApps
         return [
             Row(id: "dictation", group: .onRequest, title: "Dictation",
-                line: "Hold fn and shift. The sound goes to ElevenLabs.",
+                line: "Hold fn and shift. " + SettingsText.dictationGoes(to: facts.dictationAI, localServer: facts.localServer),
                 state: facts.dictation, detail: nil, page: .dictation, anchor: nil),
             Row(id: "liveCheck", group: .onRequest, title: "Check that",
-                line: "Asks your agent during a call. ElevenLabs gets the sound, your agent the words and the invite.",
+                line: "Asks your agent during a call. ElevenLabs gets the sound, your agent the words\(facts.hasContextFile ? ", the invite and your context file" : " and the invite").",
                 state: facts.liveCheck, detail: nil, page: .meetings, anchor: .liveCheck),
             Row(id: "cloudTranscription", group: .onRequest, title: "Cloud transcription",
                 line: "Sends a meeting's sound to ElevenLabs, when you ask.",

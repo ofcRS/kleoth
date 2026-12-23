@@ -67,7 +67,10 @@ struct SettingsOverviewSection: View {
             afterMeeting: after.setup,
             dictation: DictationSetup.readiness(
                 isOn: dictation.isEnabled, hasKey: controller.hasElevenLabsKey, isTrusted: dictation.isTrusted),
+            dictationAI: controller.aiInUse(.dictation),
+            localServer: controller.settings.providerSettings.localServerURL,
             liveCheck: live.readiness,
+            hasContextFile: !live.settings.contextFile.isEmpty,
             connectedApps: apps.connectedApps,
             permissions: permissions.states)
     }

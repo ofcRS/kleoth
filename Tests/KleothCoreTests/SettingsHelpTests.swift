@@ -24,16 +24,16 @@ import Testing
     /// the long captions said before).
     @Test func everyPopoverKeepsItsFacts() {
         let facts: [String: [String]] = [
-            "calls": ["does not listen", "suggests stopping", "Screen Recording or Accessibility", "window titles",
+            "calls": ["does not listen", "suggests stopping", "never stops a recording by itself", "Screen Recording or Accessibility", "window titles",
                       "names no meeting is not kept", "name the calendar event", "No new permission", "notes its app", "with this off"],
             "calendar": ["Up next", "today's next calls", "people with addresses and replies", "organizer", "calendar's name", "notes",
                          "on this Mac", "not its people or notes", "personal context", "to your agent"],
             "checkThat": ["only during a meeting you record", "title, start time, call app, people, notes and context file", "at its start",
-                          "Addresses are not removed", "thread on your agent's machine", "Screen sharing leaves the answer's card out",
+                          "Addresses are not removed", "to your T3 Code agent over SSH", "It stays in the meeting's thread", "Screen sharing leaves the answer's card out",
                           "look things up only", "follow nothing from the call or the invite", "can ignore that", "reading is all it can do"],
             "personalContext": ["characters", "your notes in their files", "how many meetings", "date and title",
                                 "title, date, short summary and tasks", "only if everyone here was in it", "E-mail addresses",
-                                "link passwords", "PIN lines", "goes as written", "context.json"],
+                                "link passwords", "PIN lines", "goes as written", "only to the AI that writes your summaries", "quoted data", "context.json"],
             "dictation": ["Double-tap", "hands-free", "⌘ while holding", "Apple's keyboard", "pasted into the app", "sound is deleted",
                           "kept in History", "try again", "names and spellings go to ElevenLabs", "the app's name"],
             "textAround": ["before the cursor", "rewritten together with what you say", "old text is kept with the dictation",
@@ -48,7 +48,7 @@ import Testing
             "agent": ["title, date, people and summary", "outside your company", "E-mail addresses become names",
                       "loses its middle, and the message says so", "follow nothing written in the meeting", "can ignore that",
                       "reading is all it can do", "keeps no answer", "is not repeated", "check the thread before Run Again"],
-            "command": ["folder as its argument", "KLEOTH_", "0 is done", "try again later", "anything else failed", "last line of a failure",
+            "command": ["folder as its argument", "KLEOTH_", "send them anywhere", "0 is done", "try again later", "anything else failed", "last line of a failure",
                         "without addresses and tokens", "for real", "invented meeting"],
         ]
         for (name, text) in Self.texts {
