@@ -16,7 +16,7 @@ import Testing
         [SettingsText.dictationShortcut, SettingsText.shortDictations, SettingsText.accessibility, SettingsText.shortcutSilent,
          SettingsText.fnKey, SettingsText.keptSound, SettingsText.shortcutTaken, SettingsText.agentMachine,
          SettingsText.agentMachineShared, SettingsText.worksOffline, SettingsText.waiting, SettingsText.cloudKeyMissing,
-         SettingsText.openRouterKeyMissing, SettingsText.noAISetUp, SettingsText.receiverChanged,
+         SettingsText.openRouterKeyMissing, SettingsText.noAISetUp, SettingsText.receiverChanged(.named(.claudeCode)),
          SettingsText.webhookAddress, SettingsText.webhookSecret, SettingsText.promptTurnOn, SettingsText.noteFolder,
          SettingsText.commandFile, SettingsText.onDeviceModel, SettingsText.language, SettingsText.coversOff,
          SettingsText.randomLook, SettingsText.peopleFiles, SettingsText.previewEmpty, SettingsText.previewSample,

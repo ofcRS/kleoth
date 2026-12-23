@@ -960,7 +960,7 @@ public final class RecordingController: ObservableObject {
         guard !isProcessingMeeting(dir) else { return }
         guard isStill(receiver, selection) else {
             await refreshProviderStatus()
-            report(.receiverChanged, in: dir, busy: isProcessingMeeting(dir))
+            report(.receiverChanged(selection.provider), in: dir, busy: isProcessingMeeting(dir))
             return
         }
         markProcessing(dir, as: .summarizing)
@@ -2212,7 +2212,7 @@ public final class RecordingController: ObservableObject {
             let (summarizer, selection) = try await AppConfig.makeSummarizer()
             if isStill(receiver, selection) { return (summarizer, selection, nil) }
             await refreshProviderStatus()
-            return (nil, nil, .receiverChanged)
+            return (nil, nil, .receiverChanged(selection.provider))
         } catch {
             return (nil, nil, noSummaryAI(error, asked: false))
         }

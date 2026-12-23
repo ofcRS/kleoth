@@ -5,8 +5,8 @@ public enum MeetingProblem: Sendable, Equatable {
     case summaryFailed(String)
     /// `picked`: the user chose this AI (not Automatic). `asked`: the user clicked Summarize.
     case noSummaryAI(ProviderError, picked: Bool, asked: Bool)
-    /// The AI is another one than the page named beside Try Again (`SummaryReceiver`).
-    case receiverChanged
+    /// The AI found at the click is not the one the page named (`SummaryReceiver`).
+    case receiverChanged(AIProvider)
     case transcriptionFailed(String, MeetingEngine)
     case transcriptNotPutAway(String, MeetingEngine)
     case stopFailed(String)
@@ -43,8 +43,8 @@ public enum MeetingProblem: Sendable, Equatable {
             return asked ? .statusLine(SettingsText.noAISetUp) : .nothing
         case .noSummaryAI(let error, let picked, let asked):
             return picked || asked ? .keep(.summary, AfterMeetingText.line(Self.reason(for: error)), nil) : .nothing
-        case .receiverChanged:
-            return .keep(.summary, SettingsText.receiverChanged, nil)
+        case .receiverChanged(let found):
+            return .keep(.summary, SettingsText.receiverChanged(.named(found)), nil)
         case .transcriptionFailed(let reason, let engine):
             return .keep(.transcription, AfterMeetingText.line(reason), engine)
         case .transcriptNotPutAway(let reason, let engine):

@@ -142,9 +142,9 @@ import Testing
         // Nothing was to leave this Mac, and nothing does.
         #expect(goes(.notSetUp, .localServer))
 
-        // Kept with the meeting, with a Try Again that names the new one.
-        guard case .keep(let step, let message, nil) = MeetingProblem.receiverChanged.outcome() else { Issue.record("not kept"); return }
-        #expect(step == .summary && message == SettingsText.receiverChanged)
+        // Kept with the meeting. True as well when the page still said "your AI" and nothing changed.
+        guard case .keep(let step, let message, nil) = MeetingProblem.receiverChanged(.localServer).outcome() else { Issue.record("not kept"); return }
+        #expect(step == .summary && message == "Not sent yet: the transcript would go to your local server. Try Again sends it.")
     }
 
     /// Said in place of the receiver, on a Try Again that is off.

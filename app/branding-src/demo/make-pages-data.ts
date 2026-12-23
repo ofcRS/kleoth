@@ -138,7 +138,7 @@ const longTasks = [
 
 const meetings: Meeting[] = [
   { day: 3, title: "Rope and buoys", ...complete, summary: relaunchSummary("Rope and buoys"), outdatedSummary: true },
-  { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", message: "Not sent: your AI changed. Try Again uses the new one." } },
+  { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", message: "Not sent yet: the transcript would go to Codex. Try Again sends it." } },
   { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: true },
   { day: 6, title: "Harbour office call", ...complete, summary: relaunchSummary("Harbour office call") },
   {

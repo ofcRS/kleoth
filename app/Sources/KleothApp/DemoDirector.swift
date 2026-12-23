@@ -478,7 +478,7 @@ final class DemoDirector {
         var meetings: [Int: RecentMeeting] = [:]
         for meeting in recording.recentMeetings { meetings[Int(meeting.date.suffix(2)) ?? 0] = meeting }
         let names = [
-            3: "summary out of date", 4: "not sent, the AI changed",
+            3: "summary out of date", 4: "not sent yet",
             5: "cover, all there", 6: "no cover, all there", 7: "short", 8: "not transcribed", 9: "transcription failed",
             10: "summary failed", 11: "Cloud run failed", 12: "no microphone", 13: "no summary", 14: "long",
         ]
