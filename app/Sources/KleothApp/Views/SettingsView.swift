@@ -361,7 +361,7 @@ struct SettingsView: View {
                 models: models(for: .summary), selectedModel: $selectedModel, providerModel: $summaryModel.text,
                 refreshModels: { Task { await refreshModels() } }, dictionaryText: $dictionaryText,
                 coverEngine: pickedCoverEngine, coverAutomatic: $coverAutomatic, coverStyle: $coverStyle,
-                coverModel: $coverModel.text)
+                coverModel: $coverModel.text, save: save)
         case .dictation:
             SettingsDictationPage(
                 models: models(for: .dictation), dictationModel: $dictationModel, providerModel: $cleanUpModel.text,
@@ -601,14 +601,13 @@ struct SettingsView: View {
         case .coverModel:
             guard let engine = CoverEngine(rawValue: values.coverModel.owner), engine.takesModel else { return }
             let model = values.coverModel.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            // The field saves itself on Return.
             guard model != controller.settings.coverSettings.models[engine] ?? "" else { return }
             controller.updateCoverModel(model, for: engine)
         }
     }
 
     /// Writes a model for the AI it was typed for, which need not be the one
-    /// in use now. A pick, and Return, saved it already (`ProviderModelField`).
+    /// in use now.
     private func store(_ model: SettingsFormValues.Model, for task: AIProvider.Task) {
         guard let provider = AIProvider(rawValue: model.owner), provider.modelChoice != .fixed else { return }
         let text = model.text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -26,6 +26,7 @@ struct SettingsCoversSection: View {
     /// The picked engine's stored override ("" = its default, shown as the
     /// placeholder). Local server and OpenRouter only.
     @Binding var coverModel: String
+    let save: SettingsSave
 
     /// The last `AppConfig.coverStatus()`; empty until the first one lands.
     @State private var status: [CoverEngine: ProviderAvailability] = [:]
@@ -86,7 +87,7 @@ struct SettingsCoversSection: View {
                     // Keychain write). `SettingsView.commitAll()` flushes an
                     // unsubmitted edit when the window closes.
                     TextField("Image model", text: $coverModel, prompt: Text(engine.defaultModel))
-                        .onSubmit { controller.updateCoverModel(coverModel, for: engine) }
+                        .onSubmit { save(.coverModel) }
                 }
             }
         } header: {

@@ -16,11 +16,13 @@ struct SettingsSummariesPage: View {
     @Binding private var coverAutomatic: Bool
     @Binding private var coverStyle: String
     @Binding private var coverModel: String
+    private let save: SettingsSave
 
     init(
         models: SettingsModels, selectedModel: Binding<String>, providerModel: Binding<String>,
         refreshModels: @escaping () -> Void, dictionaryText: Binding<String>,
-        coverEngine: Binding<String>, coverAutomatic: Binding<Bool>, coverStyle: Binding<String>, coverModel: Binding<String>
+        coverEngine: Binding<String>, coverAutomatic: Binding<Bool>, coverStyle: Binding<String>, coverModel: Binding<String>,
+        save: @escaping SettingsSave
     ) {
         self.models = models
         _selectedModel = selectedModel
@@ -31,6 +33,7 @@ struct SettingsSummariesPage: View {
         _coverAutomatic = coverAutomatic
         _coverStyle = coverStyle
         _coverModel = coverModel
+        self.save = save
     }
 
     var body: some View {
@@ -42,7 +45,8 @@ struct SettingsSummariesPage: View {
             SettingsSectionTitle("What it knows")
         }
         SettingsCoversSection(
-            coverEngine: $coverEngine, coverAutomatic: $coverAutomatic, coverStyle: $coverStyle, coverModel: $coverModel)
+            coverEngine: $coverEngine, coverAutomatic: $coverAutomatic, coverStyle: $coverStyle, coverModel: $coverModel,
+            save: save)
             .id(SettingsAnchor.covers)
     }
 
@@ -60,7 +64,7 @@ struct SettingsSummariesPage: View {
                 SettingsRowLabel("Written by", SettingsText.summaryModel(controller.aiInUse(.summary)))
             }
             AIModelControl(title: "Model", row: models.row, task: .summary,
-                           model: $providerModel, serverModels: models.server) {
+                           model: $providerModel, serverModels: models.server, commit: { save(.summaryModel) }) {
                 LabeledContent("Model") {
                     HStack(spacing: KleothMetrics.spacingS) {
                         if models.isRefreshing {
@@ -77,10 +81,7 @@ struct SettingsSummariesPage: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .onChange(of: selectedModel) { _, newValue in
-                            guard newValue != controller.settings.defaultModel else { return }
-                            controller.updateDefaultModel(newValue)
-                        }
+                        .onChange(of: selectedModel) { save(.defaultModel) }
                     }
                 }
             }

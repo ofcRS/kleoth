@@ -99,17 +99,13 @@ struct SettingsDictationPage: View {
     /// The model of the AI that cleans up, or the AI's state.
     private var cleanUpModel: some View {
         AIModelControl(title: "Clean-up model", row: models.row, task: .dictation,
-                       model: $providerModel, serverModels: models.server) {
+                       model: $providerModel, serverModels: models.server, commit: { save(.cleanUpModel) }) {
             Picker("Clean-up model", selection: $dictationModel) {
                 ForEach(pickerModels, id: \.self) { model in
                     Text(modelLabel(model)).tag(model)
                 }
             }
-            .onChange(of: dictationModel) { _, newValue in
-                // Only a pick: the window's load sets the field too.
-                guard newValue != dictation.dictationModel else { return }
-                dictation.setDictationModel(newValue)
-            }
+            .onChange(of: dictationModel) { save(.dictationModel) }
         }
     }
 

@@ -162,7 +162,7 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .settings ? 420 : script == .pages ? 300 : 150))
+            try? await Task.sleep(for: .seconds(script == .settings ? 600 : script == .pages ? 300 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
@@ -412,7 +412,7 @@ final class DemoDirector {
                 let form = Form {
                     SettingsCoversSection(
                         coverEngine: .constant(engine), coverAutomatic: .constant(true),
-                        coverStyle: .constant(CoverSettings.randomStyleValue), coverModel: .constant(""))
+                        coverStyle: .constant(CoverSettings.randomStyleValue), coverModel: .constant(""), save: { _ in })
                 }
                 .formStyle(.grouped)
                 await still(form, CGSize(width: 580, height: 400), "Settings · Covers · \(engine)")
