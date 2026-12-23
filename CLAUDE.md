@@ -169,7 +169,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`summaryIsNew: false` for a rewrite) and sets or clears the flag; a version put away keeps its flag and failed summary in
   `variant.json`, written before the files move. A failure older than its step's file is ignored. Writes hold `.status.lock`,
   keep unknown keys, never go through a link or over a file that isn't a JSON object. Limits: ≤ 0.9.1 ignores the flag;
-  `kleoth summarize` during a rerun in the app can remove it.
+  `kleoth summarize` during a rerun in the app can remove it; a broken or linked `status.json` can't hold it.
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
   `context/people/<slug>-<8 hex>.md` (hash = FNV-1a of `MeetingAttendee.identityKey`; Kleoth's part between the WHOLE
   LINES `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the user's; no markers = no notes sent, the next
