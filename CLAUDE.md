@@ -9,7 +9,7 @@ Keep this file short: commands, architecture, decisions, gotchas. Session narrat
 
 ## Environment
 macOS 26 (Tahoe), Apple Silicon, Swift 6.4, Xcode 27.0 (since 2026-10). Floors: KleothCore/CLI = macOS 13; app = 14.4.
-Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill only (sidebars and toolbars are the system's).
+Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill and the Check that card (sidebars and toolbars are the system's).
 
 ## Commands
 ```bash
@@ -43,7 +43,7 @@ swift build --package-path app --product livecheck && app/.build/debug/livecheck
 swift build --package-path app --product screenrec && app/.build/debug/screenrec 10 [--inspect f.mp4] [--extract f.mp4] [--words f.m4a] [--sidecar f.mp4 --title T]
 swift build --package-path app --product micwatch && caffeinate -s -i app/.build/debug/micwatch --seconds 25 --detector   # who holds the mic: bundle ids, pids, owner method, offers; never titles. --titles only with the user (the terminal's grants)
 swift build --package-path app --product micopen && caffeinate -s -i app/.build/debug/micopen 13   # holds the mic from another process, samples discarded; exit 3 without an existing mic grant (never prompts)
-swift run --package-path app $(bash app/sdk-stamp.sh flags) pillsandbox # pill playground (without the flags: the pre-26 look)
+swift run --package-path app $(bash app/sdk-stamp.sh flags) pillsandbox # pill playground (without the flags: the pre-26 look); bash or zsh: fish doesn't split `$(…)`
 bash app/sdk-stamp.sh check <binary>              # minimum 14.4 and SDK ≥ 26 in the binary, or exit 1 (make-app, the demo and the film scripts run it)
 app/.build/debug/pillsandbox --film <dir> --edge right --sequence idle,armed,listening,done,idle   # filmstrip PNGs (step@secs; --demo dictation|screen composes README frames)
 app/.build/debug/pillsandbox --film <dir> [--start-delay s] [--start-block s] --sequence peek,press:center,move:240:80@1,release   # a real drag (lose-mouseup = a lost mouse-up); app-like start timing

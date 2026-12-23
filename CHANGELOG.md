@@ -5,6 +5,7 @@
 ### Changed
 
 - Windows and controls use the current macOS look on macOS 26 and 27.
+- Webhooks and AI servers on https at an IP address, localhost or a .local name need TLS 1.2 or newer. Others already did.
 
 ### Fixed
 
