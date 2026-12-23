@@ -177,7 +177,7 @@ import Testing
         #expect(obstacle(.summarize, nil, pick: .codex) == nil)     // still looking
         #expect(obstacle(.summarize, works, key: false) == nil)
         for (error, pick, text) in [
-            (ProviderError.noProvider, .openRouter, "OpenRouter has no API key. Add it in Settings → Accounts."),
+            (ProviderError.noProvider, .openRouter, "OpenRouter has no API key. Add it in Settings → AI and Keys."),
             (.noProvider, nil, "No AI is set up."),
             (.notSignedIn(tool: "Codex"), .codex, "Codex is not signed in. Open a terminal, run `codex login`, and sign in."),
             (.from(provider: .claudeCode, reason: "Did not answer", url: URL(fileURLWithPath: "/")), .claudeCode, "Claude Code did not answer."),

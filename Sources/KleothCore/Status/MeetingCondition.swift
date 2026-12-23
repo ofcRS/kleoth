@@ -10,12 +10,7 @@ extension MeetingRetry {
     /// Automatic can be another one than the one that failed.
     public func sends(summaryAI: AIInUse, localServer: URL) -> String? {
         let sound = self == .transcribeInCloud ? SettingsText.tryAgainCloud : nil
-        var receiver = summaryAI.name
-        switch summaryAI {
-        case .named(.appleOnDevice): receiver = nil
-        case .named(.localServer) where Self.isThisMac(localServer): receiver = nil
-        default: break
-        }
+        let receiver = summaryAI.isOnThisMac(localServer: localServer) ? nil : summaryAI.name
         let parts = [sound, receiver.map { "The transcript goes to \($0)." }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -32,13 +27,6 @@ extension MeetingRetry {
             guard error == .noProvider else { return error.localizedDescription }
             return pick == .openRouter ? SettingsText.openRouterKeyMissing : SettingsText.noAISetUp
         }
-    }
-
-    private static func isThisMac(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        if ["localhost", "::1", "[::1]"].contains(host) { return true }
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 }
 

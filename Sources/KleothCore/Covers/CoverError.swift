@@ -38,7 +38,7 @@ public enum CoverError: Error, LocalizedError, Equatable, Sendable {
         case .refused:
             return "The image model refused this scene — try New Cover"
         case let .dataPolicy(model):
-            return "OpenRouter's data policy on this account allows no endpoint for \(model) — pick another image model in Settings → Meetings"
+            return "OpenRouter's data policy on this account allows no endpoint for \(model) — pick another image model in Settings → Summaries"
         }
     }
 }

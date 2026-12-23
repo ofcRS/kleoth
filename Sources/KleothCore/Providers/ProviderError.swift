@@ -23,7 +23,7 @@ extension ProviderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noProvider:
-            return "No AI provider available — open Settings → Accounts."
+            return "No AI provider available — open Settings → AI and Keys."
         case let .notInstalled(tool):
             return "\(tool) is not installed."
         case let .notSignedIn(tool):

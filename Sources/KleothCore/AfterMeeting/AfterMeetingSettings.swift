@@ -272,7 +272,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
     /// path); nil when it can be tried.
     public var notesFolderProblem: String? {
         let typed = notesFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return "No notes folder is set: choose one in Settings → After a Meeting." }
+        guard !typed.isEmpty else { return "No notes folder is set: choose one in Settings → Automations." }
         guard notesFolderURL != nil else { return "The notes folder must be a full path (\(typed))." }
         return nil
     }

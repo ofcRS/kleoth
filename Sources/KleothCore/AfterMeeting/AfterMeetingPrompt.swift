@@ -116,7 +116,7 @@ public enum AfterMeetingPrompt {
     public struct PromptTooLong: Error, Equatable, CustomStringConvertible {
         public let budget: Int
         public var description: String {
-            "Your prompt is too long for this AI provider (the whole request may be about \(budget.formatted()) characters): shorten it in Settings → After a Meeting."
+            "Your prompt is too long for this AI provider (the whole request may be about \(budget.formatted()) characters): shorten it in Settings → Automations."
         }
     }
 

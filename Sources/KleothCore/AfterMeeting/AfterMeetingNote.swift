@@ -156,7 +156,7 @@ public enum AfterMeetingNote {
     ) -> Result {
         if let problem = settings.notesFolderProblem { return Result(outcome: .permanent(problem)) }
         guard let folder = settings.notesFolderURL else {
-            return Result(outcome: .permanent("No notes folder is set: choose one in Settings → After a Meeting."))
+            return Result(outcome: .permanent("No notes folder is set: choose one in Settings → Automations."))
         }
         switch folderState(folder) {
         case .missing:

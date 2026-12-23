@@ -207,8 +207,8 @@ public struct LiveCheckSettings: Sendable, Equatable {
     /// What is missing before a press can reach T3, in the words the card and
     /// Settings show; nil when host and project are set and valid.
     public var configurationProblem: String? {
-        if host.isEmpty { return "Set the SSH host in Settings → Meetings → Check that." }
-        if project.isEmpty { return "Set the T3 project in Settings → Meetings → Check that." }
+        if host.isEmpty { return "Set the SSH host in Settings → Meetings → Agent." }
+        if project.isEmpty { return "Set the T3 project in Settings → Meetings → Agent." }
         if provider.isEmpty != model.isEmpty {
             return "Set both the T3 provider and the model, or leave both empty for the project's default."
         }

@@ -101,6 +101,10 @@ import Testing
             "No command is set: choose one in Settings → After a Meeting.",
             "The command must be a full path (bin/invented-hook).",
             "Kleoth has no access to Reminders: allow it in System Settings → Privacy & Security → Reminders.",
+            // With the page's name now.
+            "No notes folder is set: choose one in Settings → Automations.",
+            "No webhook URL is set: enter one in Settings → Automations.",
+            "No command is set: choose one in Settings → Automations.",
         ]
         for line in setupLines {
             #expect(AfterMeetingSetup.isSetupFailure(line), "\(line)")
@@ -114,6 +118,14 @@ import Testing
             #expect(!AfterMeetingSetup.isSetupFailure(line), "\(line)")
         }
         #expect(!AfterMeetingSetup.isSetupFailure(nil))
+    }
+
+    @Test func aMissingValueNamesThePageThatHasIt() {
+        #expect(AfterMeetingSettings().notesFolderProblem == "No notes folder is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingWebhook.problem(with: "") == "No webhook URL is set: enter one in Settings → Automations.")
+        #expect(AfterMeetingCommand.problem(path: " ") == "No command is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingCommand.problem(with: nil) == "No command is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingPrompt.PromptTooLong(budget: 10).description.hasSuffix("shorten it in Settings → Automations."))
     }
 
     @Test func anOldNotSetFailureIsNoFailureAndNeverRan() {

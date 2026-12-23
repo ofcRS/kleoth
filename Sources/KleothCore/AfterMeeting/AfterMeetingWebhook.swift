@@ -17,7 +17,7 @@ public enum AfterMeetingWebhook {
     /// `http://` to this Mac (`localhost`, `127.0.0.1`, `[::1]`).
     public static func problem(with text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "No webhook URL is set: enter one in Settings → After a Meeting." }
+        guard !trimmed.isEmpty else { return "No webhook URL is set: enter one in Settings → Automations." }
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
               let host = url.host, !host.isEmpty else {
             return "The webhook URL isn't a URL."

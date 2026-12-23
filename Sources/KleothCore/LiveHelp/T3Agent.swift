@@ -219,7 +219,7 @@ public enum T3Failure: Error, Equatable, Sendable, CustomStringConvertible {
         case let .refused(detail):
             if detail.contains("no default model") {
                 // t3: "Pass modelSelection: the project has no default model. …"
-                return "This T3 project has no default model: set the T3 provider and model in Settings → Meetings → Check that."
+                return "This T3 project has no default model: set the T3 provider and model with Edit… at your agent, in Settings → Meetings or Automations."
             }
             return detail.isEmpty ? "t3 refused the request." : detail
         case let .runFailed(detail):

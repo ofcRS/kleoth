@@ -148,7 +148,7 @@ import Testing
         #expect(CoverError.sceneUnreadable("x").localizedDescription == "The scene came back unreadable")
         #expect(CoverError.refused("moderation").localizedDescription == "The image model refused this scene — try New Cover")
         #expect(CoverError.dataPolicy(model: "m").localizedDescription
-            == "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Meetings")
+            == "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Summaries")
         #expect(CoverError.noSummary.localizedDescription == "Needs a summary")
         #expect(CoverError.noImage.localizedDescription == "The image model returned no image")
         #expect(CoverError.http(status: 503, body: "x").localizedDescription == "HTTP 503")

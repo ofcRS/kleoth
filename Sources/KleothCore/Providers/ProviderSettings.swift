@@ -98,3 +98,14 @@ public struct ProviderSettings: Sendable, Equatable {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+extension URL {
+    /// Its host is this Mac. A server here can still pass the text on (a cloud
+    /// model of Ollama's), which Kleoth can't see.
+    var isThisMac: Bool {
+        guard let host = host?.lowercased() else { return false }
+        if ["localhost", "::1", "[::1]"].contains(host) { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
+    }
+}

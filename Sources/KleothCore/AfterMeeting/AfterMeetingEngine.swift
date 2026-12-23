@@ -238,7 +238,7 @@ public struct AfterMeetingEngine: Sendable {
                                                   deliveryId: entry.deliveryId ?? UUID().uuidString.lowercased(),
                                                   transport: transport, now: now())
         case .prompt:
-            guard let promptBackend else { return .permanent("No AI provider available — open Settings → Accounts.") }
+            guard let promptBackend else { return .permanent("No AI provider available — open Settings → AI and Keys.") }
             let backend: AfterMeetingPromptBackend
             do {
                 backend = try await promptBackend()

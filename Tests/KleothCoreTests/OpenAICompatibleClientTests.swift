@@ -125,6 +125,6 @@ import Foundation
         #expect(ProviderError.unreachable(url: URL(string: "http://localhost:11434/v1")!).errorDescription
                 == "No server at http://localhost:11434 — is Ollama running?")
         #expect(ProviderError.noProvider.errorDescription
-                == "No AI provider available — open Settings → Accounts.")
+                == "No AI provider available — open Settings → AI and Keys.")
     }
 }

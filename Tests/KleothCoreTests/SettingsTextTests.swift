@@ -9,6 +9,13 @@ import Testing
         .unnamed, .notSetUp, .named(.openRouter), .named(.localServer), .named(.claudeCode), .named(.codex),
     ]
 
+    /// Codex can't clean up a dictation, Apple's can't write a summary.
+    static let dictationAIs: [AIInUse] = [
+        .unnamed, .notSetUp, .named(.openRouter), .named(.localServer), .named(.claudeCode), .named(.appleOnDevice),
+    ]
+    static let here = URL(string: "http://localhost:11434/v1")!
+    static let there = URL(string: "http://devbox.example.test:11434/v1")!
+
     func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
     /// Every text that sends nothing. A text missing here is a text without a test.
@@ -23,7 +30,9 @@ import Testing
          SettingsText.keys, SettingsText.usage, SettingsText.usageWithoutKey, SettingsText.outputFolder,
          SettingsText.microphone, SettingsText.updates, SettingsText.screenRecording, SettingsText.screenRecordingNotAllowed,
          SettingsText.temporaryCopy, SettingsText.noTool, SettingsText.askInNewSession, SettingsText.pasteJSON,
-         SettingsText.noMeetings]
+         SettingsText.noMeetings, SettingsText.userName, SettingsText.offerCalls, SettingsText.modelNotDownloaded,
+         SettingsText.elevenLabsKey, SettingsText.automations, SettingsText.command, SettingsText.microphoneAccess,
+         SettingsText.callAudio, SettingsText.callAudioState, SettingsText.remindersAccess]
             + CoverEngine.allCases.map(SettingsText.coverEngine)
     }
 
@@ -48,7 +57,7 @@ import Testing
     // MARK: - Who gets it
 
     static let receivers = ["ElevenLabs", "OpenRouter", "Claude Code", "Codex", "local server", "Apple's on-device AI",
-                            "your AI", "your agent", "your URL", "iCloud"]
+                            "your AI", "their own AI", "your agent", "T3 Code agent", "your URL", "iCloud"]
 
     /// What a text must call `ai`; nil when there is none to name.
     static func receiver(_ ai: AIInUse) -> String? {
@@ -80,6 +89,14 @@ import Testing
             (SettingsText.backgroundTranscription, ["ElevenLabs"]),
             (SettingsText.welcome, ["your AI"]),
             (SettingsText.tryAgainCloud, ["ElevenLabs"]),
+            (SettingsText.dictationTurnOn, ["ElevenLabs"]),
+            (SettingsText.aiApps, ["their own AI"]),
+            (SettingsText.agent, ["T3 Code agent"]),
+            (SettingsText.note, []),
+            // Named beside the switches it turns on, whose lines name who gets what.
+            (SettingsText.checkThatTurnOn, []),
+            // The field's own label names OpenRouter; these are what Automatic tries before it.
+            (SettingsText.openRouterKey, ["local server", "Claude Code", "Codex"]),
         ]
         let spellings: [[AIInUse]] = [[]] + summaryAIs.map { [$0] } + [
             [.named(.openRouter), .named(.appleOnDevice)], [.named(.claudeCode), .named(.openRouter)],
@@ -92,6 +109,20 @@ import Testing
             rows.append((SettingsText.prepareAtStart(contextFile: on), ["your agent"]))
             rows.append((SettingsText.reminders(everyone: on), ["iCloud"]))
             rows.append((SettingsText.webhook(transcript: on), ["your URL"]))
+            for (background, contextFile) in [(false, false), (false, true), (true, false), (true, true)] {
+                rows.append((SettingsText.checkThat(on: on, background: background, contextFile: contextFile),
+                             ["ElevenLabs", "your agent"]))
+            }
+        }
+        for ai in dictationAIs {
+            let one = Set([receiver(ai)].compactMap { $0 })
+            for server in [here, there] {
+                rows.append((SettingsText.dictation(ai: ai, localServer: server),
+                             ai.isOnThisMac(localServer: server) ? ["ElevenLabs"] : one.union(["ElevenLabs"])))
+            }
+        }
+        for ai in [AIInUse.unnamed, .named(.openRouter), .named(.claudeCode)] {
+            rows.append((SettingsText.textAround(ai: ai), Set([receiver(ai)].compactMap { $0 })))
         }
         for ai in summaryAIs {
             let one = Set([receiver(ai)].compactMap { $0 })
@@ -99,6 +130,14 @@ import Testing
             rows.append((SettingsText.coverRating(summaryAI: ai), one))
             rows.append((SettingsText.calendarCard(summaryAI: ai), one))
             rows.append((SettingsText.welcomeCalendar(summaryAI: ai), one))
+            rows.append((SettingsText.calendar(summaryAI: ai), one))
+            rows.append((SettingsText.prompt(summaryAI: ai), one))
+            // "to your AI, once one is set up"
+            rows.append((SettingsText.personalContext(summaryAI: ai), ai == .notSetUp ? ["your AI"] : one))
+            for server in [here, there] {
+                rows.append((SettingsText.transcribeEveryMeeting(summaryAI: ai, localServer: server),
+                             ai.isOnThisMac(localServer: server) ? [] : one))
+            }
             for engine in CoverEngine.allCases {
                 rows.append((SettingsText.covers(engine: engine, summaryAI: ai),
                              ai == .notSetUp ? [] : one.union([receiver(engine)])))
@@ -119,18 +158,18 @@ import Testing
             SettingsText.welcomeAI(summary: summary, dictation: dictation, readsField: readsField)
         }
         #expect(line(.named(.codex), .notSetUp)
-            == "The transcript goes to Codex for the summary. Dictation cleanup has no AI yet: see Settings → Accounts.")
+            == "The transcript goes to Codex for the summary. Dictation cleanup has no AI yet: see Settings → AI and Keys.")
         #expect(line(.named(.codex), .named(.openRouter))
-            == "The transcript goes to Codex for the summary, your dictated words and the text around the cursor to OpenRouter for cleanup. Change it in Settings → Accounts.")
+            == "The transcript goes to Codex for the summary, your dictated words and the nearby text to OpenRouter for cleanup. Change it in Settings → AI and Keys.")
         #expect(line(.named(.claudeCode), .named(.claudeCode))
-            == "Claude Code gets the transcript for the summary, and your dictated words and the text around the cursor for cleanup. Change it in Settings → Accounts.")
+            == "Claude Code gets the transcript for the summary, and your dictated words and the nearby text for cleanup. Change it in Settings → AI and Keys.")
         #expect(line(.named(.claudeCode), .named(.claudeCode), readsField: false)
-            == "Claude Code gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → Accounts.")
+            == "Claude Code gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → AI and Keys.")
         // These never get the text around the cursor.
         #expect(line(.notSetUp, .named(.appleOnDevice))
-            == "Apple's on-device AI gets your dictated words for cleanup. Summaries have no AI yet: see Settings → Accounts.")
+            == "Apple's on-device AI gets your dictated words for cleanup. Summaries have no AI yet: see Settings → AI and Keys.")
         #expect(line(.named(.localServer), .named(.localServer))
-            == "Your local server gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → Accounts.")
+            == "Your local server gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → AI and Keys.")
         #expect(line(.notSetUp, .notSetUp).contains("need an AI"))
         for summary in [AIInUse.unnamed, .notSetUp, .named(.localServer)] {
             for dictation in [AIInUse.unnamed, .notSetUp, .named(.openRouter)] {
@@ -167,6 +206,85 @@ import Testing
             == "Sends the meeting's details, people, summary and tasks to your URL.")
         #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks"))
         #expect(SettingsText.reminders(everyone: false).contains("your tasks and those without an owner"))
+    }
+
+    @Test func staysOnThisMacOnlyWhenItDoes() {
+        let (here, there) = (Self.here, Self.there)
+        #expect(SettingsText.dictation(ai: .named(.localServer), localServer: here).contains("The text stays on this Mac."))
+        #expect(SettingsText.dictation(ai: .named(.localServer), localServer: there).contains("the text to your local server"))
+        #expect(SettingsText.dictation(ai: .named(.appleOnDevice), localServer: there).contains("stays on this Mac"))
+        #expect(!SettingsText.transcribeEveryMeeting(summaryAI: .named(.localServer), localServer: there).contains("the summary too"))
+        #expect(SettingsText.transcribeEveryMeeting(summaryAI: .named(.localServer), localServer: here)
+            == "On this Mac, and the summary too.")
+        #expect(SettingsText.dictation(ai: .notSetUp, localServer: here).hasSuffix("No AI is set up, so the text is pasted as heard."))
+        for ai in Self.summaryAIs where ai != .named(.localServer) { #expect(!ai.isOnThisMac(localServer: here), "\(ai)") }
+    }
+
+    @Test func checkThatOffSaysEverythingTurningItOnSends() {
+        #expect(LiveCheckSettings.turnedOnValues[LiveCheckSettings.Key.prepare] == "true")
+        #expect(LiveCheckSettings.turnedOnValues[LiveCheckSettings.Key.backgroundTranscription] == "true")
+        let off = SettingsText.checkThat(on: false, background: false, contextFile: true)
+        for fact in ["At each start your agent gets", "title", "people", "notes", "context file", "on a press the words",
+                     "ElevenLabs gets the whole call's sound", "Read-only is a request, not a lock."] {
+            #expect(off.contains(fact), "\(fact)")
+        }
+        #expect(!SettingsText.checkThat(on: false, background: false, contextFile: false).contains("context file"))
+    }
+
+    @Test func checkThatOnFollowsTheBackgroundSwitch() {
+        let press = SettingsText.checkThat(on: true, background: false, contextFile: true)
+        #expect(press.hasPrefix("A press sends the last minutes of sound to ElevenLabs, and the words, invite and context file to your agent."))
+        let whole = SettingsText.checkThat(on: true, background: true, contextFile: true)
+        #expect(whole.hasPrefix("The whole call's sound goes to ElevenLabs. A press sends the words, invite and context file to your agent."))
+        for background in [false, true] {
+            let text = SettingsText.checkThat(on: true, background: background, contextFile: false)
+            #expect(text.contains("the words and invite to your agent"), "\(text)")
+        }
+    }
+
+    @Test func theOpenRouterLineSaysWhatAutomaticDoes() {
+        let found: ProviderSnapshot = [.codex: .available(detail: ""), .openRouter: .available(detail: "")]
+        #expect(ProviderResolver.resolve(task: .dictation, pick: nil, snapshot: found) == .provider(.openRouter, fellThroughFrom: nil))
+        #expect(ProviderResolver.resolve(task: .summary, pick: nil, snapshot: found) == .provider(.codex, fellThroughFrom: nil))
+        #expect(SettingsText.openRouterKey.contains("Automatic uses it when it finds no local server or Claude Code, and for summaries no Codex."))
+    }
+
+    @Test func theCursorTextIsClaimedOnlyForAnAIThatGetsIt() {
+        #expect(SettingsText.textAround(ai: .named(.claudeCode)).hasPrefix("Sends your selection and nearby text to Claude Code."))
+        #expect(SettingsText.textAround(ai: .named(.localServer)).hasPrefix("Your local server gets only your words."))
+        #expect(!SettingsText.textAround(ai: .notSetUp).contains("Sends"))
+        for ai in Self.dictationAIs { #expect(words(SettingsText.textAround(ai: ai)) <= 30, "\(ai)") }
+    }
+
+    /// Every caption a page can show at once, with everything on.
+    @Test func aPageHasAtMost120CaptionWords() {
+        let local = AIInUse.named(.localServer), there = Self.there
+        let pages: [String: [String]] = [
+            "General": [SettingsText.userName, SettingsText.microphone, SettingsText.outputFolder, SettingsText.updates],
+            "Meetings": [SettingsText.offerCalls, SettingsText.calendar(summaryAI: local),
+                         SettingsText.checkThat(on: true, background: true, contextFile: true),
+                         SettingsText.prepareAtStart(contextFile: true), SettingsText.backgroundTranscription,
+                         SettingsText.transcribeEveryMeeting(summaryAI: local, localServer: there), SettingsText.language,
+                         SettingsText.modelNotDownloaded],
+            "Summaries": [SettingsText.summaryModel(local), SettingsText.personalContext(summaryAI: local),
+                          SettingsText.peopleFiles, SettingsText.covers(engine: .openRouter, summaryAI: local),
+                          SettingsText.coverEngine(.openRouter), SettingsText.randomLook],
+            "Dictation": [SettingsText.dictation(ai: local, localServer: there), SettingsText.accessibility,
+                          SettingsText.shortcutSilent, SettingsText.fnKey, SettingsText.shortDictations,
+                          SettingsText.textAround(ai: local)],
+            "AI and Keys": [SettingsText.elevenLabsKey, SettingsText.openRouterKey, SettingsText.keys, SettingsText.aiApps,
+                            SettingsText.usage],
+            "Automations": [SettingsText.automations, SettingsText.note, SettingsText.reminders(everyone: false),
+                            SettingsText.prompt(summaryAI: local), SettingsText.agent, SettingsText.webhook(transcript: true),
+                            SettingsText.command],
+            "Permissions": [SettingsText.microphoneAccess, SettingsText.callAudio, SettingsText.callAudioState,
+                            SettingsText.accessibility, SettingsText.shortcutSilent, SettingsText.screenRecording,
+                            SettingsText.calendar(summaryAI: local), SettingsText.remindersAccess],
+        ]
+        for (page, texts) in pages {
+            let count = texts.reduce(0) { $0 + words($1) }
+            #expect(count <= 120, "\(page): \(count)")
+        }
     }
 
     @Test func removingSaysHowManyMeetings() {
