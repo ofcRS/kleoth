@@ -1,0 +1,202 @@
+import Foundation
+
+/// Settings → Overview (design `docs/plans/2026-12-23-redesign.md` §4.9): what
+/// happens after each meeting, what the user can start and what macOS allows,
+/// a row each with its state and where its control is. Pure: the app gathers
+/// the facts, this decides the words.
+public enum SettingsOverview {
+    public enum Group: String, CaseIterable, Sendable {
+        case afterMeeting = "What Kleoth does after each meeting"
+        case onRequest = "What you can start"
+        case macOS = "What macOS allows"
+    }
+
+    public struct Row: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var group: Group
+        public var title: String
+        /// What it does, or what it covers.
+        public var line: String?
+        /// Off, ready, or what it needs; nil while still being looked up.
+        public var state: FeatureReadiness?
+        /// A word more beside the state ("When you ask", "2 on").
+        public var detail: String?
+        public var page: SettingsPage
+        /// The section on `page` its button goes to; nil = the page itself.
+        public var anchor: SettingsAnchor?
+    }
+
+    /// What the rows are decided from.
+    public struct Facts: Sendable {
+        /// The speech model for transcripts on this Mac.
+        public var modelDownloaded: Bool
+        /// Finished recordings are transcribed without asking.
+        public var autoTranscribe: Bool
+        public var hasElevenLabsKey: Bool
+        /// The AI that writes summaries, or why there is none; nil while it is looked up.
+        public var summaries: Result<AIProvider, ProviderError>?
+        /// nil = covers are off.
+        public var coverEngine: CoverEngine?
+        public var coversAutomatic: Bool
+        public var afterMeeting: AfterMeetingSetup
+        public var dictation: FeatureReadiness
+        public var liveCheck: FeatureReadiness
+        public var connectedApps: [AIApp]
+        /// A permission that is left out counts as `.unknown`.
+        public var permissions: [Permission: Permission.State]
+
+        public init(modelDownloaded: Bool, autoTranscribe: Bool, hasElevenLabsKey: Bool,
+                    summaries: Result<AIProvider, ProviderError>?, coverEngine: CoverEngine?, coversAutomatic: Bool,
+                    afterMeeting: AfterMeetingSetup, dictation: FeatureReadiness, liveCheck: FeatureReadiness,
+                    connectedApps: [AIApp], permissions: [Permission: Permission.State]) {
+            self.modelDownloaded = modelDownloaded
+            self.autoTranscribe = autoTranscribe
+            self.hasElevenLabsKey = hasElevenLabsKey
+            self.summaries = summaries
+            self.coverEngine = coverEngine
+            self.coversAutomatic = coversAutomatic
+            self.afterMeeting = afterMeeting
+            self.dictation = dictation
+            self.liveCheck = liveCheck
+            self.connectedApps = connectedApps
+            self.permissions = permissions
+        }
+    }
+
+    public static func rows(_ facts: Facts) -> [Row] {
+        [transcript(facts), summary(facts), cover(facts)] + automations(facts.afterMeeting)
+            + onRequest(facts) + permissions(facts)
+    }
+
+    // MARK: - After each meeting
+
+    private static func transcript(_ facts: Facts) -> Row {
+        Row(id: "transcript", group: .afterMeeting, title: "Transcript", line: "Written on this Mac.",
+            state: facts.modelDownloaded ? .ready : .needs("Not downloaded yet"),
+            detail: facts.modelDownloaded && !facts.autoTranscribe ? whenYouAsk : nil,
+            page: .meetings, anchor: .transcription)
+    }
+
+    private static func summary(_ facts: Facts) -> Row {
+        var row = Row(id: "summary", group: .afterMeeting, title: "Summary and tasks", line: nil,
+                      state: nil, detail: nil, page: .summaries, anchor: nil)
+        if let writer = writer(facts, orWhatIsMissingIn: &row) {
+            row.state = .ready
+            row.line = "Written by \(name(writer)). The transcript goes to it."
+        }
+        return row
+    }
+
+    private static func cover(_ facts: Facts) -> Row {
+        var row = Row(id: "cover", group: .afterMeeting, title: "Cover", line: SettingsText.coversOff,
+                      state: .off, detail: nil, page: .summaries, anchor: .covers)
+        guard let engine = facts.coverEngine else { return row }
+        if let writer = writer(facts, orWhatIsMissingIn: &row) {
+            // An engine's raw value is its AI's.
+            let drawer = AIProvider(rawValue: engine.rawValue).map(name) ?? engine.displayName
+            row.state = .ready
+            row.line = "Drawn by \(drawer), from a scene \(name(writer)) writes."
+            row.detail = facts.coversAutomatic ? nil : whenYouAsk
+        }
+        return row
+    }
+
+    /// The AI that writes summaries and covers' scenes. Without one, `row`
+    /// says so and its button goes to where one is set up.
+    private static func writer(_ facts: Facts, orWhatIsMissingIn row: inout Row) -> AIProvider? {
+        switch facts.summaries {
+        case .success(let provider)?:
+            return provider
+        case .failure(let error)?:
+            row.state = .needs(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)
+        case nil:
+            row.state = nil
+            row.detail = "Looking for an AI provider…"
+        }
+        row.page = .aiAndKeys
+        row.anchor = .provider
+        return nil
+    }
+
+    /// One row for those that run, and one for each that is on but lacks something.
+    private static func automations(_ setup: AfterMeetingSetup) -> [Row] {
+        let running = setup.readyActions
+        let named = running.isEmpty ? AfterMeetingAction.runOrder : running
+        let all = Row(id: "automations", group: .afterMeeting, title: "Automations", line: list(named.map(\.title)),
+                      state: running.isEmpty ? .off : .ready, detail: running.isEmpty ? nil : "\(running.count) on",
+                      page: .automations, anchor: nil)
+        return [all] + AfterMeetingAction.runOrder.compactMap { action in
+            guard case .needs(let what) = setup.readiness(action) else { return nil }
+            return Row(id: "automation.\(action.rawValue)", group: .afterMeeting, title: action.title, line: nil,
+                       state: .needs(what), detail: nil, page: .automations, anchor: .automation(action))
+        }
+    }
+
+    // MARK: - What you can start
+
+    private static func onRequest(_ facts: Facts) -> [Row] {
+        let apps = facts.connectedApps
+        return [
+            Row(id: "dictation", group: .onRequest, title: "Dictation",
+                line: "Hold fn and shift. The sound goes to ElevenLabs.",
+                state: facts.dictation, detail: nil, page: .dictation, anchor: nil),
+            Row(id: "liveCheck", group: .onRequest, title: "Check that",
+                line: "Asks your agent during a call. ElevenLabs gets the sound, your agent the words and the invite.",
+                state: facts.liveCheck, detail: nil, page: .meetings, anchor: .liveCheck),
+            Row(id: "cloudTranscription", group: .onRequest, title: "Cloud transcription",
+                line: "Sends a meeting's sound to ElevenLabs, when you ask.",
+                state: facts.hasElevenLabsKey ? .ready : .off,
+                detail: facts.hasElevenLabsKey ? nil : "Add an ElevenLabs key to use it",
+                page: .aiAndKeys, anchor: .keys),
+            Row(id: "aiApps", group: .onRequest, title: "Your AI apps", line: nil,
+                state: apps.isEmpty ? .off : .ready,
+                detail: apps.isEmpty ? "Not connected" : list(apps.map(\.title)),
+                page: .aiAndKeys, anchor: .aiApps),
+        ]
+    }
+
+    // MARK: - What macOS allows
+
+    /// A row for each permission that something turned on needs and doesn't
+    /// have; the others together in one row each. One macOS doesn't tell about
+    /// is in none: always so for call audio.
+    private static func permissions(_ facts: Facts) -> [Row] {
+        var missing: [Row] = []
+        var allowed: [Permission] = []
+        var notAllowed: [Permission] = []
+        for permission in Permission.allCases {
+            switch facts.permissions[permission] ?? .unknown {
+            case .unknown: continue
+            case .allowed: allowed.append(permission)
+            case .notAsked, .refused:
+                guard isNeeded(permission, facts) else { notAllowed.append(permission); continue }
+                missing.append(Row(id: "permission.\(permission.rawValue)", group: .macOS, title: permission.title, line: nil,
+                                   state: .needs("Not allowed"), detail: nil,
+                                   page: .permissions, anchor: .permission(permission)))
+            }
+        }
+        func together(_ id: String, _ title: String, _ permissions: [Permission], _ state: FeatureReadiness) -> [Row] {
+            guard !permissions.isEmpty else { return [] }
+            return [Row(id: id, group: .macOS, title: title, line: list(permissions.map(\.title)),
+                        state: state, detail: nil, page: .permissions, anchor: nil)]
+        }
+        return missing + together("allowed", "Allowed", allowed, .ready) + together("notAllowed", "Not allowed", notAllowed, .off)
+    }
+
+    private static func isNeeded(_ permission: Permission, _ facts: Facts) -> Bool {
+        switch permission {
+        case .microphone: true
+        case .accessibility: facts.dictation != .off
+        case .reminders: facts.afterMeeting.settings.isEnabled(.reminders)
+        case .callAudio, .screenRecording, .calendar: false
+        }
+    }
+
+    // MARK: - Words
+
+    private static let whenYouAsk = "When you ask"
+
+    private static func name(_ provider: AIProvider) -> String { AIInUse.named(provider).name ?? provider.displayName }
+
+    private static func list(_ titles: [String]) -> String { titles.joined(separator: ", ") }
+}
