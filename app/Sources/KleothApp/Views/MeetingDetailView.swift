@@ -272,16 +272,15 @@ struct MeetingDetailView: View {
                     KleothTierBadge(isSOTA: TranscriptTier.isSOTA(tier))
                 }
             }
-            if summary == nil, !saysNoAI {
+            // Not without a transcript: there is nothing to summarize yet, and
+            // the meeting offers its Transcribe buttons instead.
+            if summary == nil, transcript != nil, !saysNoAI {
                 KleothPill("No summary", systemImage: "doc.text", tint: KleothPalette.pendingTint)
-                // Transcribed but not summarized — never tried, or the last try
-                // failed (its card sits below). Without this the only retries
-                // are transcribing again with the other engine, summarize-latest
-                // (the newest meeting only) or the CLI. An untranscribed meeting
-                // offers its Transcribe buttons instead.
-                if transcript != nil {
-                    summarizeButton
-                }
+                // Never tried, or the last try failed (its card sits below).
+                // Without this the only retries are transcribing again with the
+                // other engine, summarize-latest (the newest meeting only) or
+                // the CLI.
+                summarizeButton
             }
             // The cover's control when there is no picture (the band has its
             // own menu): Draw Cover / No cover / Cover failed / a spinner.
@@ -306,9 +305,7 @@ struct MeetingDetailView: View {
     private var condition: MeetingCondition { controller.condition(of: meeting) }
 
     /// The AI that would write a summary now.
-    private var summaryAI: AIInUse {
-        AIInUse(controller.providerStatus?.summary, pick: controller.settings.effectiveProviderSettings.pick, for: .summary)
-    }
+    private var summaryAI: AIInUse { controller.aiInUse(.summary) }
 
     /// No summary because no AI is set up: said in one line, instead of the
     /// chip and a Summarize that can't run. Not while providers are looked up.

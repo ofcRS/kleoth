@@ -71,7 +71,7 @@ struct SettingsView: View {
     @State private var transcriptionLanguage: String = "auto"
 
     /// Whether a finished recording is transcribed automatically (opt-in; off
-    /// means recordings wait in the list as "Untranscribed").
+    /// means recordings wait in the list as "Not transcribed").
     @State private var autoTranscribe: Bool = false
 
     /// The microphone pick (a device UID; "" = Automatic) and the devices

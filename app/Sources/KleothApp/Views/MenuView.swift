@@ -113,7 +113,7 @@ struct MenuView: View {
 
     private var calendarSuggestion: some View {
         CalendarSuggestionCard(
-            summaryAI: AIInUse(controller.providerStatus?.summary, pick: controller.settings.effectiveProviderSettings.pick, for: .summary),
+            summaryAI: controller.aiInUse(.summary),
             notNow: { calendarSuggestionDismissed = true },
             enable: {
                 calendarSuggestionDismissed = true
@@ -603,7 +603,7 @@ struct MenuView: View {
             Button {
                 // Quitting kills any background transcription with it — warn
                 // first so a freshly-stopped meeting isn't silently abandoned
-                // (the audio stays on disk and resurfaces as "Untranscribed").
+                // (the audio stays on disk and resurfaces as "Not transcribed").
                 // A meeting or a screen recording in flight is the same kind
                 // of surprise: `applicationShouldTerminate` does stop and save
                 // what was captured (screen recording §2.7; a meeting's lanes
