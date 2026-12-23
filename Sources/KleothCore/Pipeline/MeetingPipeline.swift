@@ -59,7 +59,7 @@ public struct MeetingPipeline {
         var transcript = TranscriptNormalizer.normalize(raw, tier: metadata.transcriptTier)
 
         // 3. Apply an existing speaker map, if one was saved for this meeting.
-        let speakerMap = loadExistingSpeakerMap(in: dir)
+        let speakerMap = store.loadSpeakerMap(in: dir)
         if let speakerMap {
             transcript = SpeakerMapper.apply(speakerMap, to: transcript)
         }
@@ -108,11 +108,18 @@ public struct MeetingPipeline {
         onPhase?(.summarizing)
         do {
             let result = try await summarizer.summarize(transcript: transcript, metadata: metadata)
-            let summary = result.summary
+            var summary = result.summary
             cost.summaryUSD = result.costUSD
 
             var finalMetadata = metadata
             finalMetadata.cost = cost
+            // A title or names given while the model wrote (`kleoth rename`,
+            // another Mac) stay: the model's text knew the ones before.
+            if let title = try? store.loadMetadata(in: savedDir).title { finalMetadata.title = title }
+            if let names = store.loadSpeakerMap(in: savedDir), names.names != speakerMap?.names {
+                summary = SpeakerMapper.apply(names, toSummary: summary, previousTranscript: transcript)
+                transcript = SpeakerMapper.apply(names, to: transcript)
+            }
             // Adopt the model's title only when the current one is an auto-generated
             // placeholder — a calendar- or user-supplied title is always kept — and
             // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
@@ -132,7 +139,7 @@ public struct MeetingPipeline {
                 transcript: transcript,
                 summary: summary,
                 summaryMarkdown: markdown,
-                speakerMap: speakerMap,
+                speakerMap: nil,
                 metadata: finalMetadata
             )
             PersonalContext.recordSummary(personalContext, leftOut: contextLeftOut, metadata: finalMetadata, in: savedDir)
@@ -143,18 +150,5 @@ public struct MeetingPipeline {
             // is saved, and a run reported as failed would be paid for again.
             return (transcript, nil, savedDir, cost, MeetingProblem.reason(for: error))
         }
-    }
-
-    // MARK: - Helpers
-
-    /// Loads a `SpeakerMap` previously saved into this meeting's folder, if any,
-    /// so a `rename` done before (re-)processing carries real names through
-    /// summarization and rendering.
-    private func loadExistingSpeakerMap(in dir: URL) -> SpeakerMap? {
-        let url = dir.appendingPathComponent("speakers.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(SpeakerMap.self, from: data)
     }
 }

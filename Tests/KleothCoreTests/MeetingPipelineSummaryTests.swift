@@ -245,6 +245,53 @@ import Foundation
         #expect(!run.hasFile("status.json"))
     }
 
+    /// `kleoth rename`, or another Mac, while the model writes.
+    @Test func aTitleGivenMeanwhileStays() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            try MeetingStore(baseDir: baseDir).renameMeeting(in: dir, to: "Lens delivery")
+        }
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir, in: baseDir
+        )
+
+        #expect(run.meta.title == "Lens delivery")
+        #expect(run.meta.model == "m" && run.meta.cost?.summaryUSD == 0.25)
+        #expect(try String(contentsOf: dir.appendingPathComponent("summary.md"), encoding: .utf8).contains("Lens delivery"))
+    }
+
+    /// The names of the model's request are in its answer; the file has other ones by now.
+    @Test func speakerNamesGivenMeanwhileStay() async throws {
+        let answer = #"{"title":"","tldr":"A short hello before the demo.","overview":"","#
+            + #""action_items":[{"task":"Send the notice","owner":"Ines"}],"per_speaker_highlights":[{"speaker":"Ines","highlights":["Said hello"]}]}"#
+        for before in [SpeakerMap(names: ["speaker_0": "Ines"]), nil] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let speakers = dir.appendingPathComponent("speakers.json")
+            if let before { try JSONEncoder().encode(before).write(to: speakers) }
+            let now = try JSONEncoder().encode(SpeakerMap(names: ["speaker_0": "Wren"]))
+            let client = WatchingClient(answer: before == nil ? answer.replacingOccurrences(of: "Ines", with: "speaker_0") : answer) {
+                try now.write(to: speakers)
+            }
+
+            let run = try await Self.run(summarizer: Summarizer(client: client), meetingDir: dir, in: baseDir)
+
+            #expect(try Data(contentsOf: speakers) == now)
+            let saved = try #require(try MeetingStore(baseDir: baseDir).loadSummary(in: dir))
+            #expect(run.summary?.actionItems.first?.owner == "Wren")
+            #expect(saved.actionItems.map(\.owner) == ["Wren"] && saved.perSpeakerHighlights.map(\.speaker) == ["Wren"])
+            for file in ["transcript.md", "summary.md"] {
+                let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
+                #expect(text.contains("Wren") && !text.contains("Ines"))
+            }
+        }
+    }
+
     // MARK: - The model's title (2026-11-26)
 
     static func answering(_ answers: String...) -> Summarizer {
