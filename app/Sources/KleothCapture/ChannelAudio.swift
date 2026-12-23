@@ -16,10 +16,18 @@ import KleothCore
 /// reads in chunks.
 public enum ChannelAudio {
     /// Errors thrown while mixing or probing channel audio.
-    public enum AudioError: Error, Sendable {
+    public enum AudioError: Error, Sendable, LocalizedError {
         case missingSourceFile(URL)
         case formatUnavailable
         case bufferAllocationFailed
+
+        public var errorDescription: String? {
+            switch self {
+            case .missingSourceFile(let url): return "\(url.lastPathComponent) is missing."
+            case .formatUnavailable: return "The sound has a format Kleoth can't use."
+            case .bufferAllocationFailed: return "Not enough memory for the sound."
+            }
+        }
     }
 
     /// Mixes two sources down to a single peak-normalized mono AAC `.m4a`.

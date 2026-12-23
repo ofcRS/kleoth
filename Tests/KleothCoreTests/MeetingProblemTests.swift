@@ -33,4 +33,45 @@ import Testing
         #expect(SoundFinish(finishedLane: false, lanesLeft: false, hasTranscript: false) == .clearAudioFailure)
         #expect(SoundFinish(finishedLane: false, lanesLeft: false, hasTranscript: true) == .nothing)
     }
+
+    /// Every reason says what happened: never "The operation couldn't be completed. (Module.Type error 0.)".
+    @Test func anErrorReadsAsASentence() {
+        enum Plain: Error { case noFormat }
+        struct Described: Error, CustomStringConvertible { var description: String { "The file is locked" } }
+        let noCredit = #"{"detail":{"status":"quota_exceeded","message":"You have 0 credits remaining."}}"#
+        let cloud: [(any Error, String)] = [
+            (ScribeError.httpError(status: 401, body: ""), "Scribe answered HTTP 401 — check the ElevenLabs key in Settings."),
+            (ScribeError.httpError(status: 402, body: noCredit), "Scribe answered HTTP 402. You have 0 credits remaining."),
+            (ScribeError.httpError(status: 429, body: ""), "Scribe answered HTTP 429 (too many requests)."),
+            (ScribeError.httpError(status: 503, body: "<html>"), "Scribe answered HTTP 503."),
+            (ScribeError.invalidResponse, "Scribe's answer was not an HTTP response."),
+            (URLError(.notConnectedToInternet), "The Mac was offline."),
+            (URLError(.timedOut), "The connection to Scribe timed out."),
+            (KleothTimeoutError(seconds: 60), "Scribe didn't answer within 60 s."),
+            (DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad")), "Scribe's answer couldn't be read."),
+        ]
+        for (error, text) in cloud { #expect(MeetingProblem.reason(for: error, engine: .cloud) == text) }
+
+        let anywhere: [(any Error, String)] = [
+            (ScribeError.httpError(status: 503, body: ""), "Scribe answered HTTP 503."),
+            (ProviderError.timedOut, "The AI provider did not answer in time."),
+            (CancellationError(), "Stopped before it finished."),
+            (Described(), "The file is locked."),
+            (Plain.noFormat, "Unexpected error (noFormat)."),
+            (NSError(domain: "com.apple.coreaudio.avfaudio", code: -10868), "macOS error -10868 (com.apple.coreaudio.avfaudio)."),
+            (NSError(domain: "X", code: 1, userInfo: [NSLocalizedDescriptionKey: "The disk is full."]), "The disk is full."),
+        ]
+        for (error, text) in anywhere { #expect(MeetingProblem.reason(for: error) == text) }
+        // The model's download on this Mac is not Scribe.
+        #expect(!MeetingProblem.reason(for: URLError(.notConnectedToInternet), engine: .onDevice).contains("Scribe"))
+        #expect(!MeetingProblem.reason(for: URLError(.notConnectedToInternet), engine: .onDevice).contains("NSURLErrorDomain error"))
+    }
+
+    /// What reaches `status.json` keeps the hint about the key.
+    @Test func theScrubberLeavesTheReasonsReadable() {
+        for status in [401, 402, 429, 503] {
+            let reason = MeetingProblem.reason(for: ScribeError.httpError(status: status, body: ""), engine: .cloud)
+            #expect(AfterMeetingText.scrubbedLastLine(of: reason, limit: MeetingStatusStore.messageLimit) == reason)
+        }
+    }
 }

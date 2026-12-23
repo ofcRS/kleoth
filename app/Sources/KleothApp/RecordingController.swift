@@ -1005,7 +1005,7 @@ public final class RecordingController: ObservableObject {
             AfterMeetingController.shared?.summaryWritten(in: dir)
             statusMessage = "Summarized \"\(meta.title)\"."
         } catch {
-            report(.summaryFailed(error.localizedDescription), in: dir)
+            report(.summaryFailed(MeetingProblem.reason(for: error)), in: dir)
         }
         unmarkProcessing(dir)
     }
@@ -1368,9 +1368,10 @@ public final class RecordingController: ObservableObject {
             activeRecordingStartedAt = nil
             recordingSince = nil
             isRecording = false
-            statusMessage = "Could not start recording: \(error.localizedDescription)"
+            let reason = MeetingProblem.reason(for: error)
+            statusMessage = "Could not start recording: \(reason)"
             startFailure = statusMessage
-            return .failed(error.localizedDescription)
+            return .failed(reason)
         }
     }
 
@@ -1474,12 +1475,13 @@ public final class RecordingController: ObservableObject {
                 }
             }
         } catch {
-            report(.stopFailed(error.localizedDescription), in: dir)
+            let reason = MeetingProblem.reason(for: error)
+            report(.stopFailed(reason), in: dir)
             // The stop did not finish: the marker stays for the next launch.
             marker?.release()
             // Resurfaces the saved audio as an "Untranscribed" row.
             unmarkProcessing(dir)
-            notifyCapture(.stopFailed(message: error.localizedDescription, directory: dir))
+            notifyCapture(.stopFailed(message: reason, directory: dir))
             return statusMessage
         }
 
@@ -2219,7 +2221,7 @@ public final class RecordingController: ObservableObject {
     /// is gone, a local server that doesn't answer). `asked`: the user clicked
     /// Summarize on this meeting.
     private func noSummaryAI(_ error: any Error, asked: Bool) -> MeetingProblem {
-        .noSummaryAI(error as? ProviderError ?? .backend(error.localizedDescription),
+        .noSummaryAI(error as? ProviderError ?? .backend(MeetingProblem.reason(for: error)),
                      picked: settings.providerSettings.pick != nil, asked: asked)
     }
 
@@ -2426,7 +2428,7 @@ public final class RecordingController: ObservableObject {
             // A failed import leaves a folder with nothing in it, which no
             // list shows: the status line only.
             let isListed = hasListRow || existing != nil
-            report(.transcriptionFailed(error.localizedDescription, .onDevice, restored: false), in: isListed ? meetingDir : nil)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice, restored: false), in: isListed ? meetingDir : nil)
         }
     }
 
@@ -2552,7 +2554,7 @@ public final class RecordingController: ObservableObject {
                 archivedTier = metadata.transcriptTier ?? TranscriptTier.local
             } catch {
                 unmarkProcessing(dir)
-                report(.transcriptNotPutAway(error.localizedDescription, .cloud), in: dir)
+                report(.transcriptNotPutAway(MeetingProblem.reason(for: error), .cloud), in: dir)
                 return
             }
         }
@@ -2634,7 +2636,7 @@ public final class RecordingController: ObservableObject {
             }
             unmarkProcessing(dir)
             transcriptionProgress = nil
-            report(.transcriptionFailed(error.localizedDescription, .cloud, restored: restoredPrevious), in: dir)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error, engine: .cloud), .cloud, restored: restoredPrevious), in: dir)
         }
     }
 
@@ -2710,7 +2712,7 @@ public final class RecordingController: ObservableObject {
                 archivedTier = metadata.transcriptTier ?? TranscriptTier.local
             } catch {
                 unmarkProcessing(dir)
-                report(.transcriptNotPutAway(error.localizedDescription, .onDevice), in: dir)
+                report(.transcriptNotPutAway(MeetingProblem.reason(for: error), .onDevice), in: dir)
                 return
             }
         }
@@ -2807,7 +2809,7 @@ public final class RecordingController: ObservableObject {
                 restoredPrevious = (try? store.activateVariant(archivedTier, in: dir)) != nil
             }
             unmarkProcessing(dir)
-            report(.transcriptionFailed(error.localizedDescription, .onDevice, restored: restoredPrevious), in: dir)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice, restored: restoredPrevious), in: dir)
         }
     }
 
@@ -2825,7 +2827,7 @@ public final class RecordingController: ObservableObject {
             contentRevision &+= 1
             statusMessage = "Switched \"\(meeting.title)\" to the \(TranscriptTier.label(tier)) transcript."
         } catch {
-            report(.passing("Could not switch transcript: \(error.localizedDescription)"), in: dir)
+            report(.passing("Could not switch transcript: \(MeetingProblem.reason(for: error))"), in: dir)
         }
     }
 

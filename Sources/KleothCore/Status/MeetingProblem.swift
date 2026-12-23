@@ -56,6 +56,29 @@ public enum MeetingProblem: Sendable, Equatable {
     }
 }
 
+extension MeetingProblem {
+    /// `error` as one sentence for a meeting or the popover. `engine: .cloud`
+    /// for a cloud transcription, where a network error is ElevenLabs' own.
+    /// An error without words of its own gives its name or number, never
+    /// "The operation couldn't be completed. (KleothCore.ScribeError error 0.)".
+    public static func reason(for error: any Error, engine: MeetingEngine? = nil) -> String {
+        if error is ScribeError || (engine == .cloud && (error is URLError || error is KleothTimeoutError || error is DecodingError)) {
+            return DictationTranscription.summary(of: error, attempts: 1).detail
+        }
+        if error is CancellationError { return "Stopped before it finished." }
+        let text = error.localizedDescription
+        let bridged = error as NSError
+        // The system's stand-in names the domain; real words never do.
+        guard text.contains(bridged.domain) else { return text }
+        guard bridged.domain == String(reflecting: type(of: error)) else {
+            return "macOS error \(bridged.code) (\(bridged.domain))."
+        }
+        let words = String(describing: error)
+        guard words.contains(" ") else { return "Unexpected error (\(words))." }
+        return words.hasSuffix(".") ? words : words + "."
+    }
+}
+
 /// What a pass over a folder whose stop never finished means for its status.
 public enum SoundFinish: Sendable, Equatable {
     case stillUnfinished, transcriptLacksIt, clearAudioFailure, nothing
