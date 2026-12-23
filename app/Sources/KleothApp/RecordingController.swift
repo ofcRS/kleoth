@@ -2058,7 +2058,7 @@ public final class RecordingController: ObservableObject {
 
     /// Titles typed on pages that were left while the meeting was worked on, by
     /// standardized path.
-    private var waitingTitles: [String: String] = [:]
+    private(set) var waitingTitles: [String: String] = [:]
 
     /// For a title `renameMeeting` refused because of a running job. A refusal
     /// for another reason was said in the status line.
@@ -2187,6 +2187,13 @@ public final class RecordingController: ObservableObject {
         self.providerStatus = providerStatus
         objectWillChange.send()
     }
+
+    /// In place of the on-device engine, which does nothing in a demo launch.
+    var demoTranscriber: (any Transcriber)? {
+        get { DemoMode.isOn ? heldTranscriber : nil }
+        set { heldTranscriber = newValue }
+    }
+    private var heldTranscriber: (any Transcriber)?
 
     /// The states of a demo film's meetings (`work` and `messages` by standardized path).
     func showInDemo(
@@ -2714,7 +2721,7 @@ public final class RecordingController: ObservableObject {
         let mic = dir.appendingPathComponent("mic.m4a")
         let system = dir.appendingPathComponent("system.m4a")
         let channelFiles = [mic, system].filter { fm.fileExists(atPath: $0.path) }
-        let transcriber: any Transcriber = LocalTranscriber(
+        let transcriber: any Transcriber = demoTranscriber ?? LocalTranscriber(
             channelFiles: channelFiles,
             language: Self.normalizedTranscriptionLanguage(settings.transcriptionLanguage),
             // Real pauses, so the transcript splits into turns; never `.segments`

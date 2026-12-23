@@ -129,6 +129,29 @@ extension DemoDirector {
         check(meeting(harbour).title == "Harbour call two" && field()?.string == "Refused", "a title is refused while a job runs, and what was typed stays")
         await window.press(.escape)
         recording.showInDemo(providerStatus: codex)
+        await hold(0.6)
+
+        // MARK: A title and a job
+
+        let engine = HeldTranscriber(), harbourPath = directory(harbour).standardizedFileURL.path
+        recording.demoTranscriber = engine
+        func saved() -> String? { try? MeetingStore(baseDir: directory(harbour)).loadMetadata(in: directory(harbour)).title }
+        guard await edit("Harbour call three", "Harbour call two") != nil else { return }
+        check(saved() == "Harbour call two", "a title being typed is not saved yet")
+        await recording.transcribeOnDevice(meeting(harbour))
+        check(saved() == "Harbour call three" && recording.isProcessingMeeting(directory(harbour)), "a job that starts saves it first")
+        await soon("the job runs") { engine.state == .running }
+        guard let refused = field() else { return failures.append("the title's field is gone") }
+        refused.insertText("Harbour call four", replacementRange: NSRange(location: 0, length: (refused.string as NSString).length))
+        await window.press(.enter)
+        check(saved() == "Harbour call three" && field()?.string == "Harbour call four", "a title is refused while the job runs")
+        choose(cover)
+        await soon("and kept when the page is left") { recording.waitingTitles[harbourPath] == "Harbour call four" }
+        check(saved() == "Harbour call three" && engine.state == .running, "not written while the job runs")
+        engine.state = .stopped
+        await soon("and written when the job ends") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
+        recording.demoTranscriber = nil
+        recording.showInDemo(providerStatus: codex)
 
         // MARK: Ticks
 
@@ -160,6 +183,27 @@ extension DemoDirector {
         guard await open(101) != nil, await window.click(on: "Order new filters") else { return failures.append("no page with unreadable ticks") }
         await hold(0.5)
         check(bytes != nil && (try? Data(contentsOf: damaged)) == bytes, "ticks that can't be read are not written over")
+
+        // MARK: A time far down, while the page is still drawn
+
+        choose(hour)
+        var early: MeetingPageModel?
+        for _ in 0..<600 where early == nil {
+            await hold(0.01)
+            if let page = MeetingPageModel.demoShown, page.content.metadata?.title == meetings[hour]!.title, page.canPlay,
+               page.transcript?.value != nil { early = page }
+        }
+        guard let early, let turns = early.transcript?.value?.utterances else { return failures.append("no hour to click in") }
+        early.play(from: 3_000)
+        let turn = early.player.playing.index ?? 0, needed = TranscriptBlocks(turns: turns.count).needed(toShow: turn)
+        check(early.player.isPlaying && turn > 600, "a click on a time far down plays at once")
+        check(early.drawing.blocks < needed && offset() < 100, "before its turn is drawn (\(early.drawing.blocks) of \(needed) blocks)")
+        // Silent, so that the turn after it doesn't bring the page there.
+        early.togglePlaying()
+        await soon("the page goes there when it is", within: 40) { early.drawing.blocks >= needed && offset() > 1_000 }
+        await hold(0.5)
+        let there = await window.shows("Point \(turn + 1):")
+        check(there, "to the turn that was clicked")
 
         // MARK: Reloading while reading
 
@@ -193,7 +237,7 @@ extension DemoDirector {
             await hold(1.5)
             let last = MeetingPageModel.demoShown, words = window.lines().map(\.text).joined(separator: " ")
             check(last?.transcript?.value?.utterances.count == 7 && last?.content.metadata?.title == meeting(harbour).title, "\(gap) s: the last meeting is there")
-            check(words.contains("Harbour call two") && !words.contains("Point") && !words.contains("Lighthouse relaunch"), "\(gap) s: and no other one on screen")
+            check(words.contains("Harbour call four") && !words.contains("Point") && !words.contains("Lighthouse relaunch"), "\(gap) s: and no other one on screen")
             check(offset() == 0, "\(gap) s: at its top")
         }
 
@@ -211,5 +255,24 @@ extension DemoDirector {
         }
         add(window, "the window at the end")
         window.close()
+    }
+}
+
+/// Waits for the script, then stops as a run cut short does: nothing is written, no AI is asked.
+private final class HeldTranscriber: Transcriber, @unchecked Sendable {
+    enum State { case waiting, running, stopped }
+
+    let usdPerHour = 0.0
+    private let lock = NSLock()
+    private var current = State.waiting
+    var state: State {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
+
+    func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
+        state = .running
+        while state == .running { try await Task.sleep(for: .milliseconds(20)) }
+        throw CancellationError()
     }
 }
