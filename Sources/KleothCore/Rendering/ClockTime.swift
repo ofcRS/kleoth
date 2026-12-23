@@ -9,6 +9,14 @@ public enum ClockTime {
         let hours = total / 3600, minutes = (total % 3600) / 60, rest = total % 60
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
     }
+
+    /// "4 minutes 5 seconds": the same moment for VoiceOver.
+    public static func spoken(_ seconds: Double) -> String {
+        let total = max(0, Int(exactly: seconds.rounded(.down)) ?? 0)
+        let parts = [(total / 3600, "hour"), ((total % 3600) / 60, "minute"), (total % 60, "second")]
+            .filter { $0.0 > 0 }.map { "\($0) \($1)\($0 == 1 ? "" : "s")" }
+        return parts.isEmpty ? "0 seconds" : parts.joined(separator: " ")
+    }
 }
 
 /// How long a recording is, as every window writes it: "47s", "1m 03s", and
