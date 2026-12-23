@@ -22,21 +22,34 @@ import SwiftUI
     let player = MeetingPlayer()
     let scroll = MeetingPageScroll()
     let clipboard = MeetingPageClipboard()
+    let title = MeetingTitleEditor()
 
     private let directory: URL
     private var readings = 0
-    private var turns: AnyCancellable?
+    /// The turn to scroll to once its block is drawn.
+    private var wanted: (turn: Int, blocks: Int)?
+    private var watching: Set<AnyCancellable> = []
 
     init(directory: URL) {
         self.directory = directory
         content = MeetingPageContent(from: directory)
         ticks = MeetingTicksModel(directory: directory)
-        turns = player.playing.$index.sink { [weak self] turn in
+        player.playing.$index.sink { [weak self] turn in
             MainActor.assumeIsolated {
                 guard let self, self.scroll.isFollowing else { return }
                 self.show(turn)
             }
         }
+        .store(in: &watching)
+        drawing.$blocks.sink { [weak self] blocks in
+            MainActor.assumeIsolated { self?.showWanted(drawn: blocks) }
+        }
+        .store(in: &watching)
+        // Also gone when the sound can't go on after headphones came or went.
+        player.$isLoaded.removeDuplicates().sink { [weak self] isLoaded in
+            MainActor.assumeIsolated { self?.canPlay = isLoaded }
+        }
+        .store(in: &watching)
     }
 
     // MARK: - Reading
@@ -44,7 +57,7 @@ import SwiftUI
     /// `sound`: nil while it is saved, or without any.
     func open(sound: URL?) {
         if DemoMode.isOn { Self.demoShown = self }
-        load(sound: sound)
+        player.load(sound)
         readTranscript()
     }
 
@@ -53,13 +66,8 @@ import SwiftUI
         content = MeetingPageContent(from: directory)
         ticks.reload()
         player.reloadIfReplaced()
-        load(sound: sound)
-        readTranscript()
-    }
-
-    func load(sound: URL?) {
         player.load(sound)
-        if canPlay != player.isLoaded { canPlay = player.isLoaded }
+        readTranscript()
     }
 
     func close() {
@@ -146,12 +154,20 @@ import SwiftUI
 
     // MARK: -
 
-    /// A turn that isn't drawn yet is drawn in the same step.
+    /// A turn that isn't drawn yet waits for its block: drawing everything up to it at once would stop the window for
+    /// seconds. Another turn takes its place.
     private func show(_ turn: Int?) {
-        guard let turn else { return }
-        let isDrawn = drawing.blocks >= TranscriptBlocks.needed(for: turn)
-        drawing.draw(upTo: turn)
-        scroll.show(turn: turn, isDrawn: isDrawn)
+        wanted = nil
+        guard let turn, let turns = transcript?.value?.utterances.count else { return }
+        let needed = TranscriptBlocks(turns: turns).needed(toShow: turn)
+        if drawing.blocks >= needed { scroll.show(turn: turn, isAnimated: true) } else { wanted = (turn, needed) }
+    }
+
+    private func showWanted(drawn blocks: Int) {
+        guard let wanted, blocks >= wanted.blocks else { return }
+        self.wanted = nil
+        // Scrolled by hand meanwhile.
+        if scroll.isFollowing { scroll.show(turn: wanted.turn, isAnimated: false) }
     }
 }
 
@@ -235,7 +251,9 @@ struct MeetingDetailView: View {
         .onAppear { page.open(sound: sound) }
         .onDisappear { page.close() }
         .onChange(of: controller.contentRevision) { _, _ in page.reload(sound: sound) }
-        .onChange(of: sound) { _, sound in page.load(sound: sound) }
+        // Its files are there once it is saved. A sound can come later.
+        .onChange(of: isBeingSaved) { _, _ in page.reload(sound: sound) }
+        .onChange(of: sound) { _, sound in page.player.load(sound) }
         // The lines name the AI that Automatic comes to now, not at launch.
         .task { await controller.refreshProviderStatus() }
     }
@@ -246,7 +264,7 @@ struct MeetingDetailView: View {
     private func parts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
         let content = page.content
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
-            MeetingPageHeader(meeting: meeting, content: content, userNames: userNames)
+            MeetingPageHeader(meeting: meeting, content: content, editor: page.title, userNames: userNames)
             cards(.underFacts)
             switch content.summary {
             case .missing:
@@ -339,13 +357,15 @@ struct MeetingDetailView: View {
     /// What a new summary sets off.
     private var runs: [AfterSummaryStep] { after.afterSummary(in: meeting.directory) }
 
-    /// Nil while it is saved, or without any.
-    private var sound: URL? {
+    private var isBeingSaved: Bool {
         switch controller.condition(of: meeting).state {
-        case .saving, .recording: return nil
-        default: return RecordingController.meetingAudioURL(in: meeting.directory)
+        case .saving, .recording: return true
+        default: return false
         }
     }
+
+    /// Nil while it is saved, or without any.
+    private var sound: URL? { isBeingSaved ? nil : RecordingController.meetingAudioURL(in: meeting.directory) }
 
     private var commands: MeetingPageCommands {
         let obstacle = MeetingRetry.summarize.obstacle(

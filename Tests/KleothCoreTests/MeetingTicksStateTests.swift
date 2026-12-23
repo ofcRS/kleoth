@@ -73,6 +73,8 @@ import Testing
     }
 
     @Test func blocksNeededForATurn() {
-        #expect([-1, 0, 24, 25, 59].map(TranscriptBlocks.needed(for:)) == [0, 1, 1, 2, 3])
+        // One more than its own, so there is something under it to scroll by, unless it is the last.
+        #expect([0, 24, 25, 49, 50, 59].map(TranscriptBlocks(turns: 60).needed(toShow:)) == [2, 2, 3, 3, 3, 3])
+        #expect(TranscriptBlocks(turns: 3).needed(toShow: 0) == 1)
     }
 }

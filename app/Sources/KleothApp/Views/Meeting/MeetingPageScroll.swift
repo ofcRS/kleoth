@@ -13,7 +13,6 @@ import SwiftUI
     struct Target: Equatable {
         var id: String
         var anchor: UnitPoint
-        /// Only to what is drawn already: elsewhere the way there isn't known yet.
         var isAnimated: Bool
         /// The same place twice scrolls twice.
         fileprivate var serial: Int
@@ -46,8 +45,8 @@ import SwiftUI
     // MARK: - Our own scrolling
 
     /// The turn's first line at a third of the height.
-    func show(turn: Int, isDrawn: Bool) {
-        go(to: MeetingTranscriptSection.turnID(turn), anchor: UnitPoint(x: 0.5, y: 0.33), isAnimated: isDrawn)
+    func show(turn: Int, isAnimated: Bool) {
+        go(to: MeetingTranscriptSection.turnID(turn), anchor: UnitPoint(x: 0.5, y: 0.33), isAnimated: isAnimated)
     }
 
     func showRating() {
@@ -140,7 +139,7 @@ struct MeetingPageScroller: View {
 
     var body: some View {
         Color.clear
-            // Here, not where the target is set: a turn drawn in the same step has no place before.
+            // Here, not where the target is set: a turn whose block was drawn in the same step has no place before.
             .onChange(of: scroll.target) { _, target in
                 guard let target else { return }
                 withAnimation(target.isAnimated && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {

@@ -14,6 +14,7 @@ public struct TranscriptBlocks: Sendable, Equatable {
         block * Self.size..<min(total, (block + 1) * Self.size)
     }
 
-    /// How many must be drawn for `turn` to be there.
-    public static func needed(for turn: Int) -> Int { turn < 0 ? 0 : turn / size + 1 }
+    /// How many must be drawn to scroll to `turn`: its own and the next, or
+    /// there is nothing under it and it stays at the bottom.
+    public func needed(toShow turn: Int) -> Int { min(turn / Self.size + 2, count) }
 }

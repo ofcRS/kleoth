@@ -1,6 +1,71 @@
 import AppKit
+import Combine
 import KleothCore
 import SwiftUI
+
+/// What is typed into a page's title. Not the header's own state: a job that starts saves it first.
+@MainActor final class MeetingTitleEditor: ObservableObject {
+    /// Nil when the title isn't edited.
+    @Published private(set) var draft: String?
+    /// Why it isn't saved.
+    @Published private(set) var refusal: String?
+
+    /// The title when the editing began, or the one saved since: a new one that came meanwhile is not written over by an
+    /// old one nobody changed.
+    private var saved = ""
+    private var meeting: RecentMeeting?
+    private weak var controller: RecordingController?
+    private var beforeWork: AnyCancellable?
+
+    func begin(_ meeting: RecentMeeting, _ controller: RecordingController) {
+        self.meeting = meeting
+        self.controller = controller
+        saved = meeting.title
+        draft = meeting.title
+        refusal = nil
+        beforeWork = controller.willStartWork
+            .filter { $0.standardizedFileURL == meeting.directory.standardizedFileURL }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.write() } }
+    }
+
+    /// A pasted line break would be a second line in every list.
+    func type(_ text: String) {
+        guard draft != nil else { return }
+        draft = text.replacing(/[\r\n]+/, with: " ")
+        refusal = nil
+    }
+
+    /// A refused title stays in the field, with the reason under it.
+    func save() {
+        write()
+        if refusal == nil { end() }
+    }
+
+    func end() {
+        if draft != nil { draft = nil }
+        if refusal != nil { refusal = nil }
+        beforeWork = nil
+    }
+
+    /// Another meeting, or the window closed. A title that must wait for a job is written after it.
+    func leave() {
+        guard let draft, let meeting, let controller else { return }
+        // In the Trash: nothing to rename, and the status line says where it went.
+        if FileManager.default.fileExists(atPath: meeting.directory.path) {
+            write()
+            if refusal != nil { controller.renameWhenDone(meeting, to: draft) }
+        }
+        end()
+    }
+
+    private func write() {
+        guard let draft, draft != saved, let meeting, let controller else { return }
+        refusal = controller.renameMeeting(meeting, to: draft)
+        guard refusal == nil else { return }
+        saved = draft
+        self.meeting?.title = draft
+    }
+}
 
 /// The title, which a click makes editable, and the line of facts under it.
 struct MeetingPageHeader: View {
@@ -9,26 +74,22 @@ struct MeetingPageHeader: View {
     private let meeting: RecentMeeting
     private let content: MeetingPageContent
     private let userNames: Set<String>
+    @ObservedObject private var editor: MeetingTitleEditor
 
-    /// What is typed; nil when the title isn't edited.
-    @State private var draft: String?
-    /// The title when the editing began: a new one that came meanwhile is not
-    /// written over by an old one nobody changed.
-    @State private var editedTitle = ""
-    @State private var refusal: String?
     @State private var showsInfo = false
     @FocusState private var isFocused: Bool
 
-    init(meeting: RecentMeeting, content: MeetingPageContent, userNames: Set<String>) {
+    init(meeting: RecentMeeting, content: MeetingPageContent, editor: MeetingTitleEditor, userNames: Set<String>) {
         self.meeting = meeting
         self.content = content
         self.userNames = userNames
+        self.editor = editor
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             title
-            if let refusal {
+            if let refusal = editor.refusal {
                 Text(refusal)
                     .font(KleothFont.small)
                     .foregroundStyle(KleothPalette.failureText)
@@ -54,7 +115,7 @@ struct MeetingPageHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Another meeting, or the window closed.
-        .onDisappear(perform: save)
+        .onDisappear(perform: editor.leave)
     }
 
     // MARK: - Title
@@ -66,14 +127,14 @@ struct MeetingPageHeader: View {
 
     @ViewBuilder
     private var title: some View {
-        if draft != nil {
-            TextField("Title", text: Binding(get: { draft ?? "" }, set: { edit($0) }), axis: .vertical)
+        if editor.draft != nil {
+            TextField("Title", text: Binding(get: { editor.draft ?? "" }, set: { editor.type($0) }), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(KleothFont.pageTitle)
                 .focused($isFocused)
-                .onSubmit(save)
-                .onExitCommand(perform: endEditing)
-                .onChange(of: isFocused) { _, isFocused in if !isFocused { save() } }
+                .onSubmit(editor.save)
+                .onExitCommand(perform: editor.end)
+                .onChange(of: isFocused) { _, isFocused in if !isFocused { editor.save() } }
                 .background {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(.quaternary.opacity(0.6))
@@ -109,35 +170,10 @@ struct MeetingPageHeader: View {
     }
 
     private func beginEditing() {
-        editedTitle = meeting.title
-        draft = meeting.title
-        refusal = nil
+        editor.begin(meeting, controller)
         // The field has to be there before it can take the focus, and then it
         // selects its text.
         DispatchQueue.main.async { isFocused = true }
-    }
-
-    /// A pasted line break would be a second line in every list.
-    private func edit(_ text: String) {
-        guard draft != nil else { return }
-        draft = text.replacing(/[\r\n]+/, with: " ")
-        refusal = nil
-    }
-
-    private func endEditing() {
-        draft = nil
-        refusal = nil
-        isFocused = false
-    }
-
-    /// A refused title stays in the field, with the reason under it.
-    private func save() {
-        guard let draft else { return }
-        if draft != editedTitle, let reason = controller.renameMeeting(meeting, to: draft) {
-            refusal = reason
-        } else {
-            endEditing()
-        }
     }
 
     // MARK: - Facts

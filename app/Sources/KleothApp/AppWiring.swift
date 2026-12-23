@@ -197,6 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // After a meeting: stops a running command's whole process group (its round
         // stays pending for the next launch) and deletes a Test's sample folder.
         MainActor.assumeIsolated { AfterMeetingController.shared?.shutdown() }
+        // A typed title that waited for a job this quit ends.
+        MainActor.assumeIsolated { RecordingController.shared?.writeWaitingTitles() }
         // Settings writes run on their own queue: a change made just before
         // the quit reaches the item (bounded: a Keychain that waits can't
         // hold the quit).

@@ -8,12 +8,6 @@ import SwiftUI
     private var wanted = 0
     private var isFilling = false
 
-    /// Everything up to `turn` at once, to scroll there.
-    func draw(upTo turn: Int) {
-        let needed = TranscriptBlocks.needed(for: turn)
-        if needed > blocks { blocks = needed }
-    }
-
     /// One block at a time, so clicks and scrolling get through between them. The short wait matters: with blocks queued
     /// back to back the main loop never gets to lay out, and does all of them in one pass of seconds.
     fileprivate func fill(to count: Int) {

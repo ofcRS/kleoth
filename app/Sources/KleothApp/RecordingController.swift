@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Darwin
 import AppKit
@@ -2051,6 +2052,37 @@ public final class RecordingController: ObservableObject {
         }
     }
 
+    /// The meeting about to be worked on, said before it is: a title being typed
+    /// on its page is saved first.
+    let willStartWork = PassthroughSubject<URL, Never>()
+
+    /// Titles typed on pages that were left while the meeting was worked on, by
+    /// standardized path.
+    private var waitingTitles: [String: String] = [:]
+
+    /// For a title `renameMeeting` refused because of a running job. A refusal
+    /// for another reason was said in the status line.
+    func renameWhenDone(_ meeting: RecentMeeting, to title: String) {
+        guard isProcessingMeeting(meeting.directory) else { return }
+        waitingTitles[meeting.directory.standardizedFileURL.path] = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// At the quit.
+    func writeWaitingTitles() {
+        for path in Array(waitingTitles.keys) { writeWaitingTitle(in: URL(fileURLWithPath: path)) }
+    }
+
+    private func writeWaitingTitle(in dir: URL) {
+        guard let title = waitingTitles.removeValue(forKey: dir.standardizedFileURL.path), !title.isEmpty else { return }
+        do {
+            try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: title)
+            contentRevision &+= 1
+        } catch {
+            log.error("the typed title of \(dir.lastPathComponent, privacy: .public) was not saved: \(error.localizedDescription, privacy: .public)")
+            statusMessage = "Could not rename: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Pipeline
 
     /// Appends a job to the strict FIFO pipeline queue (see `pipelineQueueTail`).
@@ -2285,6 +2317,7 @@ public final class RecordingController: ObservableObject {
     /// in between keeps the reason.
     private func markProcessing(_ dir: URL, as work: MeetingWork) {
         let key = dir.standardizedFileURL.path
+        if !processingPaths.contains(key) { willStartWork.send(dir) }
         processingPaths.insert(key)
         meetingWork[key] = work
         meetingErrors.removeValue(forKey: key)
@@ -2318,6 +2351,7 @@ public final class RecordingController: ObservableObject {
         processingPaths.remove(dir.standardizedFileURL.path)
         meetingWork.removeValue(forKey: dir.standardizedFileURL.path)
         isProcessing = !processingPaths.isEmpty
+        writeWaitingTitle(in: dir)
         // A pipeline run writes new artifacts into the folder — its cached size
         // is stale now; the next list reload re-enumerates it in the background.
         invalidateFolderSize(dir)
