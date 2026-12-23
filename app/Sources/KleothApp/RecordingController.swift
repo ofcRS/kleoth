@@ -674,7 +674,7 @@ public final class RecordingController: ObservableObject {
               let meeting = recentMeetings.first(where: { $0.directory.standardizedFileURL == dir.standardizedFileURL }),
               !meeting.isProcessed else { return }
         log.notice("recorded while unreadable: \(dir.lastPathComponent, privacy: .public) queued for transcription (auto-transcribe)")
-        await transcribeSaved(meeting)
+        await transcribeOnDevice(meeting, onlyWithoutTranscript: true)
     }
 
     /// The line a meeting action shows while the settings can't be read.
@@ -1557,7 +1557,7 @@ public final class RecordingController: ObservableObject {
         // Auto-transcribe is opt-in: with it off, the audio (including the
         // combined meeting.m4a built above, needed for playback) and the
         // meta.json above are saved and the row lists as "Untranscribed" until
-        // the user picks an engine (`transcribeSaved` → `runPipeline`, which
+        // the user picks an engine (`transcribeOnDevice` → `runPipeline`, which
         // reads this meta.json back).
         guard handsOffNow else {
             unmarkProcessing(dir)
@@ -1973,7 +1973,7 @@ public final class RecordingController: ObservableObject {
     /// `meta.json` identity (title/date/participants) stay, ready for a fresh
     /// transcription. Skips anything recording or mid-pipeline and reloads the
     /// list once. Returns how many were actually reverted. Re-transcribing later
-    /// via `transcribeSaved` rebuilds the metadata from this kept `meta.json`:
+    /// via `transcribeOnDevice` rebuilds the metadata from this kept `meta.json`:
     /// title, participants and context survive; consent is re-stamped.
     @discardableResult
     public func removeTranscriptions(_ meetings: [RecentMeeting]) -> Int {
@@ -2132,8 +2132,7 @@ public final class RecordingController: ObservableObject {
         switch retry {
         case .summarize: await summarize(meeting, receiver: receiver)
         case .transcribeInCloud: await fullyTranscribe(meeting, receiver: receiver)
-        case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting, receiver: receiver)
-        case .transcribeOnDevice: await transcribeSaved(meeting, receiver: receiver)
+        case .transcribeOnDevice: await transcribeOnDevice(meeting, receiver: receiver)
         }
     }
 
@@ -2457,10 +2456,11 @@ public final class RecordingController: ObservableObject {
             // can be re-transcribed in place. Without this it silently drops off
             // the list and looks as though the whole meeting was lost.
             if let meetingDir { unmarkProcessing(meetingDir) } else { loadRecentMeetings() }
+            contentRevision &+= 1
             // A failed import leaves a folder with nothing in it, which no
             // list shows: the status line only.
             let isListed = hasListRow || existing != nil
-            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice), in: isListed ? meetingDir : nil)
+            report(.transcription(error, .onDevice), in: isListed ? meetingDir : nil)
         }
     }
 
@@ -2564,24 +2564,8 @@ public final class RecordingController: ObservableObject {
 
         let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
         let pipeline = MeetingPipeline(transcriber: transcriber, summarizer: summarizer, store: store)
-        // Archive the current on-device transcript set as a variant before the
-        // cloud rerun overwrites the root files, so the switcher can restore it.
-        // Rerunning cloud-on-cloud archives nothing (the root set is about to be
-        // replaced in place — archiving it would just duplicate a stale copy) and
-        // a cloud rerun replaces its own archived variant (max one copy per tier).
-        var archivedTier: String?
-        if !TranscriptTier.isSOTA(metadata.transcriptTier),
-           fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) {
-            do {
-                try store.archiveActiveVariant(in: dir)
-                archivedTier = metadata.transcriptTier ?? TranscriptTier.local
-            } catch {
-                unmarkProcessing(dir)
-                report(.transcriptNotPutAway(MeetingProblem.reason(for: error), .cloud), in: dir)
-                return
-            }
-        }
-
+        // The transcript in the folder stays until the new one is there:
+        // `MeetingStore.save` puts it away then.
         metadata.transcriptTier = TranscriptTier.sotaScribe
         if canSummarize {
             metadata.model = summarySelection?.model
@@ -2623,15 +2607,6 @@ public final class RecordingController: ObservableObject {
                 personalContext: background,
                 onPhase: phaseReporter(for: dir)
             )
-            // Only now that the rerun succeeded is a stale cloud archive truly
-            // superseded (deleting it up front would destroy the sole copy of a
-            // paid transcript if the rerun then failed).
-            let staleCloudArchive = dir
-                .appendingPathComponent("variants", isDirectory: true)
-                .appendingPathComponent(TranscriptTier.sotaScribe, isDirectory: true)
-            if fm.fileExists(atPath: staleCloudArchive.path) {
-                try? fm.removeItem(at: staleCloudArchive)
-            }
             unmarkProcessing(dir)
             contentRevision &+= 1
             if result.summary != nil {
@@ -2644,48 +2619,17 @@ public final class RecordingController: ObservableObject {
                 report(problem, in: result.meetingDir)
             }
         } catch {
-            // A failed rerun after the old set was archived would otherwise
-            // demote the meeting to "Untranscribed" — restore the archive.
-            if let archivedTier,
-               !fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path),
-               fm.fileExists(
-                   atPath: dir
-                       .appendingPathComponent("variants", isDirectory: true)
-                       .appendingPathComponent(archivedTier, isDirectory: true)
-                       .appendingPathComponent("transcript.json").path
-               ) {
-                try? store.activateVariant(archivedTier, in: dir)
-            }
             unmarkProcessing(dir)
+            contentRevision &+= 1
             transcriptionProgress = nil
-            report(.transcriptionFailed(MeetingProblem.reason(for: error, engine: .cloud), .cloud), in: dir)
+            report(.transcription(error, .cloud), in: dir)
         }
     }
 
-    /// Re-transcribes an already-transcribed meeting with the free on-device
-    /// engine — the downgrade twin of `fullyTranscribe`, used to add an
-    /// on-device variant next to an existing cloud transcript. The current
-    /// (cloud) set is archived as a variant first, so nothing is destroyed.
-    /// Queued behind any in-flight pipeline work.
-    public func transcribeOnDevice(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
-        let dir = meeting.directory
-        guard !isProcessingMeeting(dir) else { return }  // already queued or running
-        guard !refusedUntilSettingsReadable(dir) else { return }
-        // A quit's or a crash's leftover: its lanes finished first.
-        guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
-        guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir) else { return }
-
-        markProcessing(dir, as: .waiting)
-        enqueuePipelineJob(for: dir) { [weak self] in
-            await self?.runOnDeviceTranscription(of: meeting, receiver: receiver)
-        }
-    }
-
-    /// The queued worker behind `transcribeOnDevice` — runs the local engine
-    /// over an already-transcribed meeting. Deliberately does NOT reuse
-    /// `runPipeline`, which archives nothing and rebuilds the metadata (it
-    /// carries only the stored title, participants and context), where this
-    /// keeps the stored record whole.
+    /// The queued worker behind `transcribeOnDevice` for a meeting that has a
+    /// transcript. Deliberately does NOT reuse `runPipeline`, which rebuilds
+    /// the metadata (it carries only the stored title, participants and
+    /// context), where this keeps the stored record whole.
     private func runOnDeviceTranscription(of meeting: RecentMeeting, receiver: SummaryReceiver?) async {
         let dir = meeting.directory
         await Self.rebuildCombinedAudioIfMissing(in: dir)
@@ -2723,22 +2667,8 @@ public final class RecordingController: ObservableObject {
             )
         }
 
-        // Archive the current cloud set as a variant before the local rerun
-        // overwrites the root files; local-on-local archives nothing (the root
-        // set is replaced in place) and a local rerun replaces its own archive.
-        var archivedTier: String?
-        if TranscriptTier.isSOTA(metadata.transcriptTier),
-           fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) {
-            do {
-                try store.archiveActiveVariant(in: dir)
-                archivedTier = metadata.transcriptTier ?? TranscriptTier.local
-            } catch {
-                unmarkProcessing(dir)
-                report(.transcriptNotPutAway(MeetingProblem.reason(for: error), .onDevice), in: dir)
-                return
-            }
-        }
-
+        // The transcript in the folder stays until the new one is there:
+        // `MeetingStore.save` puts it away then.
         metadata.transcriptTier = TranscriptTier.local
 
         // Per-channel files give free You/Them attribution, exactly like a live
@@ -2788,15 +2718,6 @@ public final class RecordingController: ObservableObject {
                 personalContext: background,
                 onPhase: phaseReporter(for: dir)
             )
-            // Only now that the rerun succeeded is a stale local archive truly
-            // superseded (deleting it up front would destroy the only other
-            // copy of the transcript if the rerun then failed).
-            let staleLocalArchive = dir
-                .appendingPathComponent("variants", isDirectory: true)
-                .appendingPathComponent(TranscriptTier.local, isDirectory: true)
-            if fm.fileExists(atPath: staleLocalArchive.path) {
-                try? fm.removeItem(at: staleLocalArchive)
-            }
             unmarkProcessing(dir)
             contentRevision &+= 1
             if result.summary != nil {
@@ -2808,20 +2729,9 @@ public final class RecordingController: ObservableObject {
                 report(problem, in: result.meetingDir)
             }
         } catch {
-            // A failed rerun after the old set was archived would otherwise
-            // demote the meeting to "Untranscribed" — restore the archive.
-            if let archivedTier,
-               !fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path),
-               fm.fileExists(
-                   atPath: dir
-                       .appendingPathComponent("variants", isDirectory: true)
-                       .appendingPathComponent(archivedTier, isDirectory: true)
-                       .appendingPathComponent("transcript.json").path
-               ) {
-                try? store.activateVariant(archivedTier, in: dir)
-            }
             unmarkProcessing(dir)
-            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice), in: dir)
+            contentRevision &+= 1
+            report(.transcription(error, .onDevice), in: dir)
         }
     }
 
@@ -2848,11 +2758,15 @@ public final class RecordingController: ObservableObject {
         }
     }
 
-    /// Transcribes a previously-recorded but unprocessed meeting (audio only, no
-    /// transcript — e.g. a recording whose processing failed) in place, using the
-    /// free on-device engine. Queued: several untranscribed meetings can be
-    /// kicked off back-to-back and they run one at a time.
-    public func transcribeSaved(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
+    /// Transcribes a saved meeting in place with the free on-device engine.
+    /// Queued: several can be kicked off back-to-back and they run one at a
+    /// time. Whether it has a transcript is read from its folder when the job
+    /// starts, not taken from what a view or a list knew: one that is there
+    /// becomes a saved version once the new one is written, and with
+    /// `onlyWithoutTranscript` (Kleoth itself, not a click) it is left alone.
+    public func transcribeOnDevice(
+        _ meeting: RecentMeeting, receiver: SummaryReceiver? = nil, onlyWithoutTranscript: Bool = false
+    ) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
         guard !refusedUntilSettingsReadable(dir) else { return }
@@ -2871,6 +2785,14 @@ public final class RecordingController: ObservableObject {
         markProcessing(dir, as: .waiting)
         enqueuePipelineJob(for: dir) { [weak self] in
             guard let self else { return }
+            if Self.hasTranscript(dir) {
+                if onlyWithoutTranscript {
+                    self.unmarkProcessing(dir)
+                } else {
+                    await self.runOnDeviceTranscription(of: meeting, receiver: receiver)
+                }
+                return
+            }
             let naming = await self.recoveredCalendarNaming(title: meeting.title, startedAt: started)
             await Self.rebuildCombinedAudioIfMissing(in: dir)
             await self.runPipeline(
@@ -2884,6 +2806,10 @@ public final class RecordingController: ObservableObject {
                 receiver: receiver
             )
         }
+    }
+
+    nonisolated private static func hasTranscript(_ dir: URL) -> Bool {
+        FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
     }
 
     /// Downloads the on-device transcription model in the background at launch,
@@ -3348,7 +3274,7 @@ public final class RecordingController: ObservableObject {
     /// What a pass that finished `dir` changes in what the meeting says.
     private func noteFinished(_ report: UnfinishedMeetingRecovery.Report, microphoneLost: Bool, in dir: URL) {
         if microphoneLost { recordMissingMicrophone(in: dir) }
-        let hasTranscript = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+        let hasTranscript = Self.hasTranscript(dir)
         switch SoundFinish(finishedLane: report.finishedLanes, lanesLeft: !report.lanesLeftUnfinished.isEmpty, hasTranscript: hasTranscript) {
         case .stillUnfinished:
             // Not transcribed from the other lane alone: the meeting waits for it.
@@ -3404,7 +3330,7 @@ public final class RecordingController: ObservableObject {
                 }
                 guard !report.removedFolder else { return }
                 refreshRepairedRow(dir)
-                let transcribed = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+                let transcribed = Self.hasTranscript(dir)
                 if !report.lanesLeftUnfinished.isEmpty {
                     // Never transcribed from the other lane alone (0.7.1 did):
                     // the meeting waits, and says why on its row.
@@ -3438,10 +3364,10 @@ public final class RecordingController: ObservableObject {
                 } else if handOff == .transcribeAgain {
                     // The first hand-off's transcript never came; one more.
                     log.notice("unfinished meetings: \(name, privacy: .public) queued again (a lane was finished after a hand-off that made no transcript)")
-                    await transcribeSaved(meeting)
+                    await transcribeOnDevice(meeting, onlyWithoutTranscript: true)
                 } else {
                     log.notice("unfinished meetings: \(name, privacy: .public) queued for transcription (auto-transcribe)")
-                    await transcribeSaved(meeting)
+                    await transcribeOnDevice(meeting, onlyWithoutTranscript: true)
                 }
                 return
             }

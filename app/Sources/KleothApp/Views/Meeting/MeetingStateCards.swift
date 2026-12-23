@@ -157,7 +157,7 @@ struct MeetingStateCards: View {
                 sending(.offered(hasKey: controller.hasElevenLabsKey)) {
                     Button("Transcribe On-device") {
                         guard !DemoMode.isOn else { return }
-                        Task { await controller.transcribeSaved(meeting, receiver: receiver) }
+                        Task { await controller.transcribeOnDevice(meeting, receiver: receiver) }
                     }
                     Button("Fully Transcribe in the Cloud") {
                         guard !DemoMode.isOn else { return }

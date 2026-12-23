@@ -34,6 +34,12 @@ public struct MeetingStore {
     /// summary failure. `summaryIsNew: false` = the same summary with other
     /// names in it: a summary failure stays. A new transcript without its
     /// summary marks one left in the folder (`outdated_summary`).
+    ///
+    /// A new transcript never replaces one that isn't put away first: that one,
+    /// with its summary, is copied to `variants/<its tier>/`, whatever the
+    /// caller thought was in the folder. Of another tier, its summary leaves the
+    /// folder with it; of the same tier, the summary stays, marked. If the copy
+    /// fails, nothing is written.
     @discardableResult
     public func save(
         in dir: URL,
@@ -51,12 +57,15 @@ public struct MeetingStore {
         let encoder = Self.makeEncoder()
         let status = MeetingStatusStore()
         let before = status.load(in: dir)
-        let outdatesSummary = raw != nil && summary == nil
-            && fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
+        func hasOldSummary() -> Bool {
+            raw != nil && summary == nil && fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
+        }
+        var outdatesSummary = hasOldSummary()
 
         // transcript.json holds the raw Scribe response (only when present).
         if let raw {
             let data = try encoder.encode(raw)
+            let earlier = try keepTranscriptAsVariant(in: dir)
             // Marked first: who reads the new transcript finds the mark.
             if outdatesSummary { try? status.setOutdatedSummary(true, in: dir) }
             do {
@@ -64,6 +73,13 @@ public struct MeetingStore {
             } catch {
                 try? status.setOutdatedSummary(before.outdatedSummary, in: dir)
                 throw error
+            }
+            // The summary of another version is with that version now.
+            if let earlier, earlier != metadata.transcriptTier ?? TranscriptTier.local {
+                for name in Self.variantArtifacts where name.hasPrefix("summary") || name == PersonalContextFiles.recordFileName {
+                    try? fm.removeItem(at: dir.appendingPathComponent(name))
+                }
+                outdatesSummary = hasOldSummary()
             }
         }
 
@@ -274,10 +290,9 @@ public struct MeetingStore {
         guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else {
             return
         }
-        let metadata = try? loadMetadata(in: dir)
         // Before the files move: a failure older than its file is none.
-        let status = MeetingStatusStore().load(in: dir)
-        let tier = metadata?.transcriptTier ?? TranscriptTier.local
+        let info = activeVariantInfo(in: dir)
+        let tier = info.transcriptTier ?? TranscriptTier.local
         let target = variantDir(for: tier, in: dir)
         if fm.fileExists(atPath: target.path) {
             try fm.removeItem(at: target)
@@ -285,14 +300,6 @@ public struct MeetingStore {
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
         // What the status says about this summary goes with it. Written before the
         // files move: a crash or a full disk in between loses none of it.
-        let info = TranscriptVariantInfo(
-            transcriptTier: tier,
-            model: metadata?.model,
-            languageCode: metadata?.languageCode,
-            cost: metadata?.cost,
-            outdatedSummary: status.outdatedSummary ? true : nil,
-            summaryFailure: status.failure?.step == .summary ? status.failure : nil
-        )
         try info.write(to: target.appendingPathComponent("variant.json"))
         for name in Self.variantArtifacts {
             let source = dir.appendingPathComponent(name)
@@ -300,6 +307,61 @@ public struct MeetingStore {
             try fm.moveItem(at: source, to: target.appendingPathComponent(name))
         }
         try? MeetingStatusStore().clearFailure([.summary], in: dir)
+    }
+
+    private func activeVariantInfo(in dir: URL) -> TranscriptVariantInfo {
+        let metadata = try? loadMetadata(in: dir)
+        let status = MeetingStatusStore().load(in: dir)
+        return TranscriptVariantInfo(
+            transcriptTier: metadata?.transcriptTier ?? TranscriptTier.local,
+            model: metadata?.model,
+            languageCode: metadata?.languageCode,
+            cost: metadata?.cost,
+            outdatedSummary: status.outdatedSummary ? true : nil,
+            summaryFailure: status.failure?.step == .summary ? status.failure : nil
+        )
+    }
+
+    /// Copies the active transcript set to `variants/<tier>/` and returns the
+    /// tier; nil without a transcript. A copy, so the folder is never without a
+    /// transcript, and one that fails changes nothing. It replaces the tier's
+    /// earlier copy, only once it is whole.
+    private func keepTranscriptAsVariant(in dir: URL) throws -> String? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else { return nil }
+        let info = activeVariantInfo(in: dir)
+        let tier = info.transcriptTier ?? TranscriptTier.local
+        let target = variantDir(for: tier, in: dir)
+        // Hidden: `availableVariantTiers` never takes half a copy for a version.
+        let copy = variantsDir(in: dir).appendingPathComponent(".\(tier).new", isDirectory: true)
+        if fm.fileExists(atPath: copy.path) { try fm.removeItem(at: copy) }
+        do {
+            try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+            try info.write(to: copy.appendingPathComponent("variant.json"))
+            for name in Self.variantArtifacts where fm.fileExists(atPath: dir.appendingPathComponent(name).path) {
+                try fm.copyItem(at: dir.appendingPathComponent(name), to: copy.appendingPathComponent(name))
+            }
+            if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+            try fm.moveItem(at: copy, to: target)
+        } catch {
+            try? fm.removeItem(at: copy)
+            throw error
+        }
+        return tier
+    }
+
+    /// Before a run that costs time or money: throws when the transcript in the
+    /// folder could not be put away for the new one.
+    public func checkTranscriptCanBeReplaced(in dir: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else { return }
+        let tier = activeVariantInfo(in: dir).transcriptTier ?? TranscriptTier.local
+        for folder in [dir, variantsDir(in: dir), variantDir(for: tier, in: dir)] where fm.fileExists(atPath: folder.path) {
+            let isFolder = (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard isFolder, fm.isWritableFile(atPath: folder.path) else {
+                throw MeetingStoreError.transcriptNotPutAway(folder: folder.lastPathComponent)
+            }
+        }
     }
 
     /// Every transcript tier available for this meeting: the active (root) one
@@ -734,6 +796,8 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
     case metadataMissing
     /// `transcript.before-relabel.json` holds other words than `transcript.json`.
     case staleRelabelBackup
+    /// The transcript in the folder can't be put away, so no other is written.
+    case transcriptNotPutAway(folder: String)
 
     public var errorDescription: String? {
         switch self {
@@ -743,6 +807,8 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
             return "The meeting has no metadata file to update."
         case .staleRelabelBackup:
             return "\(MeetingStore.relabelBackupName) belongs to an earlier transcript of this meeting. Move it away to re-label this one."
+        case .transcriptNotPutAway(let folder):
+            return "\"\(folder)\" is not a folder Kleoth can write to."
         }
     }
 }

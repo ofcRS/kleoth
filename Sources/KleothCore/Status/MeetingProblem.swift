@@ -63,6 +63,12 @@ public enum MeetingProblem: Sendable, Equatable {
 }
 
 extension MeetingProblem {
+    /// A transcription run that threw: it never started, or it failed.
+    public static func transcription(_ error: any Error, _ engine: MeetingEngine) -> MeetingProblem {
+        if case MeetingStoreError.transcriptNotPutAway = error { return .transcriptNotPutAway(error.localizedDescription, engine) }
+        return .transcriptionFailed(reason(for: error, engine: engine), engine)
+    }
+
     /// `error` as one sentence for a meeting or the popover. `engine: .cloud`
     /// for a cloud transcription, where a network error is ElevenLabs' own.
     /// An error without words of its own gives its name or number, never

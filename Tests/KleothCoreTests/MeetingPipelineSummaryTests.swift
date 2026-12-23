@@ -246,6 +246,35 @@ import Foundation
     }
 
     /// `kleoth rename`, or another Mac, while the model writes.
+    /// Until the new transcript is saved the old one is shown, and a run that fails changes nothing.
+    @Test func aRerunThatFailsLeavesTheTranscript() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let first = try await Self.run(summarizer: nil, in: baseDir)
+        let dir = first.meetingDir
+        let before = try Data(contentsOf: dir.appendingPathComponent("transcript.json"))
+        let pipeline = MeetingPipeline(transcriber: FailingTranscriber(), summarizer: nil, store: MeetingStore(baseDir: baseDir))
+        await #expect(throws: URLError.self) {
+            _ = try await pipeline.run(
+                audioFile: baseDir.appendingPathComponent("audio.m4a"),
+                metadata: MeetingMetadata(title: "Launch", date: "2026-09-24", transcriptTier: TranscriptTier.sotaScribe),
+                options: ScribeOptions(), summarize: false, meetingDir: dir)
+        }
+        #expect(try Data(contentsOf: dir.appendingPathComponent("transcript.json")) == before)
+        #expect(!first.hasFile("variants"))
+    }
+
+    /// Found out before the transcriber runs: Cloud is paid.
+    @Test func aRunThatCantPutTheTranscriptAwayNeverStarts() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = try await Self.run(summarizer: nil, in: baseDir).meetingDir
+        try Data("x".utf8).write(to: dir.appendingPathComponent("variants"))
+        await #expect(throws: MeetingStoreError.transcriptNotPutAway(folder: "variants")) {
+            try await Self.run(summarizer: nil, meetingDir: dir, in: baseDir)
+        }
+    }
+
     @Test func aTitleGivenMeanwhileStays() async throws {
         let baseDir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: baseDir) }
@@ -443,6 +472,13 @@ private final class WatchingClient: ChatCompleting, @unchecked Sendable {
         asked += 1
         do { try look() } catch { Issue.record(error) }
         return ChatCompletion(content: answer, usage: ChatUsage(promptTokens: 1, completionTokens: 1, cost: 0.25), finishReason: "stop")
+    }
+}
+
+private struct FailingTranscriber: Transcriber {
+    var usdPerHour: Double { 0 }
+    func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
+        throw URLError(.notConnectedToInternet)
     }
 }
 

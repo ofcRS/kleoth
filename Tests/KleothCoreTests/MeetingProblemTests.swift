@@ -26,6 +26,13 @@ import Testing
         #expect(MeetingProblem.passing("Try again in a minute.").outcome(busy: true) == .statusLine("Try again in a minute."))
     }
 
+    @Test func aRunThatNeverStartedSaysSo() {
+        #expect(MeetingProblem.transcription(MeetingStoreError.transcriptNotPutAway(folder: "variants"), .cloud).outcome()
+            == .keep(.transcription, "Not started: the saved transcript can't be moved. \"variants\" is not a folder Kleoth can write to.", .cloud))
+        #expect(MeetingProblem.transcription(CancellationError(), .onDevice).outcome()
+            == .keep(.transcription, "Stopped before it finished.", .onDevice))
+    }
+
     @Test func whatFinishingTheSoundMeans() {
         #expect(SoundFinish(finishedLane: true, lanesLeft: true, hasTranscript: true) == .stillUnfinished)
         #expect(SoundFinish(finishedLane: true, lanesLeft: false, hasTranscript: true) == .transcriptLacksIt)

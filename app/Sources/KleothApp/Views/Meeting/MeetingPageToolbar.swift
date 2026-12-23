@@ -78,13 +78,7 @@ struct MeetingMoreMenu: View {
             item(.renameSpeakers, action: renameSpeakers)
             item(.writeSummary) { send { await controller.summarize(meeting, receiver: receiver) } }
             item(.transcribeOnDevice) {
-                send {
-                    if meeting.isProcessed {
-                        await controller.transcribeOnDevice(meeting, receiver: receiver)
-                    } else {
-                        await controller.transcribeSaved(meeting, receiver: receiver)
-                    }
-                }
+                send { await controller.transcribeOnDevice(meeting, receiver: receiver) }
             }
             .help(meeting.isProcessed ? "The current transcript is kept as a version." : "")
             item(.transcribeInCloud) { send { await controller.fullyTranscribe(meeting, receiver: receiver) } }
