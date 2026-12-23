@@ -118,6 +118,13 @@ import Testing
         }
     }
 
+    /// One AI that writes and draws reads the summary with everyone's names in
+    /// it: the line must not say they are taken out of that.
+    @Test func oneAIForBothStillGetsTheNamesInTheSummary() {
+        let text = SettingsText.covers(engine: .codex, summaryAI: .named(.codex))
+        #expect(text.hasSuffix("Only the scene has participants' names taken out."), "\(text)")
+    }
+
     /// A line follows its switch: it says what goes now, no more and no less.
     @Test func aLineFollowsItsSwitch() {
         #expect(SettingsText.prepareAtStart(contextFile: true).contains("context file"))
