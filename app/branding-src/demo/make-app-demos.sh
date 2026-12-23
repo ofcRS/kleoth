@@ -4,8 +4,10 @@
 #   bash app/branding-src/demo/make-app-demos.sh [data-dir]
 #     → docs/assets/demo-meeting.gif, demo-viewer.gif, screenshot-detail.png
 #   KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <data-dir>
-#     → <dir>/frame-000N.png: the meeting page with a cover (verification, no GIF; nothing under docs/)
+#     → <dir>/frame-000N-….png: the meeting page with a cover (verification, no GIF; nothing under docs/)
 #       KLEOTH_DEMO_SCRIPT=rating: the cover's rating row and Settings' Covers section instead, no window on screen
+#       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the popover, Settings and the welcome steps, light
+#       and dark, no window on screen; data-dir from make-pages-data.ts. ~4 min
 #
 # data-dir is what make-demo-data.ts wrote (a stand-in for ~/Kleoth, marked .kleoth-demo) — or a hand-made
 # folder of fictional copies carrying the same marker, like the covers-hero fixtures; without
@@ -13,9 +15,10 @@
 # the films come from a temporary copy of the app, KleothDemo.app, with its own bundle id
 # (dev.kleoth.demo: its own defaults, saved state and privacy grants — none) started with
 # -KleothDemo, which gates the Keychain, the hotkeys, the pill, the launch sweeps and the
-# menu-bar item in code. Its History window films itself from BEHIND your windows, is launched
-# in the background (open -g) and never takes focus; its playback is muted. Each film runs
-# ~20 s. Needs ffmpeg and bun.
+# menu-bar item in code. It runs in a sandbox (demo.sb) that kills it when it looks at ~/Documents, ~/Kleoth
+# or your settings. Its History window films itself from BEHIND your windows and never takes focus; its
+# playback is muted. Each film runs ~20 s. A crash, a hang, a missing picture or a failed check exits 1.
+# Needs ffmpeg and bun.
 set -euo pipefail
 
 # Frames mode is chosen by KLEOTH_DEMO_FRAMES being SET. Set but empty is a mistake (an unset
@@ -33,7 +36,9 @@ command -v ffmpeg >/dev/null || { echo "ffmpeg not found (brew install ffmpeg)" 
 WORK="$(mktemp -d)"
 APP="$WORK/KleothDemo.app"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+PID=""
 cleanup() {
+  [ -n "$PID" ] && kill -9 "$PID" 2>/dev/null || true
   pkill -f "$APP/Contents/MacOS/" 2>/dev/null || true
   [ -d "$APP" ] && "$LSREGISTER" -u "$APP" 2>/dev/null || true
   defaults delete dev.kleoth.demo >/dev/null 2>&1 || true
@@ -43,6 +48,7 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 DATA="${1:-}"
 if [ -z "$DATA" ]; then
@@ -82,11 +88,31 @@ ditto app/.build/debug/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.frame
 codesign --force --sign - "$APP" >/dev/null
 
 film() { # <script> <out dir>
+  local log="$2/director.log" status=0 name
   mkdir -p "$2"
-  open -g -n -W --stdout "$2/director.log" --stderr "$2/director.log" "$APP" --args \
-    -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1"
-  cat "$2/director.log"
-  [ -f "$2/frames.txt" ] || [ "$1" = still ] || { echo "no film for $1" >&2; exit 1; }
+  # Started directly, not with `open`, which hides the exit status.
+  sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
+    "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
+  PID=$!
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-330}"); do   # the director gives up by itself after 150 s (pages: 300 s)
+    kill -0 "$PID" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$PID" 2>/dev/null; then
+    kill -9 "$PID" 2>/dev/null || true
+    echo "demo: $1 failed: it hung" >>"$log"
+  fi
+  wait "$PID" 2>/dev/null || status=$?
+  PID=""
+  cat "$log"
+  if [ "$status" -ne 0 ] || grep -q '^demo: .* failed: ' "$log" || ! grep -q '^demo: wrote ' "$log"; then
+    echo "$1: FAILED (exit status $status$([ "$status" -gt 128 ] && echo ", killed by signal $((status - 128)); 9 without a hang is demo.sb"))" >&2
+    exit 1
+  fi
+  # Every picture the list names is there.
+  while IFS= read -r name; do
+    [ -s "$2/$name" ] || { echo "$1: FAILED ($name is missing)" >&2; exit 1; }
+  done < <(sed -n "s/^file '\(.*\)'$/\1/p" "$2/frames.txt")
 }
 
 encode() { # <film dir> <out.gif>

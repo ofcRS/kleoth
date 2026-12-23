@@ -84,7 +84,9 @@ done < <(strings "$APP/Contents/MacOS/Kleoth" | grep -E '^/.*/\.build/' | sed -E
 
 # --- run ---
 touch "$WORK/started"
-"$APP/Contents/MacOS/Kleoth" -KleothDemo "$WORK/data" -KleothDemoFilm "$FILM" -KleothDemoScript smoke >"$LOG" 2>&1 &
+# In a sandbox that kills it when it looks at ~/Documents, ~/Kleoth or your settings (branding-src/demo/demo.sb).
+sandbox-exec -D HOME="$HOME" -f "$DIR/branding-src/demo/demo.sb" \
+  "$APP/Contents/MacOS/Kleoth" -KleothDemo "$WORK/data" -KleothDemoFilm "$FILM" -KleothDemoScript smoke >"$LOG" 2>&1 &
 PID=$!
 STATUS=0
 for _ in $(seq 1 180); do                  # the director's own watchdog fires at 150 s
