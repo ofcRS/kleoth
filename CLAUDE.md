@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1702 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1717 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -941,7 +941,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.11.0 (`feature/redesign-3-settings`, 2026-12-23): redesign stage 3, the new Settings. Verified: core 1597 / CLI 24 / capture 123,
   both builds, the release smoke test, the `settings` script (checks red first by undoing each), every page and sheet as
   pictures. Not yet: the running app by eye, a real permission click, VoiceOver, macOS 14–15.
-- Unreleased (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1702 / CLI 25 / capture 124,
+- Unreleased (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1717 / CLI 25 / capture 124,
   both builds, the release smoke test, every state as pictures, the `page` script. Not yet: real clicks and keys in the running app, the
   sound with headphones that change, a real reminder, VoiceOver, Reduce Motion, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`

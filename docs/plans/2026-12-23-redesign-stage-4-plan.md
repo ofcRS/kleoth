@@ -276,6 +276,9 @@ and "null when the ticks can't be read". `get_meeting` says the same in its desc
   2 s with an hour, 5.4 s with three (to the middle), the longest pass until then 0.09 and 0.12 s (optimized build).
 - A new transcript puts the one before it into `variants/<its tier>/`, one per tier. One made by the same engine again is kept there
   too, but the page offers only one version per engine, and it is replaced by the next one that is put away.
+- A new transcript that can't be put in its place stays in the meeting's folder as `transcript.<engine>.unsaved.json`, and the
+  message says so. Kleoth doesn't read that file: Try Again transcribes, and in the cloud pays, again. With no room even for that
+  file the transcript is lost.
 - A title typed while a job runs is written when the job ends or Kleoth quits. After a crash in between it is lost.
 - A reminder made by a click before the automation ever ran here is written nowhere. If you delete it, the header's button makes
   it again, since nothing says that it was there.
