@@ -35,6 +35,7 @@ struct SettingsAIAndKeysPage: View {
         keysSection
             .id(SettingsAnchor.keys)
         SettingsAIAppsSection()
+            .id(SettingsAnchor.aiApps)
         usageSection
     }
 
@@ -57,9 +58,7 @@ struct SettingsAIAndKeysPage: View {
                 }
             }
         } header: {
-            Text("Credentials")
-        } footer: {
-            SettingsFooter(SettingsText.keys)
+            SettingsSectionHeader("Keys", line: SettingsText.keys)
         }
     }
 
@@ -75,7 +74,6 @@ struct SettingsAIAndKeysPage: View {
         Section {
             if !hasKeys {
                 Text(SettingsText.usageWithoutKey)
-                    .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
                 if let account = usage.elevenLabs {
@@ -96,18 +94,16 @@ struct SettingsAIAndKeysPage: View {
                     HStack(spacing: KleothMetrics.spacingS) {
                         ProgressView().controlSize(.small)
                         Text("Fetching from the providers…")
-                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
                 }
                 if let error = usage.error {
                     KleothStatusLabel(error, systemImage: "exclamationmark.triangle", tone: .pending)
-                        .font(.caption)
+                        .font(.callout)
                 }
             }
         } header: {
-            HStack(spacing: KleothMetrics.spacingS) {
-                Text("Usage")
+            SettingsSectionHeader("Usage", line: hasKeys ? SettingsText.usage : nil) {
                 if usage.isLoading {
                     ProgressView()
                         .controlSize(.small)
@@ -116,43 +112,30 @@ struct SettingsAIAndKeysPage: View {
                     label: "Refresh usage", help: "Refresh usage from ElevenLabs and OpenRouter", action: refreshUsage)
                     .disabled(usage.isLoading || !hasKeys)
             }
-        } footer: {
-            if hasKeys { SettingsFooter(SettingsText.usage) }
         }
     }
 
     private func row(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            Text(title)
-                .font(.callout.weight(.medium))
-            Text(detail)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, KleothMetrics.spacingXS)
+        SettingsRowLabel(title, detail)
+            .monospacedDigit()
     }
 
     /// "17,231 of 100,000 credits this cycle · resets Jun 12", with the plan and a thin gauge.
     private func elevenLabsRow(_ account: ElevenLabsUsage) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            HStack(spacing: KleothMetrics.spacingS) {
-                Text("ElevenLabs")
-                    .font(.callout.weight(.medium))
+            LabeledContent {
                 if let tier = account.tier, !tier.isEmpty {
-                    KleothPill(tier.capitalized)
+                    Text(tier.capitalized)
                 }
-                Spacer(minLength: 0)
+            } label: {
+                row("ElevenLabs", Self.detail(account))
             }
-            Text(Self.detail(account))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
             if account.characterLimit > 0 {
                 ProgressView(value: min(1, Double(account.characterCount) / Double(account.characterLimit)))
                     .controlSize(.small)
                     .tint(.accentColor)
             }
         }
-        .padding(.vertical, KleothMetrics.spacingXS)
     }
 
     private static func detail(_ account: ElevenLabsUsage) -> String {
@@ -174,5 +157,38 @@ struct SettingsAIAndKeysPage: View {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: date)
+    }
+}
+
+/// A section's title with a small control beside it, its line and "How this
+/// works" under it: for a section whose line is about all its rows.
+struct SettingsSectionHeader<Beside: View>: View {
+    private let title: String
+    private let line: String?
+    private let help: SettingsHelpPopover?
+    private let beside: Beside
+
+    init(_ title: String, line: String? = nil, help: SettingsHelpPopover? = nil, @ViewBuilder beside: () -> Beside = { EmptyView() }) {
+        self.title = title
+        self.line = line
+        self.help = help
+        self.beside = beside()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: KleothMetrics.spacingS) {
+                SettingsSectionTitle(title)
+                beside
+            }
+            if let line {
+                Text(line)
+                    .font(KleothFont.small)
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            help
+        }
     }
 }

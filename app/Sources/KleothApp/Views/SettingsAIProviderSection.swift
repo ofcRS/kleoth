@@ -39,7 +39,7 @@ struct SettingsAIProviderSection: View {
             // detector caches for 10 min, so this only picks up changes. It
             // rides on the always-present picker row rather than the Section
             // itself — a `Form` should see an unmodified `Section` (the same
-            // reason `SettingsDictationPage` polls from its toggle row).
+            // reason the Dictation page polls from its switch).
             .task {
                 while !Task.isCancelled {
                     await controller.refreshProviderStatus()
@@ -64,30 +64,25 @@ struct SettingsAIProviderSection: View {
                 }
             }
         } header: {
-            HStack(spacing: KleothMetrics.spacingS) {
-                Text("AI provider")
-                Button {
+            SettingsSectionHeader("AI") {
+                SettingsRefreshButton(label: "Check again", help: "Check again which tools and servers are available") {
                     Task {
                         await AppConfig.detector.refresh()
                         await controller.refreshProviderStatus()
                     }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.borderless)
-                .help("Check again which tools and servers are available")
             }
         } footer: {
             Text(status?.footerText ?? "Checking installed AI tools…")
-                .font(.caption)
+                .font(KleothFont.small)
                 .foregroundStyle(.secondary)
         }
     }
 
-    /// The URL/key fields show when the local server is picked or is what
-    /// Automatic resolved to for either task.
+    /// The URL/key fields show when the local server is picked, is what
+    /// Automatic resolved to for either task, or draws the covers.
     private var showsServerFields: Bool {
-        if aiProvider == AIProvider.localServer.rawValue { return true }
+        if aiProvider == AIProvider.localServer.rawValue || controller.settings.coverSettings.engine == .localServer { return true }
         guard let status else { return false }
         for result in [status.summary, status.dictation] {
             if case let .success(selection) = result, selection.provider == .localServer { return true }
