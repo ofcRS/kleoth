@@ -22,11 +22,6 @@ public struct ProviderStatus: Sendable, Equatable {
          Self.line("Dictation", dictation, cannot: "clean up dictations")].joined(separator: " · ")
     }
 
-    /// Display names of every available provider, in auto order (onboarding caption).
-    public var detectedNames: [String] {
-        AIProvider.autoOrder.filter { snapshot[$0]?.isAvailable ?? false }.map(\.displayName)
-    }
-
     private static func line(_ task: String, _ result: Result<ProviderFactory.Selection, ProviderError>, cannot verb: String) -> String {
         switch result {
         case let .success(selection):

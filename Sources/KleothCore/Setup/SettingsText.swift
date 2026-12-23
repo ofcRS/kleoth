@@ -164,6 +164,23 @@ public enum SettingsText {
         return "Names meetings from your calendar. The title and people's names go to \(name) for each summary."
     }
 
+    /// The welcome window: who gets a summary's transcript and a dictation's
+    /// words. Not every AI does both (Codex writes summaries only).
+    public static func welcomeAI(summary: AIInUse, dictation: AIInUse) -> String {
+        switch (summary.name, dictation.name) {
+        case (nil, nil):
+            "Summaries and dictation cleanup need an AI: add an OpenRouter key in Settings, or install Ollama or Claude Code."
+        case let (summary?, dictation?) where summary == dictation:
+            "Summaries and dictation cleanup go to \(summary). Change it in Settings → Accounts."
+        case let (summary?, dictation?):
+            "Summaries go to \(summary), dictation cleanup to \(dictation). Change it in Settings → Accounts."
+        case let (summary?, nil):
+            "Summaries go to \(summary). Dictation cleanup has no AI yet: see Settings → Accounts."
+        case let (nil, dictation?):
+            "Dictation cleanup goes to \(dictation). Summaries have no AI yet: see Settings → Accounts."
+        }
+    }
+
     // MARK: - Messages
 
     public static func filesIn(folder: String) -> String { "No account needed. Your files are in \(folder)." }

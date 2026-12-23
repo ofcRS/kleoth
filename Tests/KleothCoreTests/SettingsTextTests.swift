@@ -111,6 +111,19 @@ import Testing
         }
     }
 
+    /// Codex writes summaries and cannot clean up a dictation.
+    @Test func theWelcomeWindowNamesTheAIOfEachTask() {
+        #expect(SettingsText.welcomeAI(summary: .named(.codex), dictation: .notSetUp)
+            == "Summaries go to Codex. Dictation cleanup has no AI yet: see Settings → Accounts.")
+        #expect(SettingsText.welcomeAI(summary: .named(.codex), dictation: .named(.openRouter))
+            == "Summaries go to Codex, dictation cleanup to OpenRouter. Change it in Settings → Accounts.")
+        #expect(SettingsText.welcomeAI(summary: .named(.claudeCode), dictation: .named(.claudeCode))
+            == "Summaries and dictation cleanup go to Claude Code. Change it in Settings → Accounts.")
+        #expect(SettingsText.welcomeAI(summary: .notSetUp, dictation: .named(.appleOnDevice))
+            == "Dictation cleanup goes to Apple's on-device AI. Summaries have no AI yet: see Settings → Accounts.")
+        #expect(SettingsText.welcomeAI(summary: .notSetUp, dictation: .notSetUp).contains("need an AI"))
+    }
+
     @Test func theSameReceiverIsNamedOnce() {
         let codex = AIInUse.named(.codex)
         for text in [SettingsText.namesAndSpellings([codex, codex]), SettingsText.covers(engine: .codex, summaryAI: codex)] {

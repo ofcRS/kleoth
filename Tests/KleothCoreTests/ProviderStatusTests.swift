@@ -14,11 +14,4 @@ import Testing
         let status = ProviderStatus(snapshot: [:], summary: .failure(.noProvider), dictation: .failure(.notSignedIn(tool: "Claude Code")))
         #expect(status.footerText == "Summaries: No AI provider available — open Settings → Accounts. · Dictation: Claude Code is not signed in. Open a terminal, run `claude`, and sign in.")
     }
-
-    @Test func detectedNamesListAvailableProvidersInAutoOrder() {
-        let status = ProviderStatus(
-            snapshot: [.openRouter: .available(detail: "k"), .claudeCode: .available(detail: "c"), .codex: .unavailable(reason: "x")],
-            summary: .failure(.noProvider), dictation: .failure(.noProvider))
-        #expect(status.detectedNames == ["Claude Code", "OpenRouter"])
-    }
 }
