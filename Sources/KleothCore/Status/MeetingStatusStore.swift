@@ -126,8 +126,15 @@ public struct MeetingStatusStore: Sendable {
     // MARK: - Private
 
     /// The one write path: reads again under the lock and writes only what
-    /// `body` changed. An object with nothing left in it is no file.
+    /// `body` changed. An object with nothing left in it is no file. The folder
+    /// keeps its date: History orders a meeting with no start time by it.
     private func change(in dir: URL, _ body: (inout [String: Any]) throws -> Void) throws {
+        let folderModified = (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate]
+        defer {
+            if let folderModified {
+                try? FileManager.default.setAttributes([.modificationDate: folderModified], ofItemAtPath: dir.path)
+            }
+        }
         let lock = AfterMeetingLock(dir.appendingPathComponent(Self.lockName), wait: true)
         defer { lock?.release() }
         let before = try Self.object(in: dir) ?? [:]

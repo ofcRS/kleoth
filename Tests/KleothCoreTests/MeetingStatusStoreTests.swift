@@ -120,6 +120,24 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// History orders a meeting without a start time by its folder's date.
+    @Test func theFolderKeepsItsDate() throws {
+        func folderDate() throws -> Date? {
+            try FileManager.default.attributesOfItem(atPath: dir.path)[.modificationDate] as? Date
+        }
+        let writes: [() throws -> Void] = [
+            { try self.store.recordMissingMicrophone(in: self.dir) },
+            { try self.store.recordFailure(.summary, message: "x", at: self.at, in: self.dir) },
+            { try self.store.dismissFailure(at: self.at, in: self.dir) },
+            { try self.store.clearFailure(in: self.dir) },
+        ]
+        for write in writes {
+            try FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: dir.path)
+            try write()
+            #expect(try folderDate() == at)
+        }
+    }
+
     @Test func aFolderThatCannotBeWrittenThrows() throws {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
