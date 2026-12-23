@@ -1,7 +1,7 @@
 import SwiftUI
 import KleothCore
 
-/// Settings → Accounts, top: which backend runs summaries and dictation
+/// Settings → AI and Keys, top: which backend runs summaries and dictation
 /// polish. One picker (Automatic + the five providers), the local server's
 /// URL/key when relevant, a live status row per provider and a footer that
 /// says what each task resolves to right now.
@@ -10,8 +10,7 @@ struct SettingsAIProviderSection: View {
     @Binding var aiProvider: String
     @Binding var localServerURL: String
     @Binding var localServerKey: String
-    /// Tells the window a field was saved on Return (its close-time baseline).
-    var submitted: (SettingsFormValues.Field) -> Void = { _ in }
+    let save: SettingsSave
 
     private var status: ProviderStatus? { controller.providerStatus }
 
@@ -49,18 +48,12 @@ struct SettingsAIProviderSection: View {
             }
 
             if showsServerFields {
-                TextField("Server URL", text: $localServerURL, prompt: Text(ProviderSettings.defaultLocalServerURL.absoluteString))
-                    .onSubmit {
-                        controller.updateLocalServerURL(localServerURL)
-                        submitted(.localServerURL)
-                    }
+                SettingsField("Server URL", text: $localServerURL, prompt: ProviderSettings.defaultLocalServerURL.absoluteString) {
+                    save(.localServerURL)
+                }
                 // Never displayed and never logged: the token only ever goes to
                 // the Keychain and out as the server's `Authorization` header.
-                SecureField("Server key (optional)", text: $localServerKey)
-                    .onSubmit {
-                        controller.updateLocalServerKey(localServerKey)
-                        submitted(.localServerKey)
-                    }
+                SettingsField("Server key (optional)", text: $localServerKey, isSecret: true) { save(.localServerKey) }
             }
 
             ForEach(AIProvider.allCases) { provider in

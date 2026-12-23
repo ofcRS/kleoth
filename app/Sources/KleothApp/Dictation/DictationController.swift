@@ -1506,6 +1506,11 @@ final class DictationController: ObservableObject {
             // so the responder-chain selector is the only route — don't "fix" it.
             // This is the one place on the dictation path where stealing focus
             // is intended.
+            // Without a key, to the key's field; else the last page. While the
+            // settings can't be read there is no telling, and the window says so.
+            if Keychain.isAvailable, (AppConfig.credentials().elevenLabsKey ?? "").isEmpty {
+                SettingsRouting.shared.go(to: .aiAndKeys, anchor: .keys)
+            }
             NSApp.activate(ignoringOtherApps: true)
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             pill.dismiss()

@@ -3,14 +3,11 @@ import AppKit
 import KleothCapture
 import KleothCore
 
-/// Settings → Screen Recording: the TCC state and a way into the folder.
+/// Settings → Permissions → Screen Recording: the TCC state.
 ///
-/// Deliberately two rows (design §2.6, §3.4). Screen recording has **no**
-/// preference of its own — no `Settings` field, no Keychain key, no
-/// `AppConfig` line, no toggle — because every knob v1 could expose (frame
-/// rate, bitrate, region memory) is either derived (`CaptureGeometry`) or
-/// chosen per session at the picker. The Settings window is a fixed 780×560
-/// and this section has to earn its two rows.
+/// Screen recording has no preference of its own: every knob it could have
+/// (frame rate, bit rate) is derived (`CaptureGeometry`) or chosen per
+/// recording at the picker.
 ///
 /// Reaches the controller through `@EnvironmentObject` only — never
 /// `ScreenRecordingController.shared`. Reading a `@Published` through a plain
@@ -41,11 +38,6 @@ struct SettingsScreenRecordingSection: View {
                         try? await Task.sleep(for: .seconds(1))
                     }
                 }
-
-            Button("Open Screen Recordings Folder") {
-                screenRecording.openRecordingsFolder()
-            }
-            .help("Reveal ~/Kleoth/screen-recordings in Finder, creating it if this is the first time")
         } header: {
             Text("Screen Recording")
         } footer: {
@@ -89,9 +81,6 @@ struct SettingsScreenRecordingSection: View {
     // MARK: - Section helpers
 
     /// The standard quiet footer caption used under each Settings section.
-    /// Duplicated from `SettingsView` on purpose — that one is `private` to its
-    /// own type, and this section is a separate file so the fixed-size window's
-    /// biggest view does not grow another 60 lines.
     private func captionFooter(_ text: String) -> some View {
         Text(text)
             .font(.caption)

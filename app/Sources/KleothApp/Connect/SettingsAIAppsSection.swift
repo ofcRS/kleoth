@@ -2,7 +2,7 @@ import AppKit
 import KleothCore
 import SwiftUI
 
-/// Settings → AI Apps (design 2026-12-08 §3): connect Kleoth's meetings to
+/// Settings → AI and Keys (design 2026-12-08 §3): connect Kleoth's meetings to
 /// Claude Code, Claude Desktop, Cursor and Codex in one click each. Replaces
 /// the meetings-MCP design's "copy the command" section; the JSON stays one
 /// click away for any other MCP app.

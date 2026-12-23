@@ -327,7 +327,7 @@ struct MeetingDetailView: View {
             Text(text)
                 .foregroundStyle(.secondary)
             Button("Open Settings") {
-                SettingsRouting.shared.go(to: .accounts, anchor: SettingsAnchor.summaries)
+                SettingsRouting.shared.go(to: .aiAndKeys, anchor: .provider)
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 openSettings()
             }

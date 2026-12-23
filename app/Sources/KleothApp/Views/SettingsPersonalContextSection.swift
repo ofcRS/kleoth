@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import KleothCore
 
-/// Settings → Meetings → Personal context (design 2026-12-06): the opt-in
+/// Settings → Summaries → Personal context (design 2026-12-06): the opt-in
 /// switch, whose caption says what goes where; the profile (`me.md`: Edit,
 /// its size); the people files (how many, Rebuild); the folder; and a preview
 /// of exactly what the next summary would carry. No illustration.

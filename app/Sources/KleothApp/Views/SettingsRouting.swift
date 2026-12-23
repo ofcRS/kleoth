@@ -1,29 +1,17 @@
 import Combine
 import KleothCore
-import SwiftUI
-
-/// The ids of the Settings sections the Overview's buttons go to (design
-/// 2026-12-08 §6): each section carries one with `.id(_:)`, and
-/// `SettingsView` scrolls to it once its page shows.
-enum SettingsAnchor {
-    static func afterMeeting(_ action: AfterMeetingAction) -> String { "afterMeeting.\(action.rawValue)" }
-    static let transcription = "meetings.transcription"
-    static let summaries = "accounts.provider"
-    static let elevenLabs = "accounts.credentials"
-    static let liveCheck = "meetings.liveCheck"
-    static let aiApps = "aiApps.list"
-}
 
 /// Where Settings should go next: a page and, on it, a section. Set by the
-/// Overview's buttons, consumed by `SettingsView` (which switches the page,
-/// then scrolls once the page's form is there).
+/// Overview's buttons, a meeting without an AI and the pill; consumed by
+/// `SettingsView` (which switches the page, then scrolls to the section whose
+/// `.id(_:)` is the anchor, once the page's form is there).
 @MainActor
 final class SettingsRouting: ObservableObject {
     static let shared = SettingsRouting()
 
     struct Request: Equatable {
         var page: SettingsPage
-        var anchor: String?
+        var anchor: SettingsAnchor?
         /// Bumped per request: the same place twice still scrolls.
         var serial: Int
     }
@@ -38,7 +26,7 @@ final class SettingsRouting: ObservableObject {
 
     private init() {}
 
-    func go(to page: SettingsPage, anchor: String? = nil) {
+    func go(to page: SettingsPage, anchor: SettingsAnchor? = nil) {
         serial += 1
         request = Request(page: page, anchor: anchor, serial: serial)
     }

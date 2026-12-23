@@ -1,14 +1,14 @@
 import SwiftUI
 import KleothCore
 
-/// Settings → Meetings, after Summarization: meeting covers (design docs
+/// Settings → Summaries: meeting covers (design docs
 /// `2026-09-24-meeting-illustrations.md` §3.1 and
 /// `2026-12-16-covers-looks-and-rating.md` §2, §5). The engine picker is the
 /// opt-in — Off by default, because every engine spends money, plan quota or
 /// GPU memory — with a live status line per engine; once an engine is picked,
 /// the automatic toggle, the look and (for the HTTP engines) the image model.
 /// Plain rows and short captions: no artwork in Settings, and no
-/// prices, since money stays in Accounts → Usage.
+/// prices, since money stays in AI and Keys, Usage.
 ///
 /// The four values live in `SettingsView` so `commitAll()` can flush an
 /// unsubmitted model edit when the window goes away. `loadFromController()`
@@ -42,21 +42,9 @@ struct SettingsCoversSection: View {
                     Text(engine.displayName).tag(engine.rawValue)
                 }
             }
-            .onChange(of: coverEngine) { oldValue, newValue in
-                // A model typed for the old engine but never submitted would be
-                // lost to the re-seed below, so it is written first, compared
-                // trimmed as `commitAll()` does. Only on a pick (the new value
-                // differs from the stored engine): on a `loadFromController()`
-                // re-seed the field already holds the NEW engine's override,
-                // which must never land on the old one.
-                if newValue != stored.engineStorageValue,
-                   let old = CoverEngine(rawValue: oldValue), old.takesModel,
-                   coverModel.trimmingCharacters(in: .whitespacesAndNewlines) != (stored.models[old] ?? "") {
-                    controller.updateCoverModel(coverModel, for: old)
-                }
-                // The model field edits the picked engine's override: show what
-                // is stored for the new one (the `syncProviderModels` idiom).
-                coverModel = CoverEngine(rawValue: newValue).flatMap { stored.models[$0] } ?? ""
+            // `SettingsView` fills the model field for the new engine, after it
+            // wrote what was typed for the old one.
+            .onChange(of: coverEngine) { _, newValue in
                 guard newValue != stored.engineStorageValue else { return }
                 controller.updateCoverEngine(CoverEngine(rawValue: newValue))
             }
@@ -138,7 +126,7 @@ struct SettingsCoversSection: View {
     // MARK: - Caption
 
     /// Who reads what (covers looks and rating design §5) and what the picked
-    /// engine spends. Never a price: money appears only in Accounts → Usage.
+    /// engine spends. Never a price: money appears only in AI and Keys, Usage.
     private var captions: [String] {
         guard let engine = pickedEngine else { return [SettingsText.coversOff] }
         return [SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary)), SettingsText.coverEngine(engine)]

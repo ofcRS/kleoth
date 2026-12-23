@@ -44,7 +44,7 @@ final class DemoDirector {
         /// the window itself. Drawn like `rating` (`DemoSettingsPictures.swift`).
         case settings
         /// The packaged-app smoke test (`app/smoke-test.sh`): History's three
-        /// scopes with a meeting open, then Settings' six pages, one captioned
+        /// scopes with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
         case smoke
     }
@@ -234,9 +234,10 @@ final class DemoDirector {
     }
 
     /// Settings as the app shows it: the same view and controllers the
-    /// `Settings` scene injects, at the size the view fixes for itself.
+    /// `Settings` scene injects, at the size its window opens with: 720 and
+    /// the title bar's 32, or the title bar covers the sidebar's first row.
     private func makeSettingsWindow(recording: RecordingController, dictation: DictationController, screen: ScreenRecordingController) -> NSWindow {
-        let root = SettingsView()
+        let root = SettingsView(height: 720)
             .environmentObject(recording)
             .environmentObject(dictation)
             .environmentObject(screen)
@@ -251,7 +252,7 @@ final class DemoDirector {
             .environmentObject(LiveCheckController.sharedInstance())
             // Never started in demo mode: every switch shows off, nothing is written or asked for.
             .environmentObject(AfterMeetingController.sharedInstance())
-        return present(root, size: CGSize(width: 780, height: 560), title: "Settings")
+        return present(root, size: CGSize(width: 780, height: 752), title: "Settings")
     }
 
     private func present<Root: View>(_ root: Root, size: CGSize, title: String) -> NSWindow {
@@ -675,11 +676,11 @@ final class DemoDirector {
             writer.add(image, pointSize: window.frame.size, caption: name, time: Double(seen.count))
             return image
         }
-        func expect(_ text: String, in image: CGImage?, on name: String) {
+        func expect(_ text: String, in image: CGImage?, on name: String, isShown: Bool = true) {
             guard let image else { return }
             let lines = Self.recognizeLines(in: image).map(\.0)
-            guard !lines.contains(where: { $0.localizedCaseInsensitiveContains(text) }) else { return }
-            failures.append("\(name): no “\(text)” on screen (read: \(lines.prefix(16).joined(separator: " | ")))")
+            guard lines.contains(where: { $0.localizedCaseInsensitiveContains(text) }) != isShown else { return }
+            failures.append("\(name): \(isShown ? "no " : "")“\(text)” on screen (read: \(lines.prefix(16).joined(separator: " | ")))")
         }
 
         guard let meeting = recording.recentMeetings.first else {
@@ -699,23 +700,44 @@ final class DemoDirector {
         // Settings, page by page, through the page it remembers (`@AppStorage`).
         window?.orderOut(nil)
         window = makeSettingsWindow(recording: recording, dictation: dictation, screen: screen)
+        // Stands on AI and Keys below what the page shows at first.
+        let belowTheFold = "Add a key to see usage"
         for page in SettingsPage.allCases {
-            UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.storageKey)
+            // One of them as 0.10.0 remembered it.
+            UserDefaults.standard.set(page == .aiAndKeys ? "accounts" : page.rawValue, forKey: SettingsPage.storageKey)
             await hold(1.2)
             let name = "Settings · \(page.title)"
             let image = shot(name)
-            // The recorder's placeholder comes from KeyboardShortcuts' own
-            // bundle: without it the row shows the key, "record_shortcut" (#22).
-            // A fresh demo copy has no shortcut set, so the placeholder shows.
-            if page == .general { expect("Record Shortcut", in: image, on: name) }
-            // After a Meeting: its first switch, all off on a demo launch.
-            if page == .afterMeeting { expect("Write a note for each meeting", in: image, on: name) }
-            // Overview: its rows (design 2026-12-08 §6), nothing set up on a demo launch.
-            if page == .overview { expect("Cloud transcription", in: image, on: name) }
-            // AI Apps: the four apps' rows; a demo launch reads and writes no config.
-            if page == .aiApps { expect("Claude Desktop", in: image, on: name) }
+            expect(smokeWord(on: page), in: image, on: name)
+            if page == .aiAndKeys { expect(belowTheFold, in: image, on: name, isShown: false) }
         }
+        // A jump: another page, then down to the section it names. A demo
+        // launch reads and writes no AI app's settings.
+        SettingsRouting.shared.go(to: .aiAndKeys, anchor: .aiApps)
+        await hold(1.5)
+        let jump = "Settings · to the AI apps"
+        let landed = shot(jump)
+        expect("Claude Desktop", in: landed, on: jump)
+        expect(belowTheFold, in: landed, on: jump)
         return failures
+    }
+
+    /// Words that stand on the page itself, near its top, and neither in the
+    /// sidebar nor in the title bar.
+    private func smokeWord(on page: SettingsPage) -> String {
+        switch page {
+        case .overview: "Cloud transcription"
+        // The recorder's placeholder comes from KeyboardShortcuts' own
+        // bundle: without it the row shows the key, "record_shortcut" (#22).
+        // A fresh demo copy has no shortcut set, so the placeholder shows.
+        case .general: "Record Shortcut"
+        case .meetings: "Offer to record calls"
+        case .summaries: "Use personal context"
+        case .dictation: "fn and shift to dictate"
+        case .aiAndKeys: "ElevenLabs API key"
+        case .automations: "Write a note for each meeting"
+        case .permissions: "Accessibility"
+        }
     }
 
     /// The capture's pixels, hashed: two screens alike to the byte hash alike.

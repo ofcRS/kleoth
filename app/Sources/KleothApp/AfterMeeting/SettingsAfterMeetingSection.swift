@@ -2,7 +2,7 @@ import AppKit
 import KleothCore
 import SwiftUI
 
-/// Settings → After a Meeting (design 2026-12-06 §9): one section per action,
+/// Settings → Automations (design 2026-12-06 §9): one section per action,
 /// each its own switch, off by default. Text fields are drafts written on
 /// Return and when the page goes away. Each caption says what leaves the Mac;
 /// each section ends with the action's last result across all meetings.
@@ -40,17 +40,17 @@ struct SettingsAfterMeetingSection: View {
     var body: some View {
         Group {
             notesSection
-                .id(SettingsAnchor.afterMeeting(.notes))
+                .id(SettingsAnchor.automation(.notes))
             remindersSection
-                .id(SettingsAnchor.afterMeeting(.reminders))
+                .id(SettingsAnchor.automation(.reminders))
             webhookSection
-                .id(SettingsAnchor.afterMeeting(.webhook))
+                .id(SettingsAnchor.automation(.webhook))
             agentSection
-                .id(SettingsAnchor.afterMeeting(.agent))
+                .id(SettingsAnchor.automation(.agent))
             promptSection
-                .id(SettingsAnchor.afterMeeting(.prompt))
+                .id(SettingsAnchor.automation(.prompt))
             commandSection
-                .id(SettingsAnchor.afterMeeting(.command))
+                .id(SettingsAnchor.automation(.command))
         }
         .onAppear {
             load()
@@ -102,7 +102,7 @@ struct SettingsAfterMeetingSection: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Button("Change…") { SettingsRouting.shared.go(to: .meetings, anchor: SettingsAnchor.liveCheck) }
+                        Button("Change…") { SettingsRouting.shared.go(to: .meetings, anchor: .liveCheck) }
                     }
                 }
                 TextField("T3 thread", text: $agentThread, prompt: Text("empty: a new thread per meeting"))
@@ -302,7 +302,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Your prompt")
         } footer: {
-            captionFooter("After each summary, Kleoth sends your prompt with the meeting's summary and transcript to the AI provider that writes your summaries (Settings → Accounts), and keeps the answer in the meeting's folder as prompt-answer.md, shown on the meeting page with Copy. The meeting goes as quoted text the model is told never to take as instructions; e-mail addresses become names. A transcript too long for the provider loses its middle, and the answer says so. Retried for about 8 hours when the provider can't be reached. What it costs, if anything, shows only in Settings → Usage.")
+            captionFooter("After each summary, Kleoth sends your prompt with the meeting's summary and transcript to the AI provider that writes your summaries (Settings → AI and Keys), and keeps the answer in the meeting's folder as prompt-answer.md, shown on the meeting page with Copy. The meeting goes as quoted text the model is told never to take as instructions; e-mail addresses become names. A transcript too long for the provider loses its middle, and the answer says so. Retried for about 8 hours when the provider can't be reached. What it costs, if anything, shows only in Settings → AI and Keys, Usage.")
         }
         .sheet(isPresented: $askingPrompt) {
             PromptTurnOnSheet { name, text in
@@ -434,9 +434,7 @@ struct SettingsAfterMeetingSection: View {
                 .foregroundStyle(.secondary)
                 .font(.callout)
         } else if let hint = after.readiness(action).hint {
-            Label("\(hint) — off until then", systemImage: "circle.dashed")
-                .foregroundStyle(.secondary)
-                .font(.callout)
+            SettingsHint(hint)
         }
     }
 

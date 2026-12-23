@@ -32,9 +32,7 @@ struct SettingsLiveCheckSection: View {
                     .foregroundStyle(.secondary)
                     .font(.callout)
             } else if let hint = live.readiness.hint {
-                Label("\(hint) — off until then", systemImage: "circle.dashed")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
+                SettingsHint(hint)
             }
             if live.settings.enabled {
                 TextField("SSH host", text: $host, prompt: Text("devbox or user@host"))

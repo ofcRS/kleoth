@@ -75,12 +75,12 @@ struct SettingsOverviewSection: View {
     private func go(_ target: SetupOverview.Target) {
         let routing = SettingsRouting.shared
         switch target {
-        case .transcription: routing.go(to: .meetings, anchor: SettingsAnchor.transcription)
-        case .cloudTranscription: routing.go(to: .accounts, anchor: SettingsAnchor.elevenLabs)
-        case .summaries: routing.go(to: .accounts, anchor: SettingsAnchor.summaries)
-        case .afterMeeting(let action): routing.go(to: .afterMeeting, anchor: SettingsAnchor.afterMeeting(action))
-        case .liveCheck: routing.go(to: .meetings, anchor: SettingsAnchor.liveCheck)
-        case .aiApps: routing.go(to: .aiApps, anchor: SettingsAnchor.aiApps)
+        case .transcription: routing.go(to: .meetings, anchor: .transcription)
+        case .cloudTranscription: routing.go(to: .aiAndKeys, anchor: .keys)
+        case .summaries: routing.go(to: .aiAndKeys, anchor: .provider)
+        case .afterMeeting(let action): routing.go(to: .automations, anchor: .automation(action))
+        case .liveCheck: routing.go(to: .meetings, anchor: .liveCheck)
+        case .aiApps: routing.go(to: .aiAndKeys, anchor: .aiApps)
         }
     }
 }

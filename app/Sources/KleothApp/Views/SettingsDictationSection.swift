@@ -2,26 +2,18 @@ import SwiftUI
 import AppKit
 import KleothCore
 
-/// Settings → Dictation: the opt-in toggle, the Accessibility gate, the polish
-/// model, whether the field dictated into is read, and the personal dictionary.
+/// Settings → Dictation: the opt-in switch, the Accessibility access it needs,
+/// the clean-up model, and whether the field dictated into is read.
 ///
 /// Reaches the controller through `@EnvironmentObject` only — never
 /// `DictationController.shared`. Reading a `@Published` through a plain static
 /// does not subscribe the view, so the live trust state would never refresh.
-///
-/// The model slug and the dictionary text are owned by `SettingsView` (passed
-/// in as bindings) so its `commitAll()` can flush unsubmitted edits when the
-/// window goes away, exactly like the keys and the output folder.
 struct SettingsDictationSection: View {
     @EnvironmentObject private var dictation: DictationController
-    /// Names the AIs that get the dictionary (`aiInUse`).
-    @EnvironmentObject private var controller: RecordingController
 
     /// The polish model slug, mirrored in `SettingsView` so `commitAll()` and
     /// the catalog refresh (`keepingAll:`) both see it.
     @Binding var dictationModel: String
-    /// The dictionary editor's text, one term per line.
-    @Binding var dictionaryText: String
     /// The shared, filtered OpenRouter catalog. Already pinned to keep both the
     /// summary default and `dictationModel`, so neither can vanish.
     let availableModels: [String]
@@ -31,28 +23,13 @@ struct SettingsDictationSection: View {
     @Binding var providerModel: String
     let serverModels: [String]
 
-    /// Debounce for the dictionary editor — writing the file on every keystroke
-    /// would rewrite `~/.config/kleoth/dictionary.json` a hundred times a line.
-    @State private var dictionarySaveTask: Task<Void, Never>?
-
     /// Transient acknowledgement for "Reset pill position" — see `resetPillPosition()`.
     @State private var didResetPillPosition = false
     @State private var pillResetTask: Task<Void, Never>?
 
     var body: some View {
         Section {
-            Toggle("Enable hold-to-talk dictation", isOn: enabledBinding)
-                // Trust can be granted (or revoked) in System Settings while this
-                // window is open and macOS posts no notification for it, so poll
-                // gently. It rides on the always-present toggle row rather than the
-                // Section itself (a `Form` should see an unmodified `Section`), and
-                // `.task` cancels the loop when the row goes away.
-                .task {
-                    while !Task.isCancelled {
-                        dictation.refreshTrust()
-                        try? await Task.sleep(for: .seconds(1))
-                    }
-                }
+            Toggle("Hold fn and shift to dictate", isOn: enabledBinding)
 
             LabeledContent("Shortcut") {
                 Text(DictationDefaults.hotkeyDescription)
@@ -60,7 +37,7 @@ struct SettingsDictationSection: View {
             }
             .help(SettingsText.dictationShortcut)
 
-            accessibilityRow
+            SettingsAccessibilityRow()
 
             if showsGlobeKeyHint {
                 globeKeyHint
@@ -89,15 +66,13 @@ struct SettingsDictationSection: View {
                 Text("Kleoth reads your selection and the text around the cursor in the field you dictate into, and sends it with your words to the AI provider so the result fits. A selection is rewritten together with what you say. Password fields and password managers are never read.")
             }
 
-            dictionaryEditor
-
             Button(didResetPillPosition ? "Position reset" : "Reset pill position") {
                 resetPillPosition()
             }
         } header: {
             Text("Dictation")
         } footer: {
-            captionFooter("Hold fn+shift anywhere and speak; release and Kleoth pastes polished text into the app you're in. Double-tap to keep it listening hands-free, or tap ⌘ while holding to switch a dictation that ran long. Audio is uploaded to ElevenLabs to transcribe and the text goes to the AI provider chosen in Settings → Accounts to clean up — the audio is deleted right after, and only the text is kept in ~/Kleoth/dictations. \(contextFooter)")
+            captionFooter("Hold fn+shift anywhere and speak; release and Kleoth pastes polished text into the app you're in. Double-tap to keep it listening hands-free, or tap ⌘ while holding to switch a dictation that ran long. Audio is uploaded to ElevenLabs to transcribe and the text goes to the AI provider chosen in Settings → AI and Keys to clean up — the audio is deleted right after, and only the text is kept in ~/Kleoth/dictations. \(contextFooter)")
         }
     }
 
@@ -134,35 +109,6 @@ struct SettingsDictationSection: View {
         )
     }
 
-    // MARK: - Accessibility
-
-    @ViewBuilder
-    private var accessibilityRow: some View {
-        if dictation.isTrusted {
-            KleothStatusLabel("Accessibility access granted", systemImage: "checkmark.circle.fill", tone: .success)
-                .font(.callout)
-                .labelStyle(.titleAndIcon)
-        } else {
-            VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Accessibility access")
-                            .font(.callout)
-                        Text(SettingsText.accessibility)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: KleothMetrics.spacingM)
-                    Button("Grant…") { dictation.requestAccessibility() }
-                    Button("Open System Settings") { AccessibilityPermission.openSystemSettings() }
-                }
-                Text(SettingsText.shortcutSilent)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
     // MARK: - Globe key
 
     /// macOS maps the fn/🌐 key to the emoji picker or system dictation by
@@ -193,62 +139,6 @@ struct SettingsDictationSection: View {
     private func openKeyboardSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.keyboard") else { return }
         NSWorkspace.shared.open(url)
-    }
-
-    // MARK: - Personal dictionary
-
-    private var dictionaryEditor: some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            Text("Personal dictionary")
-                .font(.callout)
-            TextEditor(text: $dictionaryText)
-                .font(.callout.monospaced())
-                .frame(minHeight: 90)
-                .scrollContentBackground(.hidden)
-                .padding(KleothMetrics.spacingXS)
-                .background(
-                    Color(nsColor: .textBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusControl, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusControl, style: .continuous)
-                        .strokeBorder(KleothPalette.hairlineStroke, lineWidth: KleothMetrics.hairline)
-                )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(dictionaryCount)
-                Text(SettingsText.namesAndSpellings(dictionaryReaders))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, KleothMetrics.spacingXS)
-        .onChange(of: dictionaryText) { _, newValue in
-            scheduleDictionarySave(newValue)
-        }
-    }
-
-    private var dictionaryCount: String {
-        let count = PersonalDictionaryStore.parse(text: dictionaryText).count
-        return count == 1 ? "1 term" : "\(count) terms"
-    }
-
-    /// The AIs the terms go to besides ElevenLabs: the one that writes the
-    /// summaries, and the one that cleans up dictations while dictation is on.
-    private var dictionaryReaders: [AIInUse] {
-        [controller.aiInUse(.summary)] + (dictation.isEnabled ? [controller.aiInUse(.dictation)] : [])
-    }
-
-    /// Cancel-and-restart debounce: the file is written 0.5 s after the last
-    /// keystroke. `SettingsView.commitAll()` flushes whatever is pending when
-    /// the window closes, so nothing is lost if the user quits mid-edit.
-    private func scheduleDictionarySave(_ text: String) {
-        dictionarySaveTask?.cancel()
-        dictionarySaveTask = Task {
-            try? await Task.sleep(for: .seconds(0.5))
-            guard !Task.isCancelled else { return }
-            dictation.saveDictionaryTerms(PersonalDictionaryStore.parse(text: text))
-        }
     }
 
     // MARK: - Pill position
