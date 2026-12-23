@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Added
+
+- Tasks can be ticked. The ticks are kept in `tasks.json` in the meeting's folder.
+- Add to Reminders on a task, also with the automation off.
+- A click on a time plays from there, and the page follows.
+- Write the Summary Again. It sends the transcript to your AI.
+- The answers of Check that are on the meeting's page.
+- Copy Tasks, Transcript and Link.
+- `kleoth show` and the MCP tools say which tasks are done. Connected AI apps can see it.
+
+### Changed
+
+- A meeting's page: summary, tasks, overview, what each person said, transcript, and the player at the bottom.
+- Model, language, size, transcript versions and the cover's look are behind the info button.
+- A click on a meeting's title renames it.
+- Before a new summary, the page says what goes to your AI and which automations then run.
+- The Reminders automation looks in all lists, so a task you moved is not added twice.
+- Move to Trash on the page no longer asks.
+
+### Fixed
+
+- A transcript could be replaced without a copy after a failed new transcription.
+- A typed title could be lost when a job started.
+- Playback could stop for good after headphones were changed.
+- A summary that can't be read no longer hides the transcript.
+- A failed search in Reminders could add a task twice.
+- Nothing more is added to Reminders after the time limit.
+- A damaged `actions.json` crashed Kleoth.
+
 ## [0.11.0] — 2026-12-23
 
 ### Added

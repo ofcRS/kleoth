@@ -31,14 +31,14 @@ server. It is free and open source (Apache-2.0).
    [WhisperKit](https://github.com/argmaxinc/WhisperKit) on the Apple Neural Engine. It is free,
    offline after a one-time ~600 MB model download, and needs no key. The language is detected
    automatically (English, Russian and dozens more), or pinned in Settings. Transcribing on stop is
-   opt-in. Otherwise you choose per meeting: **Transcribe** (on device) or **Transcribe in cloud**
-   ([ElevenLabs Scribe](https://elevenlabs.io), your key). Doing both keeps both versions, and you
-   switch between them.
+   opt-in. Otherwise you choose per meeting: **Transcribe On-device** or **Fully Transcribe in the
+   Cloud** ([ElevenLabs Scribe](https://elevenlabs.io), your key). Doing both keeps both versions, and
+   you switch between them behind the info button. A click on a time in the transcript plays from there.
 3. **Know who said what.** Your mic and the system audio are separate channels, so "You" and "Them"
-   need no guesswork. Rename a speaker to a real name and the summary's action items and highlights
-   follow.
-4. **Summarize.** A TL;DR, an overview, action items and per-speaker highlights, written in the
-   meeting's own language. The summary runs right after each transcription, on your AI provider:
+   need no guesswork. Rename a speaker to a real name and the summary follows.
+4. **Summarize.** A TL;DR, tasks, an overview and what each person said, written in the
+   meeting's own language. Tick a task when it is done (the ticks are in `tasks.json` in the meeting's
+   folder), or add it to Reminders. The summary runs right after each transcription, on your AI provider:
    Claude Code, Codex, a local Ollama or LM Studio server, or OpenRouter. On Automatic, the
    default, that is the first one Kleoth finds (see [AI providers](ai-providers.md)). A summary is
    saved only when it is complete. One that comes back cut off or with a section missing is
@@ -46,7 +46,7 @@ server. It is free and open source (Apache-2.0).
    a **Try Again** button. It is never saved half-empty.
 5. **A cover, if you want one.** Off by default. With covers on, each summarized meeting gets a
    picture across the top of its page that shows what it was about, in one of six looks picked at
-   random; click it to see it full size. Rate it under the picture, and the next ones follow your
+   random; click it to see it full size. Rate it after the tasks, and the next ones follow your
    taste. See [Meeting covers](../README.md#meeting-covers).
 
 ## Calls that ask to be recorded

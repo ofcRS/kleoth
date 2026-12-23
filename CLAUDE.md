@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1597 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1702 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -51,6 +51,7 @@ bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-co
 bash app/branding-src/demo/make-demos.sh                          # README demo GIFs from the real pill → docs/assets/demo-*.gif
 bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + viewer GIFs, screenshot-detail.png: a KleothDemo.app copy (-KleothDemo) films its own window
 bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
+KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching; run after every change to it
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
@@ -67,7 +68,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 - `KleothCore`: Models, `HTTPTransport` seam, `Transcription/` (`Transcriber` protocol, `ScribeClient`,
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
   SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
-  meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingProblem` = where a failure is said), `Config/` (Settings, Credentials, Keychain,
+  meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingTaskStore` = `tasks.json`, `MeetingProblem` = where a failure is said),
+  `Page/` (the meeting page without a view: content, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -127,7 +129,8 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
-  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar and
+  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
+  `Meeting/` = its header, tasks, texts, transcript, cards, player, toolbar and scrolling, SettingsView = flat `HStack` sidebar and
   every field's state, `Settings/` = a file per page, their rows and the sheets, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
 - Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`, `livecheck`.
@@ -141,7 +144,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 `docs/plans/2026-12-06-meetings-mcp.md`, `docs/plans/2026-12-06-personal-context.md`, `docs/plans/2026-12-06-after-meeting.md`,
 `docs/plans/2026-12-07-unfinished-meetings.md` (quit/crash/kill during a meeting), `docs/plans/2026-12-08-connect-ai.md`
 (AI apps, readiness + Overview, Your prompt, Your agent), `docs/plans/2026-12-23-redesign.md` (the new window, stages 1–8) +
-`…-stage-2-plan.md` (states and words; its last table = what differs from the design).
+`…-stage-2-plan.md` (states and words) and `…-stage-4-plan.md` (the meeting page); their last tables = what differs from the design.
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
@@ -171,6 +174,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `variant.json`, written before the files move. A failure older than its step's file is ignored. Writes hold `.status.lock`,
   keep unknown keys, never go through a link or over a file that isn't a JSON object. Limits: ≤ 0.9.1 ignores the flag;
   `kleoth summarize` during a rerun in the app can remove it; a broken or linked `status.json` can't hold it.
+- `tasks.json` in a meeting folder (none = nothing ticked): `version` 1, `tasks` [`key` = `AfterMeetingReminders.itemKey`,
+  `done_at`], ticked tasks only, never their text; one for every version of the transcript. Only the app writes it, never in
+  demo mode, under `.tasks.lock`; unknown keys kept, an unreadable or linked file never written over ("Ticks can't be read.");
+  removed when nothing is left in it. Ticks go to `kleoth show`/`--json` and MCP (`done`, null = unreadable), nowhere else.
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
   `context/people/<slug>-<8 hex>.md` (hash = FNV-1a of `MeetingAttendee.identityKey`; Kleoth's part between the WHOLE
   LINES `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the user's; no markers = no notes sent, the next
@@ -325,6 +332,17 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   780 wide, 560–900 high by the user (`windowResizeBehavior`, macOS 15; 720 on 14). A permission is one `SettingsPermissionRow`
   everywhere; Reminders access can also be asked there; call audio is never "Allowed" (macOS doesn't say). What the
   `settings` script checks first: a store as 0.10.0 left it shows the same values and looking writes nothing.
+- **The meeting page (2026-12-24, `feature/redesign-4-meeting-page`, design `docs/plans/2026-12-23-redesign.md` §4.2, stage 4
+  plan):** cover, title (a click renames), facts, summary, tasks, Checked during the call, overview, What each person said,
+  transcript, After this meeting; the player lies over the bottom; Copy and "…" in the toolbar. Model, language, size, versions
+  and the cover's look are behind the info button. Summary, transcript and ticks are read separately: one that can't be read
+  hides nothing else. The page follows the player after a click on a time, or Play with the transcript on screen, until the
+  user scrolls. The transcript is drawn in blocks of 25 turns, one per turn of the main loop (`TranscriptBlocks`); what changes
+  often (clock, heard turn, ticks, blocks) is its own object the page doesn't watch, else every change lays the whole transcript
+  out. `MeetingPageScroll.name` is the page's `NSScrollView` identifier: find it by that, never by size.
+  Every button that leads to a new summary says what goes to whom and which automations then run (`NewSummaryLines`).
+  Add to Reminders works with the automation off, asks for access on that click, and writes no entry to `actions.json` where
+  there is none (an entry would stop the automatic round); a task's own button makes a deleted reminder again.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
   `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
   status line). The transcript is saved BEFORE the summary is asked for; a title or names given meanwhile are kept. Try Again
@@ -361,10 +379,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   failure (HTTP engines only); budgets: scene 120 s (asked again only for a name), image local 300 / Codex 240 / OpenRouter
   90 s. Cloud jobs run on `CoverController`'s own serial tail, local ones via `enqueuePipelineJob`; a cover
   never marks a meeting processing. Money only in Settings → AI and Keys, Usage (the covers row sums `cover.json` `cost`).
-  Presentation (2026-09-25): the meeting page is one scroll (player included) that opens with the cover full width
+  Presentation (2026-09-25): the meeting page is one scroll that opens with the cover full width
   (`CoverHeroGeometry`: width ÷ 2 clamped 200–400 pt, parallax 0.35 with 80 pt of hidden reveal, overscroll
-  stretch, none under Reduce Motion; `visualEffect` + `.scrollView`, macOS 14), title + TL;DR under it, Quick Look
-  on click, the menu on right-click / `…` or a header chip without a picture; rows 56 pt only with a picture or a
+  stretch, none under Reduce Motion; `visualEffect` + `.scrollView`, macOS 14), Quick Look
+  on click, the menu on right-click and in the page's "…", drawing and failed as a line under the facts; rows 56 pt only with a picture or a
   job; a demo launch shows covers (`showsCovers`) and draws none. Design: `docs/plans/2026-09-24-meeting-illustrations.md`
   (§10 addendum for the full-width cover). Wide since 2026-09-28 (§10 landscape addendum): every `cover.jpg` is a
   centred 16:9 crop ≤ 1536 px wide (OpenRouter `aspect_ratio` 16:9, Codex 1536×864, local 1536×1024), the prompt keeps
@@ -390,8 +408,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   for a mention; lettering never becomes "someone": its clause goes whole, the prompt says no text); a hit never fails a cover, and every paid call's cost is in `cover.json`. The rating row's state is
   `CoverRatingCache` (per cover `created_at`, generations, background refresh on activation). Comments may change
   taste, never the hard rules. Comments go to
-  the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row asks
-  only for a `drawn` cover in a new look, never in demo mode. `cover.json` `created_at` is the cover's identity.
+  the scene step only, never to the image engine, MCP, search or after-meeting (`CoverPrivacyTests`). The rating row (after the
+  tasks) asks only for a `drawn` cover in a new look, never in demo mode; Rate This Cover… in "…" brings it back. `cover.json` `created_at` is the cover's identity.
 - **Meetings in the pill (2026-09-25):** the meeting bar shows for EVERY meeting (any start path; dictation off
   or the pill hidden for the hour too — the hot-mic rule). `.saving` is owner-checked (both captures use it);
   one queued confirmation slot with its owner. The pill's Meeting button just calls `start()` (consent = the
@@ -543,9 +561,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   sanitized, never a path outside the folder; EACCES/EPERM on the folder = permanent, naming it (TCC on Documents,
   Desktop, iCloud Drive); an unreadable or iCloud-evicted previous note = transient, never a `(2)`; the write runs on
   a GCD thread under a 60 s `withDeadline`. Reminders: EventKit full access (no write-only level for reminders),
-  asked only by the Settings switch, never in demo mode or the CLI; items keyed by task hash, never updated or deleted;
-  the Kleoth list goes to the default list's account, else iCloud, else local; before creating, the list is searched
-  for reminders carrying the meeting's link (a lost record write adopts them); the round runs under a 120 s deadline.
+  asked only on a click (the switch, Permissions, Add to Reminders), never in demo mode or the CLI; items keyed by task hash, never updated or deleted;
+  the Kleoth list goes to the default list's account, else iCloud, else local; before creating, ALL lists are searched
+  for reminders with the meeting's link and the title (a lost record write adopts them; a failed search is a failure, and nothing is added after the deadline); the round runs under a 120 s deadline.
   Webhook: https or loopback http, no redirects, HMAC-SHA256 over `"<ts>.<body>"`, secret in the Keychain item,
   delivery id = a UUID per round (stable across its retries, new for Run Again), reply read ≤ 4 KB, transcript only
   with its switch. Everything that leaves or lands in a note goes through `AfterMeetingMeeting.shareable`: every
@@ -921,5 +939,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.11.0 (`feature/redesign-3-settings`, 2026-12-23): redesign stage 3, the new Settings. Verified: core 1597 / CLI 24 / capture 123,
   both builds, the release smoke test, the `settings` script (checks red first by undoing each), every page and sheet as
   pictures. Not yet: the running app by eye, a real permission click, VoiceOver, macOS 14–15.
+- Unreleased (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1702 / CLI 25 / capture 124,
+  both builds, the release smoke test, every state as pictures, the `page` script. Not yet: real clicks and keys in the running app, the
+  sound with headphones that change, a real reminder, VoiceOver, Reduce Motion, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
