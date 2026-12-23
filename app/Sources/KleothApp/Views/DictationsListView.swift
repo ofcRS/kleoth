@@ -14,6 +14,7 @@ import KleothCore
 /// the controller bumps *after* the store's `append` / `delete` has returned)
 /// is what re-reads the day files, so a reload always sees what's on disk.
 struct DictationsListView: View {
+    @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var dictation: DictationController
 
     /// The History window's scope, so this list can carry the same picker above
@@ -108,7 +109,7 @@ struct DictationsListView: View {
                 )
             }
         }
-        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistorySidebarHeader(scope: $scope, startFailure: controller.startFailure) }
     }
 
     @ViewBuilder
@@ -406,16 +407,9 @@ enum DictationFormat {
             parts.append(app)
         }
         if let seconds = entry.durationSeconds, seconds > 0 {
-            parts.append(duration(seconds))
+            parts.append(LengthText.text(seconds))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    /// "8s" / "1m 12s" — dictations are seconds long, so no hours case.
-    static func duration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        guard total >= 60 else { return "\(total)s" }
-        return "\(total / 60)m \(String(format: "%02d", total % 60))s"
     }
 
     /// The engine a row was transcribed with, in product voice: "On-device"

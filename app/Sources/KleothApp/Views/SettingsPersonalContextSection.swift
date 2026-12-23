@@ -46,7 +46,7 @@ struct SettingsPersonalContextSection: View {
                             .monospacedDigit()
                         Button(isRebuilding ? "Rebuilding…" : "Rebuild") { rebuildPeople() }
                             .disabled(isRebuilding)
-                            .help("Write a file for everyone in your meetings' calendar events. Your notes in those files are kept.")
+                            .help(SettingsText.peopleFiles)
                     }
                 }
                 LabeledContent("Folder") {
@@ -83,7 +83,7 @@ struct SettingsPersonalContextSection: View {
         case let provider?: destination = "\(provider.displayName), a cloud service"
         case nil: destination = "your summary provider"
         }
-        return "Off by default. On: each summary request also carries your profile (me.md), what Kleoth knows about the meeting's people and your notes in their files, the calendar event's notes, and the TL;DR and action items of up to three earlier meetings that everyone in this one was in — at most 6,000 characters, quoted as data. It goes only to the summary provider, now \(destination). Before it goes, Kleoth removes e-mail addresses, link passwords and passcode or PIN lines from it; anything else you or an invite wrote goes as written. Everything is a plain file in \(contextFolderLabel), and each meeting's context.json shows what its summary was sent."
+        return "Off by default. On: each summary request also carries your profile (me.md), what Kleoth knows about the meeting's people and your notes in their files, the calendar event's notes, and the TL;DR and tasks of up to three earlier meetings that everyone in this one was in — at most 6,000 characters, quoted as data. It goes only to the summary provider, now \(destination). Before it goes, Kleoth removes e-mail addresses, link passwords and passcode or PIN lines from it; anything else you or an invite wrote goes as written. Everything is a plain file in \(contextFolderLabel), and each meeting's context.json shows what its summary was sent."
     }
 
     private var contextFolderLabel: String {
@@ -145,7 +145,7 @@ struct SettingsPersonalContextSection: View {
             let result = await Task.detached(priority: .userInitiated) {
                 PersonalContext(outputDir: outputDir).preview()
             }.value
-            preview = PreviewContent(meetingTitle: result.meetingTitle, block: result.block)
+            preview = PreviewContent(block: result.block)
         }
     }
 }
@@ -153,7 +153,6 @@ struct SettingsPersonalContextSection: View {
 /// What the preview sheet shows.
 struct PreviewContent: Identifiable {
     let id = UUID()
-    let meetingTitle: String?
     let block: PersonalContextBlock?
 }
 
@@ -166,12 +165,13 @@ private struct PersonalContextPreviewSheet: View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
             Text("Personal context preview")
                 .font(.headline)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if content.block != nil {
+                Text(SettingsText.previewSample)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             ScrollView {
-                Text(content.block?.text ?? "Nothing to send: no profile text, no event notes, and no people or earlier meetings Kleoth knows for this meeting. The summary request stays exactly as without personal context.")
+                Text(content.block?.text ?? SettingsText.previewEmpty)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,16 +195,11 @@ private struct PersonalContextPreviewSheet: View {
         .frame(width: 560, height: 520)
     }
 
-    private var subtitle: String {
-        let meeting = content.meetingTitle.map { "for “\($0)”, your newest transcribed meeting" } ?? "with no transcribed meeting yet (the profile alone)"
-        return "What a summary would carry \(meeting). The quote code is a sample: each request draws its own. Nothing was sent or written."
-    }
-
     private func sourcesLine(_ block: PersonalContextBlock) -> String {
-        let sent = block.sources.filter { $0.status != "left_out" }.count
+        let used = block.sources.filter { $0.status != "left_out" }.count
         let cut = block.sources.filter { $0.status == "cut" }.count
         let left = block.sources.filter { $0.status == "left_out" }.count
-        var parts = ["\(block.text.count.formatted()) of \(PersonalContextPrompt.totalLimit.formatted()) characters", "\(sent) source\(sent == 1 ? "" : "s") sent"]
+        var parts = ["\(block.text.count.formatted()) of \(PersonalContextPrompt.totalLimit.formatted()) characters", "\(used) source\(used == 1 ? "" : "s")"]
         if cut > 0 { parts.append("\(cut) shortened") }
         if left > 0 { parts.append("\(left) left out over the caps") }
         return parts.joined(separator: " · ")

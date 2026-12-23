@@ -10,6 +10,7 @@ import KleothCore
 struct MeetingDetailView: View {
     @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var covers: CoverController
+    @Environment(\.openSettings) private var openSettings
 
     let meeting: RecentMeeting
 
@@ -23,6 +24,7 @@ struct MeetingDetailView: View {
     @State private var loadError: String?
     @State private var showRename = false
     @State private var confirmDelete = false
+    @State private var confirmRemoval = false
     @State private var copied = false
     /// Reverts the copy button's "Copied!" checkmark; cancelled and restarted on
     /// every copy so the checkmark stays visible a full beat from the last one.
@@ -67,12 +69,19 @@ struct MeetingDetailView: View {
                 // `## Design` 7) centre in the height the header leaves
                 // (`maxHeight: .infinity`) when the page fits, and the page
                 // scrolls when it doesn't: a reverted meeting keeps its cover
-                // (§3.5), and a band up to 400 pt tall above "Not transcribed
-                // yet" would otherwise push the Transcribe buttons below the
+                // (§3.5), and a band up to 400 pt tall above "Not transcribed."
+                // would otherwise push the Transcribe buttons below the
                 // bottom of a default-size window.
                 .frame(minHeight: centresContent ? geometry.size.height : nil, alignment: .top)
             }
             .kleothSoftScrollEdge()
+            // Not beside Delete's dialog below: one of two on the same view never opens.
+            .confirmationDialog(SettingsText.removeTranscripts(1), isPresented: $confirmRemoval, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { controller.removeTranscriptions([meeting]) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(SettingsText.removeGoesToTrash)
+            }
         }
         .frame(minWidth: 440, minHeight: 320)
         .navigationTitle(meeting.title)
@@ -117,7 +126,7 @@ struct MeetingDetailView: View {
     private var centresContent: Bool { isUnprocessed || loadError != nil }
 
     /// What the page shows under the header and its chrome: the "Not
-    /// transcribed yet" state, the load error, the rare plain-text fallback,
+    /// transcribed." state, the load error, the rare plain-text fallback,
     /// or the rendered summary + transcript.
     @ViewBuilder
     private var pageContent: some View {
@@ -158,16 +167,14 @@ struct MeetingDetailView: View {
         if controller.isProcessingMeeting(meeting.directory) && !isUnprocessed {
             transcriptionProgressBanner
         }
-        // The last failed run's error, pinned to THIS meeting — visible from
-        // the History window, where the popover's status line never is.
-        // Hidden while a retry is queued/running (starting one clears it).
-        if !controller.isProcessingMeeting(meeting.directory),
-           let failure = controller.meetingError(for: meeting.directory) {
-            meetingErrorCard(failure)
+        // What failed or is missing, one card each. A run hides the last
+        // failure; what is wrong with the sound stays (`MeetingCondition`).
+        ForEach(condition.notes) { note in
+            noteCard(note)
         }
         // After this meeting (design 2026-12-06 §9): only with a summary, the trigger.
         if summary != nil {
-            AfterMeetingActionsView(directory: meeting.directory)
+            AfterMeetingActionsView(directory: meeting.directory, waitsForSummary: meeting.status.outdatedSummary)
         }
     }
 
@@ -205,6 +212,7 @@ struct MeetingDetailView: View {
             }
             metaChipRow
                 .padding(.top, KleothMetrics.spacingXS)
+            if saysNoAI { noAILine(SettingsText.noAI) }
         }
         .padding(.horizontal)
         .padding(.top, KleothMetrics.spacingL)
@@ -264,16 +272,10 @@ struct MeetingDetailView: View {
                     KleothTierBadge(isSOTA: TranscriptTier.isSOTA(tier))
                 }
             }
-            if summary == nil {
-                KleothPill("No summary yet", systemImage: "doc.text", tint: KleothPalette.pendingTint)
-                // Transcribed but not summarized — never tried, or the last try
-                // failed (its card sits below). Without this the only retries
-                // are transcribing again with the other engine, summarize-latest
-                // (the newest meeting only) or the CLI. An untranscribed meeting
-                // offers its Transcribe buttons instead.
-                if transcript != nil {
-                    summarizeButton
-                }
+            // Nothing runs, and no card below says so with its Try Again.
+            if hasNoSummary, !saysNoAI {
+                KleothPill("No summary", systemImage: "doc.text", tint: KleothPalette.pendingTint)
+                summarizeButton
             }
             // The cover's control when there is no picture (the band has its
             // own menu): Draw Cover / No cover / Cover failed / a spinner.
@@ -286,31 +288,76 @@ struct MeetingDetailView: View {
     /// Summarizes this meeting in place on the current summary provider.
     private var summarizeButton: some View {
         let availability = summarizeAvailability
+        // As drawn: the click sends to nobody the tooltip doesn't name.
+        let receiver = shownReceiver
         return Button("Summarize") {
-            Task { await controller.summarize(meeting) }
+            Task { await controller.summarize(meeting, receiver: receiver) }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(!availability.isEnabled)
         .help(availability.help)
+        // The AI named is the one Automatic comes to now, not at launch.
+        .task { await controller.refreshProviderStatus() }
+    }
+
+    private var condition: MeetingCondition { controller.condition(of: meeting) }
+
+    /// The AI that would write a summary now.
+    private var summaryAI: AIInUse { controller.aiInUse(.summary) }
+
+    /// Who the page says gets the transcript, for the click to check.
+    private var shownReceiver: SummaryReceiver {
+        SummaryReceiver(summaryAI, localServer: controller.settings.effectiveProviderSettings.localServerURL)
+    }
+
+    /// A transcript without a summary, and nothing running or failed about it.
+    private var hasNoSummary: Bool {
+        summary == nil && transcript != nil && condition.state == .noSummary
+    }
+
+    /// No summary because no AI is set up: said in one line, instead of the
+    /// chip and a Summarize that can't run. Not while providers are looked up.
+    private var saysNoAI: Bool {
+        hasNoSummary && summaryAI == .notSetUp
+    }
+
+    private func noAILine(_ text: String) -> some View {
+        HStack(spacing: KleothMetrics.spacingS) {
+            Text(text)
+                .foregroundStyle(.secondary)
+            Button("Open Settings") {
+                SettingsRouting.shared.go(to: .accounts, anchor: SettingsAnchor.summaries)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openSettings()
+            }
+            .controlSize(.small)
+        }
+        .font(.callout)
     }
 
     /// Whether Summarize can run now, and its tooltip. Disabled while this
     /// meeting is busy, and when no provider resolves for summaries — the
     /// tooltip then gives the provider's reason instead of a click that can
     /// only fail. A `nil` status means detection hasn't finished yet: stay
-    /// enabled, since `summarize(_:)` resolves the provider itself and pins a
-    /// failure to resolve on this meeting's card.
+    /// enabled, since `summarize(_:)` resolves the provider itself and says on
+    /// this meeting's card who would get the transcript, or why nobody can.
     private var summarizeAvailability: (isEnabled: Bool, help: String) {
         let isBusy = controller.isProcessingMeeting(meeting.directory)
         switch controller.providerStatus?.summary {
         case let .failure(error)?:
-            return (false, error.localizedDescription)
+            return (false, obstacle(to: .summarize) ?? error.localizedDescription)
         case let .success(selection)?:
             return (!isBusy, "Summarize with \(selection.provider.displayName)")
         case nil:
-            return (!isBusy, "Summarize")
+            return (!isBusy, "Summarize with your AI")
         }
+    }
+
+    /// Why this Try Again could only fail now.
+    private func obstacle(to retry: MeetingRetry) -> String? {
+        retry.obstacle(summary: controller.providerStatus?.summary,
+                       pick: controller.settings.effectiveProviderSettings.pick, hasCloudKey: controller.hasElevenLabsKey)
     }
 
     /// The tier badge as a menu when more than one transcript variant exists on
@@ -350,72 +397,79 @@ struct MeetingDetailView: View {
 
     // MARK: - Transcription progress
 
-    /// Progress banner for an in-flight SOTA transcription / summary: a
-    /// determinate bar during the multipart upload (`transcriptionProgress`),
-    /// otherwise an indeterminate spinner while Scribe transcribes server-side
-    /// or the summary runs. Mirrors the popover's status line so progress reads
-    /// consistently.
+    /// What runs on this meeting now: a determinate bar during its upload
+    /// (`transcriptionProgress`), else a spinner, or a clock while it waits.
     private var transcriptionProgressBanner: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             HStack(spacing: KleothMetrics.spacingS) {
-                if bannerUploadProgress == nil {
+                if condition.state == .waiting {
+                    Image(systemName: "clock").foregroundStyle(.secondary)
+                } else if uploadProgress == nil {
                     ProgressView().controlSize(.small)
                 }
-                Text(bannerText)
+                Text(workText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
-            if let progress = bannerUploadProgress {
-                ProgressView(value: progress)
+            if let uploadProgress {
+                ProgressView(value: uploadProgress)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .kleothCard(padding: KleothMetrics.spacingM)
     }
 
-    /// The upload fraction for the banner's determinate bar. Never for a
-    /// summary-only run: it uploads nothing, so the shared
-    /// `transcriptionProgress` then belongs to another meeting's cloud upload.
-    private var bannerUploadProgress: Double? {
-        controller.isSummarizingMeeting(meeting.directory) ? nil : controller.transcriptionProgress
+    /// The upload's fraction, only while this meeting is transcribed: the
+    /// queue runs one job at a time, so the upload is then its own.
+    private var uploadProgress: Double? {
+        condition.state == .transcribing ? controller.transcriptionProgress : nil
     }
 
-    /// The banner's caption: "Summarizing…" for a summary-only run — it runs
-    /// outside the pipeline queue, so the shared status line may belong to a
-    /// pipeline job on another meeting — else the live status when one is
-    /// being reported, or a generic "Transcribing…" while this meeting waits
-    /// its turn in the queue (the shared status may read "Idle" then).
-    private var bannerText: String {
-        if controller.isSummarizingMeeting(meeting.directory) { return "Summarizing…" }
-        let trimmed = controller.statusMessage.trimmingCharacters(in: .whitespaces)
-        return trimmed.lowercased() == "idle" ? "Transcribing…" : trimmed
+    /// Never the shared status line, which may be about another meeting.
+    private var workText: String {
+        switch condition.state {
+        case .waiting: return SettingsText.waiting
+        case .saving: return "Saving…"
+        case .summarizing: return "Writing the summary…"
+        default: return uploadProgress.map { "Uploading to ElevenLabs… \(Int($0 * 100))%" } ?? "Transcribing…"
+        }
     }
 
-    // MARK: - Last-failure card
+    // MARK: - Notes
 
-    /// A prominent, dismissible card describing why the last transcription/
-    /// summarization run for this meeting failed (e.g. an ElevenLabs payment
-    /// issue). Without it, a failed background run just reverts the row with
-    /// the explanation stranded in the menu-bar popover.
-    private func meetingErrorCard(_ message: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
+    /// What failed or is missing, dismissible, with Try Again when the same
+    /// step can be run again, and beside it what that sends and to whom.
+    private func noteCard(_ note: MeetingNote) -> some View {
+        let tint = note.kind == .failure || note.kind == .message ? KleothPalette.failureTint : KleothPalette.pendingTint
+        return HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(KleothPalette.failureTint)
+                .foregroundStyle(tint)
                 .symbolRenderingMode(.hierarchical)
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-                Text("Last attempt failed")
-                    .font(.callout.weight(.semibold))
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Text(note.title)
+                    .font(note.detail == nil ? .callout : .callout.weight(.semibold))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                if let detail = note.detail {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let retry = note.retry {
+                    Group {
+                        // Try Again could only fail.
+                        if retry == .summarize, summaryAI == .notSetUp { noAILine(SettingsText.noAISetUp) } else { tryAgain(retry) }
+                    }
+                    .padding(.top, KleothMetrics.spacingXS)
+                }
             }
             Spacer(minLength: 0)
             Button {
-                controller.clearMeetingError(for: meeting.directory)
+                controller.dismiss(note, in: meeting.directory)
             } label: {
                 Image(systemName: "xmark")
                     .imageScale(.small)
@@ -423,17 +477,41 @@ struct MeetingDetailView: View {
             }
             .buttonStyle(.borderless)
             .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
         .padding(KleothMetrics.spacingM)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            KleothPalette.failureTint.opacity(0.08),
+            tint.opacity(0.08),
             in: RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusCard, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusCard, style: .continuous)
-                .strokeBorder(KleothPalette.failureTint.opacity(0.25), lineWidth: KleothMetrics.hairline)
+                .strokeBorder(tint.opacity(0.25), lineWidth: KleothMetrics.hairline)
         )
+    }
+
+    private func tryAgain(_ retry: MeetingRetry) -> some View {
+        let obstacle = obstacle(to: retry)
+        let localServer = controller.settings.effectiveProviderSettings.localServerURL
+        // As drawn: the click sends to nobody this line doesn't name.
+        let receiver = shownReceiver
+        return HStack(spacing: KleothMetrics.spacingS) {
+            Button("Try Again") {
+                Task { await controller.retry(retry, meeting, receiver: receiver) }
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(obstacle != nil)
+            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
+                Text(line)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        // The AI named is the one Automatic comes to now, not at launch.
+        .task { await controller.refreshProviderStatus() }
     }
 
     // MARK: - Unprocessed (audio-only) state
@@ -441,18 +519,23 @@ struct MeetingDetailView: View {
     @ViewBuilder
     private var unprocessedState: some View {
         if controller.isProcessingMeeting(meeting.directory) {
-            // Queued or actively transcribing in the background — the content
-            // fills in by itself (`contentRevision` reloads this view on save).
+            // Queued or running — the content fills in by itself
+            // (`contentRevision` reloads this view on save).
             VStack(spacing: KleothMetrics.spacingM) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Transcribing…")
+                if condition.state == .waiting {
+                    Image(systemName: "clock")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                } else if uploadProgress == nil {
+                    ProgressView()
+                        .controlSize(.large)
+                }
+                Text(workText)
                     .font(.headline)
-                Text("This recording is being transcribed in the background. The transcript and summary will appear here when it finishes.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let uploadProgress {
+                    ProgressView(value: uploadProgress)
+                        .frame(maxWidth: 320)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding()
@@ -465,7 +548,7 @@ struct MeetingDetailView: View {
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
                 }
-                Text("Not transcribed yet")
+                Text("Not transcribed.")
                     .font(.headline)
                 Text("This recording is saved. Transcribe it on-device for free, or in the cloud with ElevenLabs Scribe.")
                     .font(.callout)
@@ -569,8 +652,8 @@ struct MeetingDetailView: View {
                 .disabled(controller.isProcessingMeeting(meeting.directory))
                 .help("Re-transcribe with the free on-device engine — the current transcript is kept as a variant.")
             }
-            Button { controller.removeTranscriptions([meeting]) } label: {
-                Label("Remove transcription", systemImage: "text.badge.minus")
+            Button { confirmRemoval = true } label: {
+                Label("Remove Transcription…", systemImage: "text.badge.minus")
             }
             .disabled(isUnprocessed || controller.isProcessingMeeting(meeting.directory))
             .help("Revert to the saved audio — the transcript and summary move to the Trash; the title and recording stay.")
@@ -607,7 +690,7 @@ struct MeetingDetailView: View {
         // transcribing an audio-only meeting in place writes transcript.json, and
         // the reactive `contentRevision` reload must reflect that immediately even
         // if the RecentMeeting value we were passed is momentarily stale. No
-        // transcript file → genuinely audio-only ("Not transcribed yet").
+        // transcript file → genuinely audio-only ("Not transcribed.").
         let transcriptURL = meeting.directory.appendingPathComponent("transcript.json")
         guard FileManager.default.fileExists(atPath: transcriptURL.path) else {
             transcript = nil

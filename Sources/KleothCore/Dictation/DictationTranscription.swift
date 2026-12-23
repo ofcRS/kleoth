@@ -191,9 +191,17 @@ public enum DictationTranscription {
                 let server = serverMessage(in: body).map { " \(sentence($0))" } ?? ""
                 switch status {
                 case 401:
+                    // A used-up quota is a 401 too: the server's own words win over the hint.
+                    guard server.isEmpty else {
+                        let aboutKey = body.range(of: "api[ _]?key", options: [.regularExpression, .caseInsensitive]) != nil
+                        return Summary(
+                            cause: aboutKey ? "ElevenLabs rejected the key" : "Transcription failed (HTTP 401)",
+                            detail: "Scribe answered HTTP 401.\(server)"
+                        )
+                    }
                     return Summary(
                         cause: "ElevenLabs rejected the key",
-                        detail: "Scribe answered HTTP 401 — check the ElevenLabs key in Settings.\(server)"
+                        detail: "Scribe answered HTTP 401 — check the ElevenLabs key in Settings."
                     )
                 case 429:
                     return Summary(

@@ -89,8 +89,8 @@ public struct ClaudeCodeClient: ChatCompleting {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let output = try? decoder.decode(Output.self, from: stdout),
               let object = try? JSONSerialization.jsonObject(with: stdout) as? [String: Any] else {
-            let text = String(decoding: stdout.prefix(300), as: UTF8.self)
-            throw ProviderError.backend("\(toolName) returned unreadable output: \(text)")
+            // Without the output: it can be the model's words, and the message is kept.
+            throw ProviderError.backend("\(toolName) returned unreadable output.")
         }
         if output.isError == true {
             let message = output.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(toolName) failed."

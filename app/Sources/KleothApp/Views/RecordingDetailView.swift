@@ -130,7 +130,7 @@ struct RecordingDetailView: View {
     @ViewBuilder
     private var titleField: some View {
         if isEditingTitle {
-            TextField("Recording title", text: $titleDraft)
+            TextField("Screen recording title", text: $titleDraft)
                 .textFieldStyle(.plain)
                 .font(.title2.weight(.semibold))
                 .focused($titleFocused)
@@ -147,9 +147,9 @@ struct RecordingDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { beginTitleEdit() }
-                .help("Click to rename this recording")
+                .help("Click to rename this screen recording")
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Renames this recording")
+                .accessibilityHint("Renames this screen recording")
         }
     }
 

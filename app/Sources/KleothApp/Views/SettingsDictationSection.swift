@@ -14,6 +14,8 @@ import KleothCore
 /// window goes away, exactly like the keys and the output folder.
 struct SettingsDictationSection: View {
     @EnvironmentObject private var dictation: DictationController
+    /// Names the AIs that get the dictionary (`aiInUse`).
+    @EnvironmentObject private var controller: RecordingController
 
     /// The polish model slug, mirrored in `SettingsView` so `commitAll()` and
     /// the catalog refresh (`keepingAll:`) both see it.
@@ -24,9 +26,8 @@ struct SettingsDictationSection: View {
     /// summary default and `dictationModel`, so neither can vanish.
     let availableModels: [String]
 
-    /// The provider dictation polish resolves to; `.openRouter` renders the
-    /// catalog picker below, anything else a `ProviderModelField`.
-    let provider: AIProvider
+    /// The AI dictation polish runs on, or its state.
+    let modelRow: AIModelRow
     @Binding var providerModel: String
     let serverModels: [String]
 
@@ -57,7 +58,7 @@ struct SettingsDictationSection: View {
                 Text(DictationDefaults.hotkeyDescription)
                     .monospaced()
             }
-            .help("Hold fn+shift and speak. Double-tap for hands-free — or, while holding, tap ⌘ or click the pill to keep going hands-free; tap once to stop. Needs Apple's built-in keyboard — fn is a hardware signal.")
+            .help(SettingsText.dictationShortcut)
 
             accessibilityRow
 
@@ -65,7 +66,8 @@ struct SettingsDictationSection: View {
                 globeKeyHint
             }
 
-            if provider == .openRouter {
+            AIModelControl(title: "Polish model", row: modelRow, task: .dictation,
+                           model: $providerModel, serverModels: serverModels) {
                 Picker("Polish model", selection: $dictationModel) {
                     ForEach(pickerModels, id: \.self) { model in
                         Text(modelLabel(model)).tag(model)
@@ -76,13 +78,10 @@ struct SettingsDictationSection: View {
                     guard newValue != dictation.dictationModel else { return }
                     dictation.setDictationModel(newValue)
                 }
-            } else {
-                ProviderModelField(title: "Polish model", provider: provider, task: .dictation,
-                                   model: $providerModel, serverModels: serverModels)
             }
 
             Toggle("Also clean up short dictations and chat messages", isOn: polishAlwaysBinding)
-                .help("Off: anything under \(DictationDefaults.minimumWordsToPolish) words, and every dictation into a messenger, is pasted exactly as transcribed — faster, and no AI call. Longer dictations into editors, AI chats, notes, mail and browsers are still cleaned up and structured.")
+                .help(SettingsText.shortDictations)
 
             // The grouped form shows the second line as the toggle's caption.
             Toggle(isOn: contextBinding) {
@@ -140,20 +139,24 @@ struct SettingsDictationSection: View {
     @ViewBuilder
     private var accessibilityRow: some View {
         if dictation.isTrusted {
-            Label("Accessibility access granted", systemImage: "checkmark.circle.fill")
+            KleothStatusLabel("Accessibility access granted", systemImage: "checkmark.circle.fill", tone: .success)
                 .font(.callout)
-                .foregroundStyle(KleothPalette.successTint)
                 .labelStyle(.titleAndIcon)
         } else {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                 HStack(spacing: KleothMetrics.spacingS) {
-                    Text("Kleoth needs Accessibility access to hear the shortcut and paste.")
-                        .font(.callout)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accessibility access")
+                            .font(.callout)
+                        Text(SettingsText.accessibility)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: KleothMetrics.spacingM)
                     Button("Grant…") { dictation.requestAccessibility() }
                     Button("Open System Settings") { AccessibilityPermission.openSystemSettings() }
                 }
-                Text("If the shortcut stays silent after granting, relaunch Kleoth.")
+                Text(SettingsText.shortcutSilent)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -176,7 +179,7 @@ struct SettingsDictationSection: View {
         HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             Image(systemName: "globe")
                 .foregroundStyle(KleothPalette.pendingTint)
-            Text("If pressing fn opens the emoji picker or dictation, set *Press 🌐 key to → Do Nothing*.")
+            Text(SettingsText.fnKey)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -211,10 +214,13 @@ struct SettingsDictationSection: View {
                     RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusControl, style: .continuous)
                         .strokeBorder(KleothPalette.hairlineStroke, lineWidth: KleothMetrics.hairline)
                 )
-            Text(dictionaryCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dictionaryCount)
+                Text(SettingsText.namesAndSpellings(dictionaryReaders))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
         .padding(.vertical, KleothMetrics.spacingXS)
         .onChange(of: dictionaryText) { _, newValue in
@@ -222,13 +228,15 @@ struct SettingsDictationSection: View {
         }
     }
 
-    private var dictionaryCaption: String {
+    private var dictionaryCount: String {
         let count = PersonalDictionaryStore.parse(text: dictionaryText).count
-        let terms = count == 1 ? "1 term" : "\(count) terms"
-        // The cap is enforced by the sanitizer (`Keyterms.sanitize`), never by
-        // this string — so the number is read from the same constant. No
-        // figures here: Settings → Usage is the app's only money surface.
-        return "\(terms) · biases recognition toward your names and jargon. One per line. The first \(Keyterms.maxTerms) go to ElevenLabs with each dictation and each Cloud transcription of a meeting, which costs slightly more, and to your AI provider so meeting summaries spell them your way."
+        return count == 1 ? "1 term" : "\(count) terms"
+    }
+
+    /// The AIs the terms go to besides ElevenLabs: the one that writes the
+    /// summaries, and the one that cleans up dictations while dictation is on.
+    private var dictionaryReaders: [AIInUse] {
+        [controller.aiInUse(.summary)] + (dictation.isEnabled ? [controller.aiInUse(.dictation)] : [])
     }
 
     /// Cancel-and-restart debounce: the file is written 0.5 s after the last

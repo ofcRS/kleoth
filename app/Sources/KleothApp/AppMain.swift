@@ -1,4 +1,5 @@
 import AppKit
+import KleothCapture
 
 /// The executable's entry point. A normal launch is exactly `KleothApp`: its
 /// scenes, its menu-bar item, its `AppDelegate`. A `-KleothDemo` launch
@@ -9,6 +10,9 @@ enum KleothMain {
     @MainActor
     static func main() {
         if DemoMode.isOn {
+            // The speech model is kept in ~/Documents, and macOS asks before a
+            // copy of the app may look there.
+            LocalTranscriber.staysOutOfDocuments = true
             DemoDirector.launch()
         } else {
             // The settings item, read off the main thread before any window

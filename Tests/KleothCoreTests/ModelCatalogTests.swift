@@ -6,7 +6,7 @@ import Testing
 /// present so the Settings picker never loses a configured choice.
 @Suite struct ModelCatalogTests {
     /// A representative slice of the live feed: allowed providers mixed with
-    /// providers this account's data policy 404s (`openai/`, `x-ai/`, `mistralai/`, `qwen/`).
+    /// providers OpenRouter's no-train setting 404s (`openai/`, `x-ai/`, `mistralai/`, `qwen/`).
     static let feed = [
         "openai/gpt-4o",
         "openai/gpt-4o-mini",
@@ -104,7 +104,7 @@ import Testing
     // MARK: - Default bump + retired-slug migration (dictation v1, 2026-09-03)
 
     @Test func defaultModelIsGLM53Flash() {
-        // Not `google/*`: this account's ZDR guardrail 404s every Google endpoint (2026-09-03).
+        // Not `google/*`: OpenRouter's ZDR setting 404s some Google endpoints (2026-09-03).
         #expect(ModelCatalog.defaultModel == "z-ai/glm-5.3-flash")
         // Dictation polishes on the fastest correct model, summaries on the
         // one reachable under every privacy setting; both must be real,

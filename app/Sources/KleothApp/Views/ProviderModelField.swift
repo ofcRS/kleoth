@@ -1,6 +1,32 @@
 import SwiftUI
 import KleothCore
 
+/// A task's model row (`AIModelRow`): the AI in use with its model control, or
+/// its state. `catalog` is OpenRouter's picker, drawn for OpenRouter only.
+struct AIModelControl<Catalog: View>: View {
+    let title: String
+    let row: AIModelRow
+    let task: AIProvider.Task
+    @Binding var model: String
+    let serverModels: [String]
+    @ViewBuilder let catalog: Catalog
+
+    var body: some View {
+        switch row {
+        case .model(.openRouter): catalog
+        case .model(let provider):
+            ProviderModelField(title: title, provider: provider, task: task, model: $model, serverModels: serverModels)
+        case .notUsable(let provider, let state): value(provider.displayName, state)
+        case .notSetUp: value(title, "None")
+        case .checking: value(title, "…")
+        }
+    }
+
+    private func value(_ label: String, _ text: String) -> some View {
+        LabeledContent(label) { Text(text).foregroundStyle(.secondary) }
+    }
+}
+
 /// The model control for a non-OpenRouter provider (OpenRouter keeps its
 /// catalog picker in `SettingsView` / `SettingsDictationSection`). What it
 /// renders follows `AIProvider.modelChoice`.

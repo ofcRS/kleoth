@@ -10,6 +10,8 @@ import KleothCore
 /// a look at another meeting, and New Cover can save it first.
 struct CoverRatingRow: View {
     @EnvironmentObject private var covers: CoverController
+    /// Names the AI that gets what is written here (`aiInUse`).
+    @EnvironmentObject private var controller: RecordingController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let directory: URL
@@ -64,7 +66,7 @@ struct CoverRatingRow: View {
                 if draft.stars > 0 {
                     comments
                     HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
-                        Text("Kept with this meeting. Stars decide which looks come up more often; what you write goes to your summary provider with the next covers, never to the image engine.")
+                        Text(SettingsText.coverRating(summaryAI: controller.aiInUse(.summary)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -79,7 +81,7 @@ struct CoverRatingRow: View {
             if let problem {
                 Text(problem)
                     .font(.caption)
-                    .foregroundStyle(KleothPalette.pendingTint)
+                    .foregroundStyle(KleothPalette.pendingText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -15,7 +15,7 @@ public enum DictationDefaults {
     public static let polishModel = "google/gemini-3.5-flash-lite"
     /// Second model tried when the primary fails with an HTTP error (routing 404 under an
     /// account guardrail, 429, 5xx) and enough of `polishTimeout` is left. Chosen because it is
-    /// reachable under every OpenRouter privacy setting seen on this account (ZDR on or off) and
+    /// reachable under every OpenRouter privacy setting tried (ZDR on or off) and
     /// verified live (200, RU preserved). Set to nil to disable the second attempt.
     public static let fallbackPolishModel: String? = "z-ai/glm-5.3-flash"
     /// Minimum remaining budget worth spending on the fallback attempt.

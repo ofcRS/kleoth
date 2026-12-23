@@ -4,11 +4,20 @@ import Accelerate
 import KleothCore
 
 /// Errors thrown by ``Recorder``.
-public enum RecorderError: Error, Sendable {
+public enum RecorderError: Error, Sendable, LocalizedError {
     case notStopped
     case missingSourceFile(URL)
     case formatUnavailable
     case bufferAllocationFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .notStopped: return "The recording has not stopped yet."
+        case .missingSourceFile(let url): return "\(url.lastPathComponent) is missing."
+        case .formatUnavailable: return "The sound has a format Kleoth can't use."
+        case .bufferAllocationFailed: return "Not enough memory for the sound."
+        }
+    }
 }
 
 /// Owns the microphone and system-audio capture, writing `mic.m4a` and

@@ -141,7 +141,7 @@ public struct AIAppConnector: Sendable {
     /// Questions to try once connected (Settings copies them).
     public static let exampleQuestions = [
         "What did we decide in my meetings this week?",
-        "Which action items from yesterday's meetings are mine?",
+        "Which tasks from yesterday's meetings are mine?",
         "Find the meeting where we talked about the budget and summarize it.",
         "What did I promise to send after my last call?",
     ]

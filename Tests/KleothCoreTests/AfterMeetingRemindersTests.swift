@@ -118,7 +118,12 @@ import Testing
         let meeting = AfterMeetingFixture.meeting(summary: AfterMeetingFixture.summary(items: [ActionItem(owner: "Alex Example", task: "Theirs")]))
         let outcome = await R.sync(meeting: meeting, settings: AfterMeetingSettings(), userName: "", existing: [],
                                    backend: backend, made: { _ in })
-        #expect(outcome == .done("No action items for you"))
+        #expect(outcome == .done("No tasks for you"))
+        var everyone = AfterMeetingSettings()
+        everyone.remindersEveryone = true
+        let none = await R.sync(meeting: AfterMeetingFixture.meeting(summary: AfterMeetingFixture.summary(items: [])),
+                                settings: everyone, userName: "", existing: [], backend: backend, made: { _ in })
+        #expect(none == .done("No tasks"))
         #expect(backend.resolveCalls == 0 && backend.lists.isEmpty)
     }
 }

@@ -125,7 +125,7 @@ final class DictationController: ObservableObject {
     /// logged as skipped (no warning, no `polish_model`), not as a fallback.
     private var polishCancelledByUser = false
     /// Set by Esc while `.transcribing`: the run's cancellation path keeps
-    /// the clip AND says so on the pill ("Stopped — saved to History").
+    /// the clip AND says so on the pill ("Stopped — saved in Kleoth").
     private var stopRequestedByEscape = false
     /// Set by `shutdown()`: a run cancelled on the way out keeps nothing — the
     /// process exits before an async keep could finish.
@@ -742,7 +742,7 @@ final class DictationController: ObservableObject {
         case .transcribing:
             // "Stop waiting" — the words were already spoken. The run's
             // cancellation path keeps the clip and says where it went
-            // ("Stopped — saved to History"), so the pill is left for it to
+            // ("Stopped — saved in Kleoth"), so the pill is left for it to
             // settle (at most the preparation step's second or two later).
             stopRequestedByEscape = true
             cancelPipeline()
@@ -1006,7 +1006,7 @@ final class DictationController: ObservableObject {
                 // A kept clip with no speech in it. The row stays — the user
                 // decides in History — with the reason brought up to date.
                 await recordFailure(on: pending, reason: "No speech was found in the audio.")
-                pill.show(.warning("Nothing was heard — the audio is still in History"))
+                pill.show(.warning("Nothing was heard — the audio is still in Kleoth"))
             } else {
                 // Silence is not an error: the pill just sinks back to resting,
                 // exactly like a too-short hold. No warning, no log row.
@@ -1535,7 +1535,7 @@ final class DictationController: ObservableObject {
     /// ✕ or a click on a `.failed` pill. The pill has already hidden itself;
     /// this only matters when a session is somehow still live behind it.
     private func handlePillDismiss() {
-        // A dismissed "saved to History" pill just leaves the row in History.
+        // A dismissed "saved in Kleoth" pill just leaves the row in History.
         guard phase != .idle else { return }
         cancel()
     }
@@ -1744,7 +1744,7 @@ extension DictationController {
     }
 
     /// A session that ended without a transcript: keep the clip and offer
-    /// Retry on the pill ("Timed out — saved to History"). When the clip
+    /// Retry on the pill ("Timed out — saved in Kleoth"). When the clip
     /// could not be kept, the old sticky failure with `fallback`.
     private func settleFailedRun(
         _ job: SessionJob,
@@ -1755,7 +1755,7 @@ extension DictationController {
             pill.show(.failed(.message(fallback)))
             return
         }
-        pill.show(.failed(.transcriptionKept("\(summary.cause) — saved to History", dictationId: kept.id)))
+        pill.show(.failed(.transcriptionKept("\(summary.cause) — saved in Kleoth", dictationId: kept.id)))
     }
 
     /// A session cancelled before its transcript arrived — Esc, dictation
@@ -1773,7 +1773,7 @@ extension DictationController {
         let kept = await keep(job, reason: "Stopped before the transcript arrived.")
         switch (kept != nil, byEscape) {
         case (true, true):
-            pill.show(.warning("Stopped — saved to History"))
+            pill.show(.warning("Stopped — saved in Kleoth"))
         case (false, true):
             // Esc said "stop waiting", not "throw it away" — if the audio
             // could not be kept, say so rather than vanish.
@@ -1785,7 +1785,7 @@ extension DictationController {
 
     // MARK: Retry from the pill
 
-    /// The Retry button on a "saved to History" pill: a new session over the
+    /// The Retry button on a "saved in Kleoth" pill: a new session over the
     /// kept clip of row `id` — transcribe, polish into the app it was
     /// dictated in, paste into the frontmost app, fill the row in. Refused
     /// for a second while another session is live; a row that has meanwhile

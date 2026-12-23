@@ -20,16 +20,24 @@ enum AppConfig {
     /// `Settings.load()` + Keychain overlay (+ retired-model migration); the
     /// withheld settings while the item can't be read.
     static func settings() -> KleothCore.Settings {
-        let base = KleothCore.Settings.load()
+        let base = fileSettings()
         guard Keychain.isAvailable else {
             return base.withholdingStoredOptIns(outputDir: lastSeenOutputDir)
         }
         return mergeSettingsFromKeychain(base)
     }
 
+    /// config.json's settings; the defaults on a demo launch, which never opens the file.
+    static func fileSettings() -> KleothCore.Settings {
+        DemoMode.isOn ? KleothCore.Settings(outputDir: DemoMode.outputDir, defaultModel: ModelCatalog.defaultModel) : KleothCore.Settings.load()
+    }
+
     /// `Credentials.resolve()` + Keychain overlay (none while the item can't be read).
     static func credentials() -> Credentials {
-        mergeCredentialsFromKeychain(Credentials.resolve())
+        // A demo launch holds no keys, so nothing it runs can spend or upload,
+        // and never opens a file that holds some.
+        if DemoMode.isOn { return Credentials() }
+        return mergeCredentialsFromKeychain(Credentials.resolve())
     }
 
     /// UserDefaults: the meetings folder the settings named the last time
@@ -83,8 +91,6 @@ enum AppConfig {
     }
 
     private static func mergeCredentialsFromKeychain(_ base: Credentials) -> Credentials {
-        // A demo launch holds no keys, so nothing it runs can spend or upload.
-        if DemoMode.isOn { return Credentials() }
         var merged = base
         if let key = Keychain.get(Keychain.Account.elevenLabsKey), !key.isEmpty {
             merged.elevenLabsKey = key
@@ -222,10 +228,9 @@ enum AppConfig {
         // Chains `ModelCatalog.migrating` and the retired polish defaults
         // (`DictationDefaults.retiredPolishModels`).
         merged.dictationModel = DictationDefaults.migratingPolishModel(merged.dictationModel)
-        // Demo mode: whatever `config.json` says, every folder is the demo
-        // folder and nothing starts on its own. Covers stay Off, so no cover is
-        // ever drawn; `CoverController.showsCovers` still shows the pictures
-        // the folder holds.
+        // Demo mode: every folder is the demo folder and nothing starts on its
+        // own. Covers stay Off, so no cover is ever drawn;
+        // `CoverController.showsCovers` still shows the pictures the folder holds.
         if DemoMode.isOn {
             merged.outputDir = DemoMode.outputDir
             merged.dictationEnabled = false

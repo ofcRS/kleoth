@@ -125,7 +125,7 @@ public extension ProviderError {
             let tool = provider == .claudeCode ? ClaudeCodeClient.toolName : CodexClient.toolName
             if reason == "Not installed" { return .notInstalled(tool: tool) }
             if reason == "Not signed in" { return .notSignedIn(tool: tool) }
-            return .backend(reason)
+            return .backend("\(tool) \(reason.prefix(1).lowercased() + reason.dropFirst()).")
         case .appleOnDevice:
             return .unsupported(reason)
         }

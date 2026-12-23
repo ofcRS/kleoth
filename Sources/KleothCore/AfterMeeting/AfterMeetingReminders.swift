@@ -139,7 +139,7 @@ public enum AfterMeetingReminders {
         let done = Set(existing.map(\.itemKey))
         let drafts = chosen.map { draft(for: $0, meeting: meeting, userNames: names) }.filter { !done.contains($0.itemKey) }
         guard !drafts.isEmpty else {
-            if chosen.isEmpty { return .done(settings.remindersEveryone ? "No action items" : "No action items for you") }
+            if chosen.isEmpty { return .done(settings.remindersEveryone ? "No tasks" : "No tasks for you") }
             return .done("Nothing new: \(chosen.count) already in Reminders")
         }
         let list: (id: String, title: String)

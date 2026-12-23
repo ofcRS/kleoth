@@ -5,7 +5,7 @@ import os
 
 /// Errors thrown by ``SystemAudioTap`` when the Core Audio process-tap flow
 /// fails. Each case carries the originating `OSStatus` where applicable.
-public enum SystemAudioTapError: Error, Sendable {
+public enum SystemAudioTapError: Error, Sendable, LocalizedError {
     case createProcessTapFailed(OSStatus)
     case readTapUIDFailed(OSStatus)
     case readTapFormatFailed(OSStatus)
@@ -13,6 +13,16 @@ public enum SystemAudioTapError: Error, Sendable {
     case createAggregateDeviceFailed(OSStatus)
     case createIOProcFailed(OSStatus)
     case startFailed(OSStatus)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidTapFormat:
+            return "The sound of other apps has a format Kleoth can't use."
+        case .createProcessTapFailed(let status), .readTapUIDFailed(let status), .readTapFormatFailed(let status),
+             .createAggregateDeviceFailed(let status), .createIOProcFailed(let status), .startFailed(let status):
+            return "The sound of other apps can't be captured (macOS error \(status))."
+        }
+    }
 }
 
 /// Captures system audio using a Core Audio process tap that feeds a private

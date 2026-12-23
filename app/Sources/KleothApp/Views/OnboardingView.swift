@@ -25,11 +25,16 @@ struct OnboardingView: View {
 
     /// The flow's ordered steps. `Int` raw values drive both the linear
     /// Back/Continue navigation and the footer's step-dot indicator.
-    private enum Step: Int, CaseIterable {
+    enum Step: Int, CaseIterable {
         case welcome, name, permissions, model, finish
     }
 
-    @State private var step: Step = .welcome
+    @State private var step: Step
+
+    /// `step` is where it opens: anything but the first only for pictures.
+    init(startingAt step: Step = .welcome) {
+        _step = State(initialValue: step)
+    }
 
     /// The display name being captured. Pre-filled with the first word of the
     /// macOS full name as a friendly default; an empty value falls back to "You".
@@ -129,6 +134,13 @@ struct OnboardingView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: step)
     }
 
+    /// The meetings folder in use, as people write it. The word joiner keeps
+    /// a line from ending in "~/".
+    private var folder: String {
+        (controller.settings.outputDir.path as NSString).abbreviatingWithTildeInPath
+            .replacingOccurrences(of: "~/", with: "~/\u{2060}", options: .anchored)
+    }
+
     // MARK: 1 — Welcome
 
     private var welcomeStep: some View {
@@ -149,7 +161,7 @@ struct OnboardingView: View {
                     .multilineTextAlignment(.center)
                     .modifier(RisingReveal(visible: welcomeAppeared, reduceMotion: reduceMotion, delay: 0.12))
 
-                Text("Records your meetings and can transcribe them right on your Mac — nothing leaves your machine.")
+                Text(SettingsText.welcome)
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -159,9 +171,9 @@ struct OnboardingView: View {
             }
 
             VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
-                bullet("cpu", "On-device transcription — free, private, offline", delay: 0.36)
+                bullet("cpu", SettingsText.worksOffline, delay: 0.36)
                 bullet("globe", "Works in any language", delay: 0.48)
-                bullet("folder", "No account, no sign-up. Your files live in ~/Kleoth.", delay: 0.60)
+                bullet("folder", SettingsText.filesIn(folder: folder), delay: 0.60)
             }
             .frame(maxWidth: 420, alignment: .leading)
             .padding(.top, KleothMetrics.spacingS)
@@ -232,7 +244,7 @@ struct OnboardingView: View {
         permissionRow(
             symbol: "calendar",
             title: "Calendar (optional)",
-            caption: "Names each meeting from its event and lists today's next calls in the menu."
+            caption: SettingsText.welcomeCalendar(summaryAI: controller.aiInUse(.summary))
         ) {
             if controller.calendarAuthorized {
                 grantedCheck
@@ -333,7 +345,7 @@ struct OnboardingView: View {
     private var modelStep: some View {
         stepScaffold(
             title: "On-device transcription",
-            subtitle: "Kleoth is downloading the speech model (~626 MB, Whisper Large v3 Turbo). It runs on the Apple Neural Engine — free, private, offline. You can keep going while it finishes."
+            subtitle: SettingsText.onDeviceModel
         ) {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
                 modelStatus
@@ -352,7 +364,7 @@ struct OnboardingView: View {
                         controller.updateTranscriptionLanguage(newValue)
                     }
 
-                    Text("Leave on Auto-detect, or pin a language if detection ever guesses wrong.")
+                    Text(SettingsText.language)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -367,12 +379,9 @@ struct OnboardingView: View {
     /// What the summaries/dictation cleanup will run on, from the live
     /// detection — so a fresh install knows it needs nothing, or what to add.
     private var providerCaption: String {
-        guard let status = controller.providerStatus else { return "Checking installed AI tools…" }
-        let names = status.detectedNames
-        if names.isEmpty {
-            return "Summaries and dictation cleanup need an AI: add an OpenRouter key in Settings, or install Ollama or Claude Code."
-        }
-        return "Summaries and dictation cleanup will use: \(names.joined(separator: ", ")). Change it in Settings → Accounts."
+        guard controller.providerStatus != nil else { return "Checking installed AI tools…" }
+        return SettingsText.welcomeAI(summary: controller.aiInUse(.summary), dictation: controller.aiInUse(.dictation),
+                                      readsField: controller.settings.dictationContext)
     }
 
     /// The model's live download / ready / not-yet state, mirroring the Settings
@@ -387,9 +396,8 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
             }
         } else if LocalTranscriber.cachedModelInfo().downloaded {
-            Label("Speech model ready", systemImage: "checkmark.circle.fill")
+            KleothStatusLabel("Speech model ready", systemImage: "checkmark.circle.fill", tone: .success)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(KleothPalette.successTint)
                 .labelStyle(.titleAndIcon)
         } else {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
@@ -417,7 +425,7 @@ struct OnboardingView: View {
                     .font(.largeTitle.weight(.semibold))
                     .multilineTextAlignment(.center)
 
-                Text("Kleoth lives up in your menu bar — click the lyre anytime to start or stop. Every meeting is saved to ~/Kleoth as audio you own — transcribe it on-device or in the cloud whenever you choose.")
+                Text(SettingsText.welcomeDone(folder: folder))
                     .font(.title3)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -672,7 +680,9 @@ struct OnboardingView: View {
     /// The first word of the macOS full name ("Anna Smith" → "Anna"), used as a
     /// friendly default for the name field. Empty if the system name is unset.
     private static func defaultFirstName() -> String {
-        String(NSFullUserName().split(separator: " ").first ?? "")
+        // Never this Mac's user in a demo picture.
+        if DemoMode.isOn { return "Wren" }
+        return String(NSFullUserName().split(separator: " ").first ?? "")
     }
 
     // MARK: - Welcome chime
@@ -686,6 +696,8 @@ struct OnboardingView: View {
     /// be on disk yet), so onboarding never depends on it.
     @MainActor
     private static func playWelcomeChime() {
+        // A demo launch draws this window for pictures: no sound.
+        guard !DemoMode.isOn else { return }
         guard let url = KleothAssets.url(forResource: "WelcomeChime", withExtension: "m4a") else {
             return
         }

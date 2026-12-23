@@ -62,7 +62,7 @@ struct SettingsAfterMeetingSection: View {
             Button("Turn On") { turnOnWebhook(with: webhookDraft) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Where Kleoth posts each meeting: https, or http to this Mac only.")
+            Text(SettingsText.webhookAddress)
         }
         .alert("Where is your agent?", isPresented: $askingAgent) {
             TextField("SSH host", text: $agentHostDraft, prompt: Text("devbox or user@host"))
@@ -76,7 +76,7 @@ struct SettingsAfterMeetingSection: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Kleoth reaches T3 Code the way Check that does: over SSH, with Check that's host and project (shared with it).")
+            Text(SettingsText.agentMachineShared)
         }
     }
 
@@ -160,8 +160,7 @@ struct SettingsAfterMeetingSection: View {
                     }
                 }
                 if !after.settings.notesFolder.isEmpty, let problem = after.settings.notesFolderProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KleothPalette.failureTint)
+                    KleothStatusLabel(problem, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                         .font(.callout)
                 }
                 TextField("File name", text: $fileName, prompt: Text(AfterMeetingSettings.defaultFileName))
@@ -172,7 +171,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Notes folder")
         } footer: {
-            captionFooter("One Markdown note per meeting, with front matter (title, date, people, tags), the summary and its action items as checkboxes — for Obsidian or any folder of notes. The name can use {date}, {time}, {title} and {id}. A note you edited is never written over: the new one goes next to it. A folder in Documents, Desktop or iCloud Drive needs macOS's permission; if it is refused, the note fails and says so. Nothing leaves this Mac unless that folder syncs.")
+            captionFooter("One Markdown note per meeting, with front matter (title, date, people, tags), the summary and its tasks as checkboxes — for Obsidian or any folder of notes. The name can use {date}, {time}, {title} and {id}. A note you edited is never written over: the new one goes next to it. A folder in Documents, Desktop or iCloud Drive needs macOS's permission; if it is refused, the note fails and says so. Nothing leaves this Mac unless that folder syncs.")
         }
     }
 
@@ -180,13 +179,12 @@ struct SettingsAfterMeetingSection: View {
 
     private var remindersSection: some View {
         Section {
-            Toggle("Add action items to Reminders", isOn: Binding(
+            Toggle("Add tasks to Reminders", isOn: Binding(
                 get: { after.settings.remindersEnabled },
                 set: { after.setRemindersEnabled($0) }
             ))
             if let notice = after.remindersNotice {
-                Label(notice, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(KleothPalette.failureTint)
+                KleothStatusLabel(notice, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                     .font(.callout)
             } else {
                 readinessHint(.reminders)
@@ -205,13 +203,13 @@ struct SettingsAfterMeetingSection: View {
                         Text("A list that is gone").tag(after.settings.remindersList)
                     }
                 }
-                Toggle("Everyone's action items, not only yours", isOn: flag(\.remindersEveryone, Key.remindersEveryone))
+                Toggle("Everyone's tasks, not only yours", isOn: flag(\.remindersEveryone, Key.remindersEveryone))
                 lastResult(.reminders)
             }
         } header: {
             Text("Reminders")
         } footer: {
-            captionFooter("Your own and unassigned action items become reminders, each with the meeting's title, date and a link back. Kleoth adds each item once and never changes or deletes a reminder. Reminders sync through your iCloud account like any other. Asks for access to Reminders when you turn it on.")
+            captionFooter(SettingsText.reminders(everyone: after.settings.remindersEveryone))
         }
     }
 
@@ -232,8 +230,7 @@ struct SettingsAfterMeetingSection: View {
                 TextField("URL", text: $webhookURL, prompt: Text("https://…"))
                     .onSubmit(commit)
                 if !after.settings.webhookURL.isEmpty, let problem = AfterMeetingWebhook.problem(with: after.settings.webhookURL) {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KleothPalette.failureTint)
+                    KleothStatusLabel(problem, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                         .font(.callout)
                 }
                 LabeledContent {
@@ -253,7 +250,7 @@ struct SettingsAfterMeetingSection: View {
                     }
                 } label: {
                     Text("Signing secret")
-                    Text("Signs each request (X-Kleoth-Signature, HMAC-SHA256). Kept in Kleoth's Keychain item.")
+                    Text(SettingsText.webhookSecret)
                 }
                 Toggle("Include the transcript", isOn: flag(\.webhookTranscript, Key.webhookTranscript))
                 lastResult(.webhook)
@@ -261,7 +258,7 @@ struct SettingsAfterMeetingSection: View {
         } header: {
             Text("Webhook")
         } footer: {
-            captionFooter("When a summary is ready, Kleoth posts the meeting's title, date, people, summary and action items as JSON — and the transcript only with its switch — to this URL: https, or http to this Mac only. Retried for about 8 hours when it can't be reached. A failure keeps one short line of the reply, addresses and tokens removed.")
+            captionFooter(SettingsText.webhook(transcript: after.settings.webhookTranscript))
         }
     }
 
@@ -339,8 +336,7 @@ struct SettingsAfterMeetingSection: View {
                     }
                 }
                 if !after.settings.commandPath.isEmpty, let problem = AfterMeetingCommand.problem(path: after.settings.commandPath) {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KleothPalette.failureTint)
+                    KleothStatusLabel(problem, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                         .font(.callout)
                 }
                 Picker("Stop it after", selection: Binding(
@@ -378,16 +374,14 @@ struct SettingsAfterMeetingSection: View {
         case .none:
             Text("Sample meeting")
         case let .done(line):
-            Label(line, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(KleothPalette.successTint)
+            KleothStatusLabel(line, systemImage: "checkmark.circle.fill", tone: .success)
                 .font(.callout)
         case let .retry(line):
             Label("Would be tried again — \(line)", systemImage: "arrow.clockwise.circle.fill")
                 .foregroundStyle(.secondary)
                 .font(.callout)
         case let .failed(line):
-            Label(line, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(KleothPalette.failureTint)
+            KleothStatusLabel(line, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                 .font(.callout)
         }
     }
@@ -399,7 +393,7 @@ struct SettingsAfterMeetingSection: View {
         LabeledContent("Last") {
             if let last = after.lastResults[action] {
                 Text("\(AfterMeetingScan.describe(last.entry)) · \(last.directory.lastPathComponent)")
-                    .foregroundStyle(last.entry.state == .failed ? AnyShapeStyle(KleothPalette.failureTint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(last.entry.state == .failed ? AnyShapeStyle(KleothPalette.failureText) : AnyShapeStyle(.secondary))
                     .font(.callout)
                     .lineLimit(2)
                     .textSelection(.enabled)
@@ -459,7 +453,7 @@ struct SettingsAfterMeetingSection: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = turningOn ? "Turn On" : "Choose"
-        panel.message = "The folder Kleoth writes a note into for each meeting."
+        panel.message = SettingsText.noteFolder
         if !after.settings.notesFolder.isEmpty, let url = after.settings.notesFolderURL { panel.directoryURL = url }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if turningOn {
@@ -477,7 +471,7 @@ struct SettingsAfterMeetingSection: View {
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.prompt = turningOn ? "Turn On" : "Choose"
-        panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
+        panel.message = SettingsText.commandFile
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if turningOn {
             // A program that can never run leaves the switch off and says why,

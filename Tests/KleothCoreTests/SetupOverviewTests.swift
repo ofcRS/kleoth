@@ -6,13 +6,13 @@ import Testing
 /// Ready / Off / Needs X, and where its control is.
 @Suite struct SetupOverviewTests {
     func facts(
-        modelDownloaded: Bool = false, elevenLabs: Bool = false, summaries: Result<String, ProviderError>? = nil,
+        modelDownloaded: Bool = false, autoTranscribe: Bool = false, elevenLabs: Bool = false, summaries: Result<String, ProviderError>? = nil,
         afterMeeting: AfterMeetingSetup = AfterMeetingSetup(settings: AfterMeetingSettings()),
         liveCheck: FeatureReadiness = .off, connectedApps: [AIApp] = []
     ) -> SetupOverview.Facts {
-        SetupOverview.Facts(onDeviceModelDownloaded: modelDownloaded, hasElevenLabsKey: elevenLabs,
-                            summaries: summaries, afterMeeting: afterMeeting, liveCheck: liveCheck,
-                            connectedApps: connectedApps)
+        SetupOverview.Facts(onDeviceModelDownloaded: modelDownloaded, autoTranscribe: autoTranscribe,
+                            hasElevenLabsKey: elevenLabs, summaries: summaries, afterMeeting: afterMeeting,
+                            liveCheck: liveCheck, connectedApps: connectedApps)
     }
 
     func row(_ rows: [SetupOverview.Row], _ target: SetupOverview.Target) throws -> SetupOverview.Row {
@@ -21,8 +21,8 @@ import Testing
 
     @Test func aFreshInstallReadsAsItIs() throws {
         let rows = SetupOverview.rows(facts())
-        #expect(try row(rows, .transcription).state == .ready)            // the model comes with the first recording
-        #expect(try row(rows, .transcription).detail?.contains("first recording") == true)
+        #expect(try row(rows, .transcription).state == .needs("Not downloaded yet"))
+        #expect(try row(rows, .transcription).detail == nil)
         #expect(try row(rows, .cloudTranscription).state == .off)
         #expect(try row(rows, .summaries).state == nil)                   // still looking for a provider
         for action in AfterMeetingAction.runOrder {
@@ -46,7 +46,7 @@ import Testing
             connectedApps: [.claudeCode, .cursor]))
         #expect(try row(rows, .cloudTranscription).state == .ready)
         let summaries = try row(rows, .summaries)
-        #expect(summaries.state == .needs(ProviderError.noProvider.localizedDescription))
+        #expect(summaries.state == .needs("No AI is set up."))
         #expect(try row(rows, .afterMeeting(.notes)).state == .needs("Needs a folder"))
         #expect(try row(rows, .afterMeeting(.webhook)).state == .ready)
         #expect(try row(rows, .liveCheck).state == .needs("Needs a T3 project"))
@@ -60,5 +60,19 @@ import Testing
         let summaries = try row(rows, .summaries)
         #expect(summaries.state == .ready)
         #expect(summaries.detail == "With Claude Code")
+    }
+
+    @Test func transcriptionSaysWhetherItRunsByItself() throws {
+        let on = try row(SetupOverview.rows(facts(modelDownloaded: true, autoTranscribe: true)), .transcription)
+        #expect(on.state == .ready)
+        #expect(on.description == "Turns each meeting you record into text, on this Mac.")
+        let off = try row(SetupOverview.rows(facts(modelDownloaded: true, autoTranscribe: false)), .transcription)
+        #expect(off.description == "Turns a meeting into text on this Mac, when you ask.")
+    }
+
+    @Test func rowsSayTasks() {
+        for row in SetupOverview.rows(facts()) {
+            #expect(!row.description.localizedCaseInsensitiveContains("action item"), "\(row.description)")
+        }
     }
 }

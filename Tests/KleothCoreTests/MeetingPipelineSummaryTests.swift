@@ -49,7 +49,7 @@ import Foundation
     /// model "m", provider "openrouter".
     static func run(summarizer: Summarizer?, summarize: Bool = true, title: String = "Launch",
                     personalContext: PersonalContextBlock? = nil, meetingDir: URL? = nil,
-                    in baseDir: URL) async throws -> Outcome {
+                    onPhase: (@Sendable (MeetingPipeline.Phase) -> Void)? = nil, in baseDir: URL) async throws -> Outcome {
         let transcriber = CannedTranscriber(response: ScribeResponse(
             words: [ScribeWord(text: "Hello", start: 0, end: 0.5, type: "word", speakerId: "speaker_0")],
             audioDurationSecs: 60
@@ -69,7 +69,8 @@ import Foundation
             options: ScribeOptions(),
             summarize: summarize,
             meetingDir: meetingDir,
-            personalContext: personalContext
+            personalContext: personalContext,
+            onPhase: onPhase
         )
         return Outcome(
             summary: result.summary,
@@ -130,6 +131,165 @@ import Foundation
         #expect(run.hasFile("summary.json"))
         #expect(run.meta.model == "m")
         #expect(run.meta.summaryProvider == "openrouter")
+    }
+
+    // MARK: - What runs now
+
+    @Test func thePhasesAreReportedInOrder() async throws {
+        for (summarizer, expected) in [
+            (Self.answering(Self.completeAnswer), [MeetingPipeline.Phase.transcribing, .summarizing]),
+            (nil, [.transcribing]),
+        ] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let phases = Phases()
+            _ = try await Self.run(summarizer: summarizer, onPhase: { phases.add($0) }, in: baseDir)
+            #expect(phases.all == expected)
+        }
+    }
+
+    // MARK: - The transcript first (2026-12-23)
+
+    /// A quit while the summary is written must not lose a paid transcript.
+    @Test func theTranscriptIsSavedBeforeTheSummaryIsAsked() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let status = MeetingStatusStore()
+        try status.recordFailure(.transcription, message: "x", at: Date(timeIntervalSince1970: 1_767_607_200), in: dir)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            let store = MeetingStore(baseDir: baseDir)
+            #expect(try store.loadTranscript(in: dir).utterances.count == 1)
+            #expect(try String(contentsOf: dir.appendingPathComponent("transcript.md"), encoding: .utf8).contains("Hello"))
+            #expect(try store.loadSummary(in: dir) == nil)
+            // As after a failed summary: no model, the meeting's own title.
+            let meta = try store.loadMetadata(in: dir)
+            #expect(meta.model == nil && meta.summaryProvider == nil)
+            #expect(meta.title == Self.placeholderTitle)
+            #expect(meta.cost?.audioDurationSecs == 60 && meta.cost?.summaryUSD == 0)
+            #expect(status.load(in: dir).failure == nil)
+        }
+        let atPhase = Phases()
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir,
+            onPhase: { phase in
+                let saved = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+                if (phase == .summarizing) == saved { atPhase.add(phase) }
+            }, in: baseDir
+        )
+
+        #expect(client.asked == 1)
+        #expect(atPhase.all == [.transcribing, .summarizing])
+        #expect(run.hasFile("summary.json") && run.hasFile("summary.md") && run.hasFile("transcript.json"))
+        #expect(run.meta.model == "m" && run.meta.summaryProvider == "openrouter")
+        #expect(run.meta.title == "Audio check before the demo")
+        #expect(run.meta.cost?.summaryUSD == 0.25)
+    }
+
+    /// The transcript is safe by then: reported as a transcription failure,
+    /// Try Again would pay for it twice.
+    @Test func aSummaryThatCannotBeSavedIsASummaryFailure() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("summary.json/x"), withIntermediateDirectories: true)
+        }
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir, in: baseDir
+        )
+
+        #expect(run.summary == nil)
+        #expect(run.summaryError?.isEmpty == false)
+        #expect(run.hasFile("transcript.json"))
+        #expect(run.meta.model == nil && run.meta.title == Self.placeholderTitle)
+    }
+
+    /// What the app records as the summary starts, and what a run leaves of it.
+    /// On a rerun over the same kind of transcript the old summary is still there.
+    @Test func aRunStoppedInTheSummarySaysSo() async throws {
+        let status = MeetingStatusStore()
+        for (hadSummary, message) in [
+            (false, "Stopped before the summary was written."), (true, "Stopped before the new summary was written."),
+        ] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let record: @Sendable (MeetingPipeline.Phase) -> Void = { phase in
+                if phase == .summarizing { try? status.recordSummaryStart(at: Date(), in: dir) }
+            }
+            func cutOff() -> WatchingClient {
+                WatchingClient(answer: Self.completeAnswer) {
+                    let failure = status.load(in: dir).failure
+                    #expect(failure?.step == .summary && failure?.message == message)
+                }
+            }
+            if hadSummary { _ = try await Self.run(summarizer: Self.answering(Self.completeAnswer), meetingDir: dir, in: baseDir) }
+
+            // A saved summary leaves nothing of it.
+            let client = cutOff()
+            _ = try await Self.run(summarizer: Summarizer(client: client), meetingDir: dir, onPhase: record, in: baseDir)
+            #expect(client.asked == 1)
+            #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("status.json").path))
+        }
+        // No AI set up: the summary never starts, so nothing is recorded.
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let run = try await Self.run(summarizer: nil, onPhase: { phase in
+            if phase == .summarizing { Issue.record("no summary was to be written") }
+        }, in: baseDir)
+        #expect(!run.hasFile("status.json"))
+    }
+
+    /// `kleoth rename`, or another Mac, while the model writes.
+    @Test func aTitleGivenMeanwhileStays() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            try MeetingStore(baseDir: baseDir).renameMeeting(in: dir, to: "Lens delivery")
+        }
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir, in: baseDir
+        )
+
+        #expect(run.meta.title == "Lens delivery")
+        #expect(run.meta.model == "m" && run.meta.cost?.summaryUSD == 0.25)
+        #expect(try String(contentsOf: dir.appendingPathComponent("summary.md"), encoding: .utf8).contains("Lens delivery"))
+    }
+
+    /// The names of the model's request are in its answer; the file has other ones by now.
+    @Test func speakerNamesGivenMeanwhileStay() async throws {
+        let answer = #"{"title":"","tldr":"A short hello before the demo.","overview":"","#
+            + #""action_items":[{"task":"Send the notice","owner":"Ines"}],"per_speaker_highlights":[{"speaker":"Ines","highlights":["Said hello"]}]}"#
+        for before in [SpeakerMap(names: ["speaker_0": "Ines"]), nil] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let speakers = dir.appendingPathComponent("speakers.json")
+            if let before { try JSONEncoder().encode(before).write(to: speakers) }
+            let now = try JSONEncoder().encode(SpeakerMap(names: ["speaker_0": "Wren"]))
+            let client = WatchingClient(answer: before == nil ? answer.replacingOccurrences(of: "Ines", with: "speaker_0") : answer) {
+                try now.write(to: speakers)
+            }
+
+            let run = try await Self.run(summarizer: Summarizer(client: client), meetingDir: dir, in: baseDir)
+
+            #expect(try Data(contentsOf: speakers) == now)
+            let saved = try #require(try MeetingStore(baseDir: baseDir).loadSummary(in: dir))
+            #expect(run.summary?.actionItems.first?.owner == "Wren")
+            #expect(saved.actionItems.map(\.owner) == ["Wren"] && saved.perSpeakerHighlights.map(\.speaker) == ["Wren"])
+            for file in ["transcript.md", "summary.md"] {
+                let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
+                #expect(text.contains("Wren") && !text.contains("Ines"))
+            }
+        }
     }
 
     // MARK: - The model's title (2026-11-26)
@@ -255,6 +415,34 @@ import Foundation
 
         #expect(run.summary != nil)
         #expect(!run.hasFile("context.json"))
+    }
+}
+
+private final class Phases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var phases: [MeetingPipeline.Phase] = []
+    var all: [MeetingPipeline.Phase] { lock.withLock { phases } }
+    func add(_ phase: MeetingPipeline.Phase) { lock.withLock { phases.append(phase) } }
+}
+
+/// Answers once `look` has seen the meeting's folder.
+private final class WatchingClient: ChatCompleting, @unchecked Sendable {
+    private let answer: String
+    private let look: @Sendable () throws -> Void
+    private(set) var asked = 0
+
+    init(answer: String, look: @escaping @Sendable () throws -> Void) {
+        self.answer = answer
+        self.look = look
+    }
+
+    func complete(
+        messages: [ChatMessage], model: String, responseFormat: OpenRouterResponseFormat,
+        maxTokens: Int, temperature: Double?, reasoning: OpenRouterReasoning?
+    ) async throws -> ChatCompletion {
+        asked += 1
+        do { try look() } catch { Issue.record(error) }
+        return ChatCompletion(content: answer, usage: ChatUsage(promptTokens: 1, completionTokens: 1, cost: 0.25), finishReason: "stop")
     }
 }
 

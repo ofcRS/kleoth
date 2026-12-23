@@ -16,7 +16,7 @@ struct PromptTurnOnSheet: View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
             Text("Your prompt")
                 .font(.headline)
-            Text("Kleoth runs it on every meeting once its summary is written, and keeps the answer with the meeting. Start from one of these, or write your own.")
+            Text(SettingsText.promptTurnOn)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

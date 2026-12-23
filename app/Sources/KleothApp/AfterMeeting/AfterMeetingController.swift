@@ -199,7 +199,8 @@ final class AfterMeetingController: ObservableObject {
                 for action in AfterMeetingPlan.automatic(enabled: enabled, record: record) {
                     if (try? engine.begin(action, in: directory, trigger: .automatic)) != nil { any = true }
                 }
-                return any
+                // Or one that waited for this summary.
+                return any || !AfterMeetingPlan.due(record: record, enabled: enabled, now: Date()).isEmpty
             }.value
             guard started else { return }
             self.refreshRecord(at: directory)
@@ -296,6 +297,10 @@ final class AfterMeetingController: ObservableObject {
                     // `kleoth actions run` (or another copy) holds the meeting: look again in a minute.
                     log.notice("\(directory.lastPathComponent, privacy: .public): busy elsewhere, again in 60 s")
                     schedule(path, at: Date().addingTimeInterval(AfterMeetingRetry.delays[0]))
+                case .waitsForSummary:
+                    // `summaryWritten` comes back to it; a summary written elsewhere is found here.
+                    log.notice("\(directory.lastPathComponent, privacy: .public): waits for a new summary")
+                    schedule(path, at: Date().addingTimeInterval(AfterMeetingRetry.delays[2]))
                 case .nothingPending:
                     break    // nothing pending after all, or the folder is gone
                 }

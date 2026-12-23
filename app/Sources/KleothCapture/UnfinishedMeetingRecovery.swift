@@ -107,6 +107,25 @@ public enum UnfinishedMeetingRecovery {
         return lanes
     }
 
+    /// Whether the microphone was lost while the other side was recorded:
+    /// nothing of it is in the folder. A file that may still hold some of it
+    /// (in-flight, damaged, kept aside, or too big for a header alone) says no.
+    public static func microphoneLost(in dir: URL) -> Bool {
+        let fm = FileManager.default
+        guard Recorder.holdsAudio(dir.appendingPathComponent(Recorder.systemFileName)) else { return false }
+        func size(_ name: String) -> Int64 {
+            ((try? fm.attributesOfItem(atPath: dir.appendingPathComponent(name).path))?[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        let others = names.filter { $0.hasPrefix("mic.") && $0 != Recorder.micFileName }
+        guard others.allSatisfy({ size($0) == 0 }) else { return false }
+        if let mic = try? AVAudioFile(forReading: dir.appendingPathComponent(Recorder.micFileName)) { return mic.length == 0 }
+        return size(Recorder.micFileName) <= headerOnlyBytes
+    }
+
+    /// The largest `.m4a` that can be a header with no sound after it.
+    private static let headerOnlyBytes: Int64 = 4096
+
     /// Whether `dir` holds the marker or an in-flight lane (a listing only).
     public static func isCandidate(_ dir: URL) -> Bool {
         UnfinishedMeeting.isCandidate(fileNames: (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
@@ -275,17 +294,20 @@ public enum UnfinishedMeetingRecovery {
         )
     }
 
-    /// The folder's names other than the marker, the lanes' files and a
-    /// finish's temporary files.
+    /// What Kleoth notes about a meeting: no reason to keep a folder.
+    private static let statusFileNames: Set<String> = [MeetingStatusStore.fileName, MeetingStatusStore.lockName]
+
+    /// The folder's names other than the marker, the lanes' files, the status
+    /// files and a finish's temporary files.
     private static func otherFileNames(in dir: URL) -> [String] {
         let laneNames = Set(UnfinishedMeeting.laneFileNames + UnfinishedMeeting.laneFileNames.map(UnfinishedMeeting.inFlightFileName(forLane:)))
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { name in
-            name != UnfinishedMeeting.markerFileName && !laneNames.contains(name)
+            name != UnfinishedMeeting.markerFileName && !laneNames.contains(name) && !statusFileNames.contains(name)
                 && !name.hasPrefix(CaptureLaneFile.temporaryPrefix)
         }.sorted()
     }
 
-    /// Removes a folder that holds only the marker and empty lane files —
+    /// Removes a folder that holds only the marker, the status files and empty lane files —
     /// checked again name by name, so nothing else is ever deleted.
     private static func removeLeftoverFolder(_ dir: URL) -> Bool {
         let fm = FileManager.default
@@ -294,7 +316,7 @@ public enum UnfinishedMeetingRecovery {
         for name in names {
             let url = dir.appendingPathComponent(name)
             let size = ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1
-            let removable = name == UnfinishedMeeting.markerFileName || (laneNames.contains(name) && size == 0)
+            let removable = name == UnfinishedMeeting.markerFileName || statusFileNames.contains(name) || (laneNames.contains(name) && size == 0)
             guard removable else { return false }
         }
         for name in names { unlink(dir.appendingPathComponent(name).path) }

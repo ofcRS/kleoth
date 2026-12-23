@@ -52,6 +52,12 @@ public struct LocalTranscriber: Transcriber {
     /// Default model: multilingual large-v3 turbo (~626 MB), strong on Russian.
     public static let defaultModel = "large-v3-v20240930_626MB"
 
+    /// A launch that must never look in ~/Documents, where the model is kept:
+    /// macOS asks the user about that folder (a demo launch, whose copy has no
+    /// grants). The model then counts as downloaded, and nothing loads or
+    /// downloads it. Set once, before anything else runs.
+    nonisolated(unsafe) public static var staysOutOfDocuments = false
+
     public init(
         channelFiles: [URL] = [],
         model: String = LocalTranscriber.defaultModel,
@@ -83,6 +89,7 @@ public struct LocalTranscriber: Transcriber {
         useBackgroundSession: Bool = true,
         progress: @Sendable @escaping (Double) -> Void
     ) async throws {
+        guard !staysOutOfDocuments else { throw CancellationError() }
         _ = try await WhisperKit.download(
             variant: model,
             useBackgroundSession: useBackgroundSession,
@@ -91,6 +98,7 @@ public struct LocalTranscriber: Transcriber {
     }
 
     public func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
+        guard !Self.staysOutOfDocuments else { throw CancellationError() }
         let sources = channelFiles.isEmpty ? [fileURL] : channelFiles
 
         // Load the model once and reuse it across channels. Prefer loading the
@@ -225,6 +233,7 @@ public struct LocalTranscriber: Transcriber {
     /// Returns the model folder plus the cache base (used for tokenizer
     /// resolution), or `nil` when the model must still be downloaded.
     public static func cachedModel(variant: String) -> (modelFolder: URL, downloadBase: URL)? {
+        guard !staysOutOfDocuments else { return nil }
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         else { return nil }
         let downloadBase = documents.appendingPathComponent("huggingface", isDirectory: true)
@@ -244,6 +253,7 @@ public struct LocalTranscriber: Transcriber {
     public static func cachedModelInfo(
         variant: String = LocalTranscriber.defaultModel
     ) -> (downloaded: Bool, sizeBytes: Int64) {
+        guard !staysOutOfDocuments else { return (true, 626_000_000) }
         guard let (folder, _) = cachedModel(variant: variant) else { return (false, 0) }
         return (true, directorySizeBytes(folder))
     }

@@ -13,8 +13,11 @@ import Foundation
 ///   plain AppKit app hands off to `DemoDirector`, which films only a folder
 ///   `make-demo-data.ts` made;
 /// - `Keychain` reads a fixed in-memory seed and never calls `SecItem*`;
-/// - `AppConfig` points every folder at `<folder>`, hands out no API keys and
+/// - `AppConfig` points every folder at `<folder>`, opens neither
+///   `config.json` nor `.env`, hands out no API keys and
 ///   builds no summarizer or polisher;
+/// - `LocalTranscriber` never looks in ~/Documents, where the speech model is
+///   kept, and answers that it is there;
 /// - there is no provider detection, model download or activation-policy change.
 ///
 /// Read from the argument domain alone, like `-KleothSimulateFirstRun`, so a
@@ -40,7 +43,7 @@ enum DemoMode {
     /// Where `DemoDirector` writes the film (`-KleothDemoFilm <dir>`).
     static let filmDirectory: URL? = path("KleothDemoFilm")
 
-    /// Which film to shoot (`-KleothDemoScript meeting|viewer|still|cover|rating|smoke`).
+    /// Which film to shoot (`-KleothDemoScript meeting|viewer|still|cover|rating|pages|smoke`).
     static let script: String? = argument("KleothDemoScript")
 
     /// The only Keychain a demo launch sees: consent and onboarding done,

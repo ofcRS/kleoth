@@ -244,7 +244,7 @@ final class MeetingPillBridge {
             // otherwise. The popover line says what happened.
             guard directory != nil else { return }
             coordinator.showMeetingPhase(
-                .failed(.message("The meeting stopped with an error — its audio is in History"))
+                .failed(.message("The meeting stopped with an error — its audio is in Kleoth"))
             )
         }
     }

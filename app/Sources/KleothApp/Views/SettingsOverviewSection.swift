@@ -35,6 +35,7 @@ struct SettingsOverviewSection: View {
         }
         return SetupOverview.Facts(
             onDeviceModelDownloaded: modelDownloaded,
+            autoTranscribe: controller.settings.autoTranscribe,
             hasElevenLabsKey: controller.hasElevenLabsKey,
             summaries: summaries,
             afterMeeting: after.setup,
@@ -59,14 +60,12 @@ struct SettingsOverviewSection: View {
     private func status(_ row: SetupOverview.Row) -> some View {
         switch row.state {
         case .ready?:
-            Label(row.detail.map { "Ready · \($0)" } ?? "Ready", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(KleothPalette.successTint)
+            KleothStatusLabel(row.detail.map { "Ready · \($0)" } ?? "Ready", systemImage: "checkmark.circle.fill", tone: .success)
         case .off?:
             Text(row.detail.map { "Off · \($0)" } ?? "Off")
                 .foregroundStyle(.secondary)
         case .needs(let what)?:
-            Label(what, systemImage: "circle.dashed")
-                .foregroundStyle(KleothPalette.pendingTint)
+            KleothStatusLabel(what, systemImage: "circle.dashed", tone: .pending)
         case nil:
             Text(row.detail ?? "Looking…")
                 .foregroundStyle(.secondary)

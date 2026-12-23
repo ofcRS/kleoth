@@ -35,6 +35,12 @@ struct DictationDetailView: View {
     @State private var showsRaw = false
     @State private var showsReplaced = false
 
+    /// `refusal` is a "Try again" that has already failed: only for pictures.
+    init(entry: DictationLogEntry, refusal: String? = nil) {
+        self.entry = entry
+        _runNote = State(initialValue: refusal.map(RunNote.failed))
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
@@ -275,7 +281,7 @@ struct DictationDetailView: View {
             if !isBusy, case .failed(let reason) = runNote, reason != entry.transcriptionError {
                 Text(reason)
                     .font(.callout)
-                    .foregroundStyle(KleothPalette.failureTint)
+                    .foregroundStyle(KleothPalette.failureText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let audio {

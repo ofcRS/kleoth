@@ -160,11 +160,8 @@ struct RecordingTranscriptView: View {
         return words[index].start - words[index - 1].end > Self.paragraphGapSeconds
     }
 
-    /// A word's position as the rest of the screen-recording surfaces write it
-    /// ("02:14") — `ElapsedFormatter` is the one formatter for these digits.
-    private static func timestamp(_ seconds: Double) -> String {
-        ElapsedFormatter.string(seconds: Int(seconds.rounded(.down)))
-    }
+    /// A word's position ("2:14"), written as in a meeting's transcript.
+    private static func timestamp(_ seconds: Double) -> String { ClockTime.text(seconds) }
 
     /// `.body` as an explicit point size, so `measuredWidth(for:)` can size the
     /// inline field with the same font AppKit will actually draw.

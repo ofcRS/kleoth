@@ -43,6 +43,8 @@ public enum SetupOverview {
     /// What the rows are decided from.
     public struct Facts: Sendable {
         public var onDeviceModelDownloaded: Bool
+        /// Finished recordings are transcribed without asking.
+        public var autoTranscribe: Bool
         public var hasElevenLabsKey: Bool
         /// The summary provider's name, or why there is none; nil while detection runs.
         public var summaries: Result<String, ProviderError>?
@@ -50,9 +52,11 @@ public enum SetupOverview {
         public var liveCheck: FeatureReadiness
         public var connectedApps: [AIApp]
 
-        public init(onDeviceModelDownloaded: Bool, hasElevenLabsKey: Bool, summaries: Result<String, ProviderError>?,
-                    afterMeeting: AfterMeetingSetup, liveCheck: FeatureReadiness, connectedApps: [AIApp]) {
+        public init(onDeviceModelDownloaded: Bool, autoTranscribe: Bool, hasElevenLabsKey: Bool,
+                    summaries: Result<String, ProviderError>?, afterMeeting: AfterMeetingSetup,
+                    liveCheck: FeatureReadiness, connectedApps: [AIApp]) {
             self.onDeviceModelDownloaded = onDeviceModelDownloaded
+            self.autoTranscribe = autoTranscribe
             self.hasElevenLabsKey = hasElevenLabsKey
             self.summaries = summaries
             self.afterMeeting = afterMeeting
@@ -64,9 +68,11 @@ public enum SetupOverview {
     public static func rows(_ facts: Facts) -> [Row] {
         var rows: [Row] = [
             Row(target: .transcription, group: .meetings, title: "Transcription",
-                description: "Turns each meeting you record into text, on this Mac.",
-                state: .ready,
-                detail: facts.onDeviceModelDownloaded ? "On this Mac" : "Its model downloads with the first recording"),
+                description: facts.autoTranscribe
+                    ? "Turns each meeting you record into text, on this Mac."
+                    : "Turns a meeting into text on this Mac, when you ask.",
+                state: facts.onDeviceModelDownloaded ? .ready : .needs("Not downloaded yet"),
+                detail: facts.onDeviceModelDownloaded ? "On this Mac" : nil),
             Row(target: .cloudTranscription, group: .meetings, title: "Cloud transcription",
                 description: "Fully transcribe: ElevenLabs Scribe for the best transcript, when you ask.",
                 state: facts.hasElevenLabsKey ? .ready : .off,
@@ -90,13 +96,14 @@ public enum SetupOverview {
 
     private static func summariesRow(_ result: Result<String, ProviderError>?) -> Row {
         var row = Row(target: .summaries, group: .meetings, title: "Summaries",
-                      description: "Writes each meeting's TL;DR, overview and action items.", state: nil, detail: nil)
+                      description: "Writes each meeting's TL;DR, overview and tasks.", state: nil, detail: nil)
         switch result {
         case .success(let name)?:
             row.state = .ready
             row.detail = "With \(name)"
         case .failure(let error)?:
-            row.state = .needs(error.localizedDescription)
+            // Its button goes there, so without the way to it.
+            row.state = .needs(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)
         case nil:
             row.detail = "Looking for an AI provider…"
         }
@@ -107,7 +114,7 @@ public enum SetupOverview {
     public static func description(_ action: AfterMeetingAction) -> String {
         switch action {
         case .notes: "Writes a Markdown note of each meeting into a folder you pick (Obsidian or any notes folder)."
-        case .reminders: "Adds your action items to Reminders."
+        case .reminders: "Adds your tasks to Reminders."
         case .webhook: "Posts each meeting as JSON to a URL you give."
         case .agent: "Sends each meeting to your T3 Code agent over Check that's SSH connection."
         case .prompt: "Runs your own prompt on each meeting with your AI provider and keeps the answer with it."

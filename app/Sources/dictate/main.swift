@@ -252,7 +252,7 @@ struct DictateMain {
             print("attempts  : \(result.attempts)")
         } catch let failure as DictationTranscription.Failure {
             let summary = DictationTranscription.summary(of: failure, attempts: failure.attempts)
-            print("pill      : \(summary.cause) — saved to History")
+            print("pill      : \(summary.cause) — saved in Kleoth")
             print("history   : \(summary.detail)")
             if arguments.keepOnFailure {
                 await keepAsPending(uploadURL, durationSeconds: clip.durationSeconds, reason: summary.detail,

@@ -68,7 +68,7 @@ public struct OpenAICompatibleClient: ChatCompleting {
     /// **Fallback retry.** The body always carries `provider.require_parameters:
     /// true`, so OpenRouter routes only to endpoints that declare support for
     /// EVERY parameter sent — the strict `json_schema`, `temperature` and
-    /// `reasoning` alike. Under this account's data-policy guardrails that can
+    /// `reasoning` alike. Under an account's data-policy guardrails that can
     /// leave zero eligible endpoints and the request fails with HTTP 400 or 404
     /// (no-train providers reject the strict schema; the ZDR guardrail 404s
     /// `google/gemini-3.8-flash` only when `temperature` is present — measured

@@ -366,7 +366,9 @@ struct Summarize: AsyncParsableCommand {
         provider: AIProvider,
         settings: Settings
     ) async throws {
-        let transcript = try store(forBase: dir).loadTranscript(in: dir)
+        let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
+        let names = store.loadSpeakerMap(in: dir)
+        let transcript = try store.loadTranscript(in: dir)
 
         var metadata = try loadMetadata(in: dir)
         metadata.model = model
@@ -387,13 +389,6 @@ struct Summarize: AsyncParsableCommand {
             metadata: metadata
         )
 
-        // A model-generated title only upgrades a placeholder name (calendar /
-        // user titles are kept), so the re-rendered summary.md H1 + meta.json
-        // gain a meaningful title for previously auto-named meetings.
-        if let generated = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
-            metadata.title = generated
-        }
-
         metadata.cost = Self.resummarizedCost(
             stored: metadata.cost,
             transcriptTier: metadata.transcriptTier,
@@ -401,37 +396,15 @@ struct Summarize: AsyncParsableCommand {
             summaryUSD: summaryUSD
         )
 
-        let markdown = MarkdownRenderer.render(
-            summary: summary,
-            transcript: transcript,
-            metadata: metadata,
-            includeTranscript: !noTranscript
-        )
+        // Re-save in place: the meeting already lives in `dir`, and
+        // transcript.json stays as it is.
+        metadata = try store.saveSummary(summary, transcript: transcript, askedWith: names, metadata: metadata,
+                                         includeTranscript: !noTranscript, in: dir).metadata
+        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: dir)
 
-        // Preserve the existing raw response if present (so transcript.json
-        // stays intact); save everything else freshly.
-        let raw = loadRawResponse(in: dir)
-        let speakerMap = loadSpeakerMap(in: dir)
-
-        // Re-save in place: the meeting already lives in `dir`.
-        let savedDir = try MeetingStore(baseDir: dir.deletingLastPathComponent()).save(
-            in: dir,
-            raw: raw,
-            transcript: transcript,
-            summary: summary,
-            summaryMarkdown: markdown,
-            speakerMap: speakerMap,
-            metadata: metadata
-        )
-        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: savedDir)
-
-        let summaryPath = savedDir.appendingPathComponent("summary.md").path
+        let summaryPath = dir.appendingPathComponent("summary.md").path
         print("Summary written to: \(summaryPath)")
         print(formatCost(metadata.cost ?? CostBreakdown()))
-    }
-
-    private func store(forBase dir: URL) -> MeetingStore {
-        MeetingStore(baseDir: dir.deletingLastPathComponent())
     }
 
     private func loadMetadata(in dir: URL) throws -> MeetingMetadata {
@@ -445,22 +418,6 @@ struct Summarize: AsyncParsableCommand {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(MeetingMetadata.self, from: data)
-    }
-
-    private func loadRawResponse(in dir: URL) -> ScribeResponse? {
-        let url = dir.appendingPathComponent("transcript.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(ScribeResponse.self, from: data)
-    }
-
-    private func loadSpeakerMap(in dir: URL) -> SpeakerMap? {
-        let url = dir.appendingPathComponent("speakers.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(SpeakerMap.self, from: data)
     }
 
     /// Wall-clock duration probed from the meeting's audio file (the robust
@@ -532,7 +489,6 @@ struct Rename: AsyncParsableCommand {
         let summary = ((try? store.loadSummary(in: dir)) ?? nil).map {
             SpeakerMapper.apply(speakerMap, toSummary: $0, previousTranscript: transcript)
         }
-        let raw = loadRawResponse(in: dir)
 
         let markdown = MarkdownRenderer.render(
             summary: summary,
@@ -541,15 +497,17 @@ struct Rename: AsyncParsableCommand {
             includeTranscript: true
         )
 
-        // Re-save in place: reuse the meeting's existing directory.
+        // Re-save in place: reuse the meeting's existing directory. Only the
+        // names in the summary are new.
         let savedDir = try store.save(
             in: dir,
-            raw: raw,
+            raw: nil,
             transcript: named,
             summary: summary,
             summaryMarkdown: summary == nil ? nil : markdown,
             speakerMap: speakerMap,
-            metadata: metadata
+            metadata: metadata,
+            summaryIsNew: false
         )
 
         print("")
@@ -577,14 +535,6 @@ struct Rename: AsyncParsableCommand {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withFullDate]
         return MeetingMetadata(title: fallbackTitle, date: formatter.string(from: Date()))
-    }
-
-    private func loadRawResponse(in dir: URL) -> ScribeResponse? {
-        let url = dir.appendingPathComponent("transcript.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(ScribeResponse.self, from: data)
     }
 }
 

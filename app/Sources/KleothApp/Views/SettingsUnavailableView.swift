@@ -10,9 +10,20 @@ struct SettingsUnavailableView: View {
     @ObservedObject var access: SettingsAccess
 
     var body: some View {
+        SettingsUnavailableContent(availability: access.availability, isReading: access.isReading, retry: access.retry)
+    }
+}
+
+/// `SettingsUnavailableView` from plain values.
+struct SettingsUnavailableContent: View {
+    let availability: SettingsAvailability
+    let isReading: Bool
+    let retry: () -> Void
+
+    var body: some View {
         VStack(spacing: KleothMetrics.spacingL) {
             Spacer(minLength: 0)
-            switch access.availability {
+            switch availability {
             case .loading:
                 ProgressView()
                     .controlSize(.regular)
@@ -29,20 +40,21 @@ struct SettingsUnavailableView: View {
                 Text("Kleoth can't read its settings")
                     .font(.title3.weight(.semibold))
                 if SettingsKeychainStatus.canAskAgain(status) {
-                    Text("Your settings and API keys are kept in the Keychain. \(SettingsKeychainStatus.describe(status)) Click Allow Access, then choose Always Allow when macOS asks.")
+                    Text(SettingsText.settingsUnreadable(reason: SettingsKeychainStatus.describe(status)))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Allow Access…") { access.retry() }
+                    Button("Allow Access…", action: retry)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(access.isReading)
+                        .disabled(isReading)
                 } else {
-                    Text(SettingsUnavailableText.undecodable)
+                    // Read but not decoded: reading again changes nothing.
+                    Text(SettingsText.settingsBroken)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Nothing is changed until Kleoth can read them. Meetings can still be recorded; dictation, automatic transcription and the other automatic features wait.")
+                Text(SettingsText.settingsUnreadableNow)
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
@@ -65,25 +77,35 @@ struct SettingsUnavailableNotice: View {
     @ObservedObject var access: SettingsAccess
 
     var body: some View {
-        if case .unavailable(let status) = access.availability {
+        SettingsUnavailableCard(availability: access.availability, isReading: access.isReading, retry: access.retry)
+    }
+}
+
+/// `SettingsUnavailableNotice` from plain values.
+struct SettingsUnavailableCard: View {
+    let availability: SettingsAvailability
+    let isReading: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        if case .unavailable(let status) = availability {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                Label("Kleoth can't read its settings", systemImage: "lock.trianglebadge.exclamationmark")
+                KleothStatusLabel("Kleoth can't read its settings", systemImage: "lock.trianglebadge.exclamationmark", tone: .pending)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(KleothPalette.pendingTint)
                 if SettingsKeychainStatus.canAskAgain(status) {
-                    Text("\(SettingsKeychainStatus.describe(status)) Until you allow access, nothing is saved and automatic features wait.")
+                    Text(SettingsText.settingsUnreadable(reason: SettingsKeychainStatus.describe(status)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer(minLength: 0)
-                        Button("Allow Access…") { access.retry() }
-                            .disabled(access.isReading)
+                        Button("Allow Access…", action: retry)
+                            .disabled(isReading)
                             .help("Show macOS's prompt again; choose Always Allow")
                     }
                     .controlSize(.small)
                 } else {
-                    Text(SettingsUnavailableText.undecodable)
+                    Text(SettingsText.settingsBroken)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -95,13 +117,6 @@ struct SettingsUnavailableNotice: View {
     }
 }
 
-/// The words for an item Kleoth can read but not decode (`errSecDecode`):
-/// reading again changes nothing, so there is no Allow Access, and Kleoth
-/// never writes over it.
-enum SettingsUnavailableText {
-    static let undecodable = "The Keychain item Kleoth keeps them in (\"dev.kleoth\", account \"settings\") holds something Kleoth can't decode, so Kleoth leaves it as it is and saves nothing. To start over with default settings, delete that item in Keychain Access, then quit and open Kleoth again."
-}
-
 /// A meeting recorded while the settings could not be read, in a folder that
 /// is not the user's meetings folder, that Kleoth could not move there (a
 /// folder of that name already there, another disk). It stays where it is;
@@ -110,12 +125,15 @@ struct MeetingLeftOutsideNotice: View {
     let meeting: RecordingController.MeetingLeftOutside
     let dismiss: () -> Void
 
+    private var folder: String {
+        ((meeting.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            Label("A meeting is outside your meetings folder", systemImage: "folder.badge.questionmark")
+            KleothStatusLabel("A meeting is outside your meetings folder", systemImage: "folder.badge.questionmark", tone: .pending)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(KleothPalette.pendingTint)
-            Text("\(meeting.name) was recorded while Kleoth couldn't read its settings, into \((meeting.path as NSString).deletingLastPathComponent). \(meeting.reason)")
+            Text(SettingsText.meetingElsewhere(name: meeting.name, folder: folder, reason: meeting.reason))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -145,11 +163,10 @@ struct SettingsWriteFailureNotice: View {
     var body: some View {
         if let status = access.writeFailure {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                Label(SettingsKeychainStatus.writeFailureMessage(status), systemImage: "exclamationmark.triangle")
+                KleothStatusLabel(SettingsKeychainStatus.writeFailureMessage(status), systemImage: "exclamationmark.triangle", tone: .pending)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(KleothPalette.pendingTint)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Kleoth keeps using it until it quits. Try Again saves it; if the Keychain is locked, unlock it first.")
+                Text(SettingsText.changeNotSaved)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

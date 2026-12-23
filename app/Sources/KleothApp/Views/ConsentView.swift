@@ -120,16 +120,10 @@ struct ConsentView: View {
             .controlSize(.large)
 
             if let startFailure {
-                Label {
-                    Text(startFailure)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KleothPalette.failureTint)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                KleothStatusLabel(startFailure, systemImage: "exclamationmark.triangle.fill", tone: .failure)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(KleothMetrics.spacingXL)

@@ -53,7 +53,7 @@ final class AIAppsController: ObservableObject {
     /// tool cannot read the app's Keychain, so it is told.
     static func folderArgument() -> String? {
         let folder = AppConfig.settings().outputDir.standardizedFileURL.path
-        let toolDefault = KleothCore.Settings.load().outputDir.standardizedFileURL.path
+        let toolDefault = AppConfig.fileSettings().outputDir.standardizedFileURL.path
         return folder == toolDefault ? nil : folder
     }
 

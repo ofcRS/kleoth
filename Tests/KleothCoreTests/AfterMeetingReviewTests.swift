@@ -321,6 +321,55 @@ import Testing
         #expect(runner.calls.count == 1)
     }
 
+    /// A rerun stopped in the summary leaves a new transcript beside the old
+    /// summary: nothing sends that pair, a retry or a Run by hand.
+    @Test func aSummaryFromTheEarlierTranscriptWaits() async throws {
+        let library = try LibraryFixture()
+        defer { library.remove() }
+        let dir = try AfterMeetingFixture.folder(in: library)
+        var settings = AfterMeetingSettings()
+        settings.commandEnabled = true
+        settings.commandPath = try script("exit 0", in: library.root).path
+        let runner = MockProcessRunner(stdout: "")
+        let clock = Clock()
+        let engine = engine(settings, clock: clock, runner: runner)
+        let status = MeetingStatusStore()
+        let store = AfterMeetingStore()
+
+        // A round waits as it is, however often it is looked at: also one with
+        // every attempt used but the last, and one cut short (which may have arrived).
+        try engine.begin(.command, in: dir, trigger: .automatic)
+        for (runs, (attempts, next)) in ([(0, nil), (5, clock.now.addingTimeInterval(-60)), (1, nil)] as [(Int, Date?)]).enumerated() {
+            try status.setOutdatedSummary(true, in: dir)
+            let waiting = try #require(try store.update(.command, in: dir) { record in
+                var entry = record[.command]
+                entry?.state = .pending
+                entry?.attempts = attempts
+                entry?.nextAttemptAt = next
+                return entry
+            })
+            for _ in 0..<8 { #expect(await engine.run(.command, in: dir) == .waitsForSummary) }
+            #expect(store.load(in: dir)[.command] == waiting)
+            #expect(runner.calls.count == runs)
+            // The new summary is there: the round runs.
+            try status.setOutdatedSummary(false, in: dir)
+            let ran = try #require(await engine.attempt(.command, in: dir))
+            #expect(ran.state == .done && ran.attempts == attempts + 1)
+        }
+
+        // The command line starts no round: the last result stays.
+        let done = try #require(store.load(in: dir)[.command])
+        try status.setOutdatedSummary(true, in: dir)
+        #expect(try await engine.runByHand(.command, in: dir, retries: false) == .waitsForSummary)
+        #expect(store.load(in: dir)[.command] == done && runner.calls.count == 3)
+        try status.setOutdatedSummary(false, in: dir)
+
+        // The summary failed again on the same transcript: the pair is fine.
+        try status.recordFailure(.summary, message: "No credit left.", at: Date(), in: dir)
+        #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .done)
+        #expect(runner.calls.count == 4)
+    }
+
     /// A folder Kleoth can't write in is not "busy elsewhere" (which the app
     /// would look at again every minute, forever).
     @Test func aFolderWithoutALockIsNotBusy() async throws {

@@ -12,6 +12,8 @@ struct AfterMeetingActionsView: View {
     @EnvironmentObject private var after: AfterMeetingController
 
     let directory: URL
+    /// The summary is from an earlier transcript: nothing runs until there is a new one.
+    var waitsForSummary = false
 
     @State private var expanded: Bool?
     @State private var copiedAnswer = false
@@ -64,7 +66,7 @@ struct AfterMeetingActionsView: View {
                         .font(.callout.weight(.semibold))
                     Text(summaryLine)
                         .font(.callout)
-                        .foregroundStyle(record.failedActions.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(KleothPalette.failureTint))
+                        .foregroundStyle(record.failedActions.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(KleothPalette.failureText))
                         .lineLimit(1)
                 }
             }
@@ -95,7 +97,7 @@ struct AfterMeetingActionsView: View {
                     .font(.callout.weight(.medium))
                 Text(status(entry: entry, running: running, enabled: enabled))
                     .font(.caption)
-                    .foregroundStyle(entry?.state == .failed ? AnyShapeStyle(KleothPalette.failureTint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(entry?.state == .failed ? AnyShapeStyle(KleothPalette.failureText) : AnyShapeStyle(.secondary))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -120,6 +122,7 @@ struct AfterMeetingActionsView: View {
         if running { return "Running…" }
         guard let entry else { return "Not run" }
         if entry.state == .pending, !enabled { return "Off in Settings — waits until it is on again" }
+        if entry.state == .pending, waitsForSummary { return "Waits for a new summary" }
         if entry.state == .failed, entry.dismissedAt != nil { return "\(AfterMeetingScan.describe(entry)) · Dismissed" }
         return AfterMeetingScan.describe(entry)
     }
@@ -132,7 +135,7 @@ struct AfterMeetingActionsView: View {
     private func runHelp(_ action: AfterMeetingAction) -> String {
         switch action {
         case .notes: "Write this meeting's note again (a note you edited is kept)."
-        case .reminders: "Add the action items not in Reminders yet."
+        case .reminders: "Add the tasks not in Reminders yet."
         case .webhook: "Send this meeting to the webhook again."
         case .agent: "Send this meeting to your agent again (it gets it a second time)."
         case .prompt: "Run your prompt on this meeting again (the answer here is replaced)."

@@ -84,35 +84,39 @@ enum KleothPalette {
     /// the detail view's error card and the History row's "Failed" chip.
     static let failureTint: Color = .red
 
+    /// Words that say something failed: readable where `failureTint` is too
+    /// light or too dark for small text. Symbols keep the tint.
+    static let failureText = dynamic(light: .failureLight, dark: .failureDark)
+    /// Words that say something is pending or missing (see `failureText`).
+    static let pendingText = dynamic(light: .pendingLight, dark: .pendingDark)
+
+    private static func dynamic(light: StatusShade, dark: StatusShade) -> Color {
+        func color(_ shade: StatusShade) -> NSColor {
+            NSColor(srgbRed: shade.red, green: shade.green, blue: shade.blue, alpha: 1)
+        }
+        let (light, dark) = (color(light), color(dark))
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+
     /// A stable, tasteful color for a speaker.
     ///
     /// The two-channel capture model means You/Them dominate, so those are pinned:
     /// "You" / `speaker_0` → accent; "Them" / `speaker_1` → teal. Any further
     /// speakers (e.g. a SOTA-diarized recording) cycle `extraSpeakerTints`
-    /// deterministically off the speaker id, so the same speaker always gets the
-    /// same color within and across views.
+    /// deterministically off the speaker id (`SpeakerDisplay.slot`), so the same
+    /// speaker always gets the same color, in every view and every launch.
     ///
     /// - Parameters:
     ///   - id: The transcript speaker id, e.g. `"speaker_0"`.
     ///   - name: The display name if mapped (e.g. `"You"`, `"Them"`), else `nil`.
     static func speakerColor(forSpeakerId id: String, name: String?) -> Color {
-        let normalizedName = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let normalizedID = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        // Pin the two primary roles by name or by the canonical channel ids.
-        if normalizedName == "you" || normalizedID == "speaker_0" { return youTint }
-        if normalizedName == "them" || normalizedID == "speaker_1" { return themTint }
-
-        // Otherwise pick deterministically from the curated extras. Prefer the
-        // numeric channel suffix ("speaker_2" → 2) so colors are stable and
-        // ordered; fall back to a hash of the id for non-standard ids.
-        let index: Int
-        if let suffix = normalizedID.split(separator: "_").last, let n = Int(suffix) {
-            index = n
-        } else {
-            index = abs(normalizedID.hashValue)
+        switch SpeakerDisplay.slot(id: id, name: name) {
+        case .you: youTint
+        case .them: themTint
+        case .other(let index): extraSpeakerTints[index % extraSpeakerTints.count]
         }
-        return extraSpeakerTints[index % extraSpeakerTints.count]
     }
 }
 
@@ -147,7 +151,7 @@ extension View {
 /// title, baseline-aligned. Used to open each grouped section so affordances read
 /// uniformly across views.
 ///
-/// Usage: `KleothSectionHeader("Action Items", systemImage: "checklist")`
+/// Usage: `KleothSectionHeader("Tasks", systemImage: "checklist")`
 struct KleothSectionHeader: View {
     private let title: String
     private let systemImage: String
@@ -177,7 +181,8 @@ struct KleothSectionHeader: View {
 
 /// A small capsule chip for metadata and tags: an optional SF Symbol plus
 /// `.caption` text on a quiet tinted background. Defaults to a neutral secondary
-/// look; pass a `tint` to color it (the fill becomes a soft wash of that tint).
+/// look; pass a `tint` to color the symbol and the wash. The words stay
+/// `.primary`: a tint is too light to read at this size.
 ///
 /// Usage: `KleothPill("12m 03s", systemImage: "clock")`
 ///        `KleothPill("#planning", tint: .accentColor)`
@@ -205,11 +210,12 @@ struct KleothPill: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .imageScale(.small)
+                    .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
             }
             Text(text)
+                .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         }
         .font(.caption)
-        .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
         .padding(.horizontal, KleothMetrics.spacingS)
         .padding(.vertical, KleothMetrics.spacingXS)
         .background(
@@ -223,8 +229,8 @@ struct KleothPill: View {
 
 /// The transcription-tier badge, worded by where the audio went: "Cloud"
 /// (ElevenLabs Scribe, accent) or "On-device" (never left the Mac, green).
-/// A compact capsule, `.caption2.bold()`, matching the History list's badge
-/// language. (Was "SOTA"/"Local" — jargon the user vetoed.)
+/// A compact capsule, 11 pt, its color in the wash only, matching the History
+/// list's badge language. (Was "SOTA"/"Local" — jargon the user vetoed.)
 ///
 /// Usage: `KleothTierBadge(isSOTA: TranscriptTier.isSOTA(meeting.transcriptTier))`
 struct KleothTierBadge: View {
@@ -238,8 +244,8 @@ struct KleothTierBadge: View {
         let tint: Color = isSOTA ? .accentColor : .green
         let prominent = (backgroundProminence == .increased)
         Text(TranscriptTier.label(isSOTA ? TranscriptTier.sotaScribe : TranscriptTier.local))
-            .font(.caption2.bold())
-            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .padding(.horizontal, KleothMetrics.spacingS)
             .padding(.vertical, 2)
             .background(
@@ -256,6 +262,51 @@ extension KleothPalette {
     /// Usage: `KleothPalette.tierBadge(isSOTA: false)`
     static func tierBadge(isSOTA: Bool) -> some View {
         KleothTierBadge(isSOTA: isSOTA)
+    }
+}
+
+// MARK: - Status label
+
+/// A status line: the symbol in its tint, the words in a shade that reads
+/// (`failureText`, `pendingText`; `.primary` for success). The font is the
+/// caller's.
+///
+/// Usage: `KleothStatusLabel("Not signed in", systemImage: "circle.dashed", tone: .pending)`
+struct KleothStatusLabel: View {
+    enum Tone { case success, pending, failure }
+
+    private let text: String
+    private let systemImage: String
+    private let tone: Tone
+
+    init(_ text: String, systemImage: String, tone: Tone) {
+        self.text = text
+        self.systemImage = systemImage
+        self.tone = tone
+    }
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(words)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(tint)
+        }
+    }
+
+    private var words: Color {
+        switch tone {
+        case .success: .primary
+        case .pending: KleothPalette.pendingText
+        case .failure: KleothPalette.failureText
+        }
+    }
+
+    private var tint: Color {
+        switch tone {
+        case .success: KleothPalette.successTint
+        case .pending: KleothPalette.pendingTint
+        case .failure: KleothPalette.failureTint
+        }
     }
 }
 

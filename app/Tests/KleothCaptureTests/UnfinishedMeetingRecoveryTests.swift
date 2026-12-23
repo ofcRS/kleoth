@@ -676,6 +676,24 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: folder.dir.path))
     }
 
+    /// A failure Kleoth noted about a meeting that has no sound keeps no empty folder.
+    @Test func aLeftoverWithOnlyKleothsOwnStatusFilesIsRemoved() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        try Data().write(to: folder.url("mic.recording.aac"))
+        try Data().write(to: folder.url("system.recording.aac"))
+        try marker(in: folder)
+        try MeetingStatusStore().recordFailure(.audio, message: "The microphone stopped.", at: Date(), in: folder.dir)
+        #expect(try folder.names().contains(MeetingStatusStore.lockName))
+
+        guard case .recovered(let report) = UnfinishedMeetingRecovery.recover(folder.dir) else {
+            Issue.record("expected a recovery")
+            return
+        }
+        #expect(report.removedFolder)
+        #expect(!FileManager.default.fileExists(atPath: folder.dir.path))
+    }
+
     @Test func aFolderWithAnythingElseInItIsKeptAndGetsNoMetadata() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder.base) }
@@ -706,5 +724,52 @@ import Testing
         try marker(in: folder)
 
         #expect(UnfinishedMeetingRecovery.candidates(in: folder.base).map(\.lastPathComponent) == [folder.dir.lastPathComponent])
+    }
+
+    // MARK: - A lost microphone
+
+    @Test func aMicrophoneIsLostOnlyWhenNothingOfItIsLeft() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder.base) }
+        let mic = folder.url("mic.m4a")
+        let lost = { UnfinishedMeetingRecovery.microphoneLost(in: folder.dir) }
+        func write(_ url: URL, _ frames: AVAudioFrameCount) throws {
+            let file = try AVAudioFile(forWriting: url, settings: AudioFormat.aacSettings(sampleRate: 48_000, channels: 1))
+            let silence = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+            silence.frameLength = frames
+            try file.write(from: silence)
+        }
+        do { try tone(openSystem(folder.url("system.m4a")), frames: 48_000) }
+
+        #expect(lost())
+        try Data().write(to: mic)
+        #expect(lost())
+        let typeBox = Data([0, 0, 0, 28]) + Data("ftypM4A ".utf8) + Data(count: 16)
+        try typeBox.write(to: mic)
+        #expect(lost())
+
+        // Something of it is there, readable or not.
+        for unopenable in [typeBox + Data([0, 0, 0x1F, 0xE4]) + Data("mdat".utf8) + Data(repeating: 7, count: 8156),
+                           Data(repeating: 7, count: 8192)] {
+            try unopenable.write(to: mic)
+            #expect(!Recorder.holdsAudio(mic))
+            #expect(!lost())
+        }
+        try FileManager.default.removeItem(at: mic)
+        for name in ["mic.recording.aac", "mic.recording.damaged.aac", "mic.before-recovery.m4a"] {
+            try Data([1]).write(to: folder.url(name))
+            #expect(!lost(), "\(name)")
+            try Data().write(to: folder.url(name))
+            #expect(lost(), "\(name), empty")
+            try FileManager.default.removeItem(at: folder.url(name))
+        }
+        try write(mic, 48_000)
+        #expect(Recorder.holdsAudio(mic))
+        #expect(!lost())
+
+        // No sound from either side says nothing about the microphone.
+        try FileManager.default.removeItem(at: mic)
+        try Data().write(to: folder.url("system.m4a"))
+        #expect(!lost())
     }
 }

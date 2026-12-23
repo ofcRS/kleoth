@@ -256,7 +256,7 @@ private final class SlowMockTransport: HTTPTransport, @unchecked Sendable {
 
         // Under `require_parameters: true` every parameter narrows routing, so
         // the retry drops all of them — not just the strict schema. (Live:
-        // google/gemini-3.8-flash 404s on `temperature` alone on this account.)
+        // google/gemini-3.8-flash 404s on `temperature` alone with ZDR on.)
         let second = try Self.requestBody(transport, at: 1)
         let secondFormat = try #require(second["response_format"] as? [String: Any])
         #expect(secondFormat["type"] as? String == "json_object")

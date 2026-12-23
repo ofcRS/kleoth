@@ -15,11 +15,11 @@ struct SettingsAIAppsSection: View {
         Group {
             Section {
                 if BundledTool.isTranslocated {
-                    Text("Move Kleoth to the Applications folder and open it from there first: macOS is running it from a temporary copy, and an AI app could not start the tool from that path later.")
+                    Text(SettingsText.temporaryCopy)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else if apps.launch == nil && !DemoMode.isOn {
-                    Text("This build of Kleoth has no kleoth tool inside it. Build the app with app/make-app.sh, or use `swift run kleoth mcp` from the repository.")
+                    Text(LocalizedStringKey(SettingsText.noTool))   // `kleoth` as code
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -33,7 +33,7 @@ struct SettingsAIAppsSection: View {
                         .disabled(apps.launch == nil)
                     } label: {
                         Text("Other MCP apps")
-                        Text("Paste it into the app's MCP settings.")
+                        Text(SettingsText.pasteJSON)
                     }
                 }
             } header: {
@@ -43,7 +43,7 @@ struct SettingsAIAppsSection: View {
                     if apps.isRefreshing { ProgressView().controlSize(.mini) }
                 }
             } footer: {
-                captionFooter("Claude Code, Claude Desktop, Cursor and Codex can search and read your meetings — titles, summaries, action items and transcripts — through the kleoth tool inside Kleoth. It only reads, and it runs on this Mac; the AI app sends what it reads to its own model. Connect adds a \"kleoth\" server to that app's settings and changes nothing else in them (Claude Desktop's and Cursor's file is backed up once beside itself, as .kleoth-backup); Disconnect takes it out again. Search keeps a cache of your meetings' words in ~/Library/Caches/dev.kleoth.app/search-v1 (readable by you only).")
+                captionFooter("Claude Code, Claude Desktop, Cursor and Codex can search and read your meetings — titles, summaries, tasks and transcripts — through the kleoth tool inside Kleoth. It only reads, and it runs on this Mac; the AI app sends what it reads to its own model. Connect adds a \"kleoth\" server to that app's settings and changes nothing else in them (Claude Desktop's and Cursor's file is backed up once beside itself, as .kleoth-backup); Disconnect takes it out again. Search keeps a cache of your meetings' words in ~/Library/Caches/dev.kleoth.app/search-v1 (readable by you only).")
             }
             .id(SettingsAnchor.aiApps)
 
@@ -60,7 +60,7 @@ struct SettingsAIAppsSection: View {
                 } header: {
                     Text("Try asking")
                 } footer: {
-                    captionFooter("Ask in a new session of a connected app: it finds the meetings, then reads the ones it needs.")
+                    captionFooter(SettingsText.askInNewSession)
                 }
             }
         }
@@ -93,10 +93,16 @@ struct SettingsAIAppsSection: View {
                 Text(Self.describe(state))
             }
             if let note = apps.notes[app] {
-                Label(note.text, systemImage: note.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(note.failed ? AnyShapeStyle(KleothPalette.failureTint) : AnyShapeStyle(.secondary))
-                    .font(.callout)
-                    .textSelection(.enabled)
+                Group {
+                    if note.failed {
+                        KleothStatusLabel(note.text, systemImage: "exclamationmark.triangle.fill", tone: .failure)
+                    } else {
+                        Label(note.text, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout)
+                .textSelection(.enabled)
             }
         }
     }
