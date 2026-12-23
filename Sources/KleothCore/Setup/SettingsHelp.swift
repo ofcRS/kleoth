@@ -15,7 +15,7 @@ public enum SettingsHelp {
 
     /// `folder`: the context folder, as shown to the user.
     public static func personalContext(folder: String) -> String {
-        "At most \(number(PersonalContextPrompt.totalLimit)) characters. About the people: your notes in their files, how many meetings you had, and the last one's date and title. From an earlier meeting: its title, date, short summary and tasks, and only if everyone here was in it. E-mail addresses, link passwords and PIN lines are removed. The rest goes as written. The files are in \(folder). All of it goes only to the AI that writes your summaries, as quoted data, and is in the meeting's context.json."
+        "At most \(number(PersonalContextPrompt.totalLimit)) characters. About the people: your notes in their files, how many meetings you had, and the last one's date and title. From an earlier meeting: its title, date, short summary and tasks, and only if everyone here was in it. E-mail addresses, link passwords and PIN lines are removed. The rest goes as written. The files are in \(folder). Kleoth sends this block only to the AI that writes your summaries, as quoted data, and is in the meeting's context.json."
     }
 
     /// `folder`: the dictations folder, as shown to the user.

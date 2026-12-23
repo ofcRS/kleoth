@@ -304,9 +304,9 @@ extension DemoDirector {
     static func shown(_ values: [String: String]) -> (pages: [SettingsPage: Controls], sheets: [(String, AnyView, Controls)]) {
         func isOn(_ key: String) -> Bool { values[key] == "true" }
         func text(_ key: String) -> String { (values[key] ?? "").trimmingCharacters(in: .whitespaces) }
-        func models(_ key: String, of owner: String) -> String {
+        func models(_ key: String, of owner: String, for job: String = "summary") -> String {
             let map = (try? JSONSerialization.jsonObject(with: Data(text(key).utf8))) as? [String: Any]
-            return map?[owner] as? String ?? (map?[owner] as? [String: String])?["summary"] ?? ""
+            return map?[owner] as? String ?? (map?[owner] as? [String: String])?[job] ?? ""
         }
         let (router, server) = (text("ai_provider") == "openrouter", text("ai_provider") == "local")
         let (covers, live) = (text("cover_engine"), isOn("live_check"))
@@ -322,7 +322,8 @@ extension DemoDirector {
                 + (covers == "off" ? ["Off"] : [text("cover_style") == "random" ? "Random for each meeting" : "Film poster"]),
             switches: [isOn("personal_context")] + (covers == "off" ? [] : [isOn("cover_automatic")]))
         pages[.dictation] = Controls(
-            words: router ? [text("dictation_model")] : [],
+            words: !isOn("dictation_enabled") ? []
+                : [router ? text("dictation_model") : models("ai_models", of: text("ai_provider"), for: "dictation")],
             switches: isOn("dictation_enabled") ? [true, isOn("dictation_polish_always"), isOn("dictation_context")] : [false])
         pages[.aiAndKeys] = Controls(
             texts: (server || covers == "local" ? [text("local_server_url"), text("local_server_key")] : [])
