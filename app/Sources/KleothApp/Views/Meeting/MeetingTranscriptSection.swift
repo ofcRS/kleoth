@@ -1,14 +1,6 @@
 import KleothCore
 import SwiftUI
 
-/// Which turn is heard, watched by the transcript's blocks alone: a page that watched it would lay itself out again at
-/// every turn (300 instead of 60 ms for an hour).
-@MainActor final class PlayingTurn: ObservableObject {
-    @Published private(set) var index: Int?
-    /// Nil: none.
-    func set(_ index: Int?) { if index != self.index { self.index = index } }
-}
-
 /// How much of the transcript is drawn. Belongs to the page, so a new transcript keeps it, but the page doesn't watch it:
 /// hold it with `@State`.
 @MainActor final class TranscriptDrawing: ObservableObject {

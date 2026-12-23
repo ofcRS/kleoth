@@ -10,7 +10,8 @@ final class PlayerClock: ObservableObject {
     @Published fileprivate(set) var seconds: Double = 0
 }
 
-/// The turn that is heard, watched only by the transcript's blocks.
+/// The turn that is heard, watched only by the transcript's blocks: a page that watched it
+/// would lay itself out again at every turn (300 instead of 60 ms for an hour).
 @MainActor
 final class PlayingTurn: ObservableObject {
     /// Changes only when another turn begins. Kept while paused; nil at the
