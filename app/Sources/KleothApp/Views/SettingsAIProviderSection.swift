@@ -48,7 +48,8 @@ struct SettingsAIProviderSection: View {
             }
 
             if showsServerFields {
-                SettingsField("Server URL", text: $localServerURL, prompt: ProviderSettings.defaultLocalServerURL.absoluteString) {
+                SettingsField("Server URL", line: ProviderSettings.typedServerURL(localServerURL) == nil ? SettingsText.serverURLUnusable : nil,
+                              text: $localServerURL, prompt: ProviderSettings.defaultLocalServerURL.absoluteString) {
                     save(.localServerURL)
                 }
                 // Never displayed and never logged: the token only ever goes to

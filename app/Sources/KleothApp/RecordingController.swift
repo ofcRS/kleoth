@@ -1123,11 +1123,10 @@ public final class RecordingController: ObservableObject {
         providerSettingsChanged()
     }
 
-    /// Persists the local OpenAI-compatible server's API root (empty or
-    /// unparseable falls back to `ProviderSettings.defaultLocalServerURL`).
+    /// Persists the local OpenAI-compatible server's API root (empty is
+    /// the default; one that can't be used changes nothing, and Settings says so).
     public func updateLocalServerURL(_ raw: String) {
-        let url = ProviderSettings.normalizeServerURL(raw) ?? ProviderSettings.defaultLocalServerURL
-        guard Keychain.set(url.absoluteString, Keychain.Account.localServerURL) else { return }
+        guard let url = ProviderSettings.typedServerURL(raw), Keychain.set(url.absoluteString, Keychain.Account.localServerURL) else { return }
         settings.providerSettings.localServerURL = url
         providerSettingsChanged()
     }
@@ -1145,7 +1144,7 @@ public final class RecordingController: ObservableObject {
     /// copy held in memory: one model changes, every other stays as stored.
     /// With nothing stored, the base is config.json's map, as before.
     public func updateProviderModel(_ model: String, for task: AIProvider.Task, on provider: AIProvider) {
-        let nothingStored = KleothCore.Settings.load().providerSettings.models
+        let nothingStored = AppConfig.fileSettings().providerSettings.models
         guard let merged = Keychain.update(Keychain.Account.aiModels, { stored in
             ProviderSettings.modelsJSON(stored: stored, nothingStored: nothingStored,
                                         settingModel: model, for: task, on: provider)
@@ -1164,6 +1163,7 @@ public final class RecordingController: ObservableObject {
     /// its result is dropped before it can be shown — `ProviderDetector`
     /// likewise refuses to cache a snapshot taken under cancellation.
     private func providerSettingsChanged() {
+        guard !DemoMode.isOn else { return }    // `refreshProviderStatus`'s rule
         providerRefreshTask?.cancel()
         providerRefreshTask = Task {
             await AppConfig.detector.refresh()
@@ -1240,7 +1240,7 @@ public final class RecordingController: ObservableObject {
     /// Persists the image model for `engine` (empty = the engine's default),
     /// merged into the map the item holds now (`updateProviderModel`'s rule).
     public func updateCoverModel(_ model: String, for engine: CoverEngine) {
-        let nothingStored = KleothCore.Settings.load().coverSettings.models
+        let nothingStored = AppConfig.fileSettings().coverSettings.models
         // "{}" when empty: a non-empty write keeps the key.
         guard let merged = Keychain.update(Keychain.Account.coverModels, { stored in
             CoverSettings.modelsJSON(stored: stored, nothingStored: nothingStored,

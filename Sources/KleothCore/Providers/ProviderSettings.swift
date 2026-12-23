@@ -50,6 +50,12 @@ public struct ProviderSettings: Sendable, Equatable {
         return url
     }
 
+    /// What an address typed in Settings means: empty is the default, nil one
+    /// that can't be used, and then the stored one stays.
+    public static func typedServerURL(_ raw: String) -> URL? {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? defaultLocalServerURL : normalizeServerURL(raw)
+    }
+
     /// Decodes the `ai_models` blob leniently: unknown providers and tasks are
     /// dropped, anything undecodable yields an empty map.
     public static func parseModels(_ json: String?) -> [AIProvider: [AIProvider.Task: String]] {

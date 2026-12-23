@@ -32,7 +32,7 @@ import Testing
          SettingsText.temporaryCopy, SettingsText.noTool, SettingsText.askInNewSession, SettingsText.pasteJSON,
          SettingsText.noMeetings, SettingsText.userName, SettingsText.offerCalls, SettingsText.modelNotDownloaded,
          SettingsText.elevenLabsKey, SettingsText.automations, SettingsText.command, SettingsText.microphoneAccess,
-         SettingsText.callAudio, SettingsText.callAudioState, SettingsText.callDetectionFailed("-50"), SettingsText.remindersAccess]
+         SettingsText.callAudio, SettingsText.callAudioState, SettingsText.callDetectionFailed("-50"), SettingsText.serverURLUnusable, SettingsText.remindersAccess]
             + CoverEngine.allCases.map(SettingsText.coverEngine) + coverStates
     }
 

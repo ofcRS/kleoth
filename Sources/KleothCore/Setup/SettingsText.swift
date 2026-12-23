@@ -205,7 +205,12 @@ public enum SettingsText {
     }
 
     public static func dictation(ai: AIInUse, localServer: URL) -> String {
-        let sound = "Speak and release. The sound goes to ElevenLabs"
+        "Speak and release. " + dictationGoes(to: ai, localServer: localServer)
+    }
+
+    /// Who gets a dictation: the Dictation page and the Overview say the same.
+    static func dictationGoes(to ai: AIInUse, localServer: URL) -> String {
+        let sound = "The sound goes to ElevenLabs"
         guard let name = ai.name else { return "\(sound). No AI is set up, so the text is pasted as heard." }
         return ai.isOnThisMac(localServer: localServer)
             ? "\(sound). The text stays on this Mac."
@@ -342,6 +347,8 @@ public enum SettingsText {
         let short = whole[..<end]
         return String(short.hasSuffix(".") ? short.dropLast() : short)
     }
+
+    public static let serverURLUnusable = "This address can't be used. The last one stays."
 
     /// Core Audio refused to say which apps use the microphone; `code` is its own.
     public static func callDetectionFailed(_ code: String) -> String {
