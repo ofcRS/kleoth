@@ -918,7 +918,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.10.0 (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1536 / CLI 24 /
   capture 123, both builds, the release smoke test, every state and Settings page as pictures. Not yet: a real failure after
   a restart, clicks on Try Again/✕/Remove, a failed start by shortcut, VoiceOver, the open panels.
-- Unreleased (`feature/redesign-3-settings`, 2026-12-23): redesign stage 3, the new Settings. Verified: core 1597 / CLI 24 / capture 123,
+- v0.11.0 (`feature/redesign-3-settings`, 2026-12-23): redesign stage 3, the new Settings. Verified: core 1597 / CLI 24 / capture 123,
   both builds, the release smoke test, the `settings` script (checks red first by undoing each), every page and sheet as
   pictures. Not yet: the running app by eye, a real permission click, VoiceOver, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-23
+
 ### Added
 
 - Settings → Permissions shows what macOS allows, and General has your name.
@@ -10,6 +12,8 @@
 ### Changed
 
 - Settings has eight pages, and the window can be made higher (macOS 15 and later).
+- Settings pages moved: Accounts and AI Apps are now AI and Keys, and After a Meeting is now Automations.
+- macOS may ask once for the Keychain after the update: click Always Allow.
 - Summary model, personal context and covers are on Summaries, after-meeting actions on Automations, keys, AI apps and usage on AI and Keys, and the microphone on General.
 - Settings: details of how something works are behind How this works.
 - Agent, webhook, command, prompt, and names and spellings (the personal dictionary) are edited in their own small window.
