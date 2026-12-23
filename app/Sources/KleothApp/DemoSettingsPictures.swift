@@ -125,6 +125,9 @@ extension DemoDirector {
                 let size = NSHostingView(rootView: whole.environmentObject(after)).fittingSize
                 await still(whole, size, "\(look) · sheet, \(caption)", appearance, wait: 0.5, keyWindow: true)
             }
+            let block = PersonalContextPrompt.block(PersonalContextInputs(
+                profile: "I lead the invented Northwind project.\nWrite short summaries.",
+                people: [PersonalContextPerson(name: "Ines Falk", earlierMeetings: 3, notes: "Runs the fog signal work.")]))
             for (state, name) in [(SettingsState.off(folder: DemoMode.outputDir), "empty"), (.on(folder: DemoMode.outputDir), "filled")] {
                 show(state)
                 let isEmpty = name == "empty"
@@ -137,6 +140,7 @@ extension DemoDirector {
                 await sheet(ElevenLabsKeySheet(key: isEmpty ? "" : "invented-key", turnOn: { _ in }), "key, \(name)")
                 await sheet(SpellingsSheet(text: .constant(isEmpty ? "" : "Northwind\nInes Falk\nfog signal"),
                                            readers: isEmpty ? [.notSetUp] : [.named(.codex), .named(.claudeCode)]), "spellings, \(name)")
+                await sheet(PersonalContextPreviewSheet(block: isEmpty ? nil : block), "personal context, \(name)")
             }
             func wrong<Draft>(_ loaded: Draft, turningOn: Bool = false, _ type: (inout Draft) -> Void) -> SettingsSheetState<Draft> {
                 var state = SettingsSheetState(loaded, turningOn: turningOn)
