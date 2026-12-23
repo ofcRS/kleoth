@@ -107,20 +107,24 @@ import Testing
         func sends(_ retry: MeetingRetry, _ ai: AIInUse, _ server: String = "http://localhost:11434/v1") throws -> String? {
             retry.sends(summaryAI: ai, localServer: try #require(URL(string: server)))
         }
-        #expect(try sends(.summarize, .named(.codex)) == "The transcript goes to Codex.")
-        #expect(try sends(.summarize, .unnamed) == "The transcript goes to your AI.")
+        #expect(try sends(.summarize, .named(.codex)) == "The transcript, title and people's names go to Codex.")
+        #expect(try sends(.summarize, .unnamed) == "The transcript, title and people's names go to your AI.")
         #expect(try sends(.summarize, .notSetUp) == nil)
         #expect(try sends(.summarize, .named(.appleOnDevice)) == nil)
         for server in here { #expect(try sends(.summarize, .named(.localServer), server) == nil, "\(server)") }
         for server in there {
-            #expect(try sends(.summarize, .named(.localServer), server) == "The transcript goes to your local server.", "\(server)")
+            #expect(try sends(.summarize, .named(.localServer), server) == "The transcript, title and people's names go to your local server.", "\(server)")
         }
         // A new transcript is summarized too.
         #expect(try sends(.transcribeOnDevice, .notSetUp) == nil)
-        #expect(try sends(.transcribeOnDevice, .named(.claudeCode)) == "The transcript goes to Claude Code.")
+        #expect(try sends(.transcribeOnDevice, .named(.claudeCode)) == "The transcript, title and people's names go to Claude Code.")
         #expect(try sends(.transcribeInCloud, .notSetUp) == "Sends the sound to ElevenLabs again.")
         #expect(try sends(.transcribeInCloud, .named(.localServer)) == "Sends the sound to ElevenLabs again.")
-        #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript goes to OpenRouter.")
+        #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript, title and people's names go to OpenRouter.")
+        let home = try #require(URL(string: here[0]))
+        #expect(MeetingRetry.summarize.sends(summaryAI: .named(.codex), localServer: home, personalContext: true)
+            == "The transcript, title, people's names and personal context go to Codex.")
+        #expect(MeetingRetry.summarize.sends(summaryAI: .named(.localServer), localServer: home, personalContext: true) == nil)
     }
 
     /// The click carries what the page said; another receiver by then gets nothing.

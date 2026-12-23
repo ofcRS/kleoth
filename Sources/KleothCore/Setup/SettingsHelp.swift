@@ -26,7 +26,7 @@ public enum SettingsHelp {
     public static let textAround = "Up to \(number(DictationDefaults.contextBeforeCharacters)) characters before the cursor and \(number(DictationDefaults.contextAfterCharacters)) after. A selection is rewritten together with what you say, and the old text is kept with the dictation. With an AI that gets only your words, they go after the selection. Password managers are never read."
 
     /// `MeetingsMCP` and `AIAppConnector`.
-    public static let aiApps = "They search and read titles, people, summaries, tasks and transcripts, the call app and its window title, and the calendar event's title, time and number of guests. They change nothing. Connect adds one entry to the app's settings, and Disconnect removes it. Claude Desktop's and Cursor's settings file is copied once first. Kleoth keeps a search index in ~/Library/Caches that only you can read."
+    public static let aiApps = "They search and read titles, people, summaries, tasks with their ticks and transcripts, the call app and its window title, and the calendar event's title, time and number of guests. They change nothing. Connect adds one entry to the app's settings, and Disconnect removes it. Claude Desktop's and Cursor's settings file is copied once first. Kleoth keeps a search index in ~/Library/Caches that only you can read."
 
     public static let note = "The note has the title, date, people, summary and tasks, and the transcript if you include it. The name can use {date}, {time}, {title} and {id}. If you edited a note, the new one goes next to it. macOS may ask before Kleoth writes to Documents, Desktop or iCloud Drive. If that is refused, the note fails and says so."
 

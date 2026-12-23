@@ -503,7 +503,8 @@ struct MeetingDetailView: View {
             .controlSize(.small)
             .fixedSize()
             .disabled(obstacle != nil)
-            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
+            if let line = obstacle ?? retry.sends(
+                summaryAI: summaryAI, localServer: localServer, personalContext: controller.settings.personalContext) {
                 Text(line)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

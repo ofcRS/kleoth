@@ -229,8 +229,8 @@ public enum SettingsText {
     }
 
     public static func reminders(everyone: Bool) -> String {
-        let whose = everyone ? "everyone's tasks" : "your tasks and those without an owner"
-        return "Adds \(whose), each with the meeting's title, date and link. The list may sync with iCloud."
+        let whose = everyone ? "everyone's tasks, with owner," : "your tasks and those without an owner, with"
+        return "Adds \(whose) due date, meeting title, date and link. The list may sync with iCloud. Ticks in Kleoth don't change it."
     }
 
     /// "Details": the title, start time, length, language, link and id (`AfterMeetingWebhook.body`).

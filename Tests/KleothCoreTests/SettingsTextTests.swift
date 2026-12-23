@@ -260,7 +260,11 @@ import Testing
             == "Sends the meeting's details, people, summary, tasks and full transcript to your URL.")
         #expect(SettingsText.webhook(transcript: false)
             == "Sends the meeting's details, people, summary and tasks to your URL.")
-        #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks"))
+        #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks, with owner, due date"))
+        for everyone in [true, false] {
+            let text = SettingsText.reminders(everyone: everyone)
+            #expect(text.contains("due date, meeting title, date and link") && text.hasSuffix("Ticks in Kleoth don't change it."))
+        }
         #expect(SettingsText.reminders(everyone: false).contains("your tasks and those without an owner"))
     }
 

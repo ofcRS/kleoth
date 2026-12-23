@@ -8,10 +8,11 @@ extension MeetingRetry {
     /// does. A new transcript is summarized too, so it goes to the AI as well.
     /// `summaryAI`: the AI that would write the summary now, which on
     /// Automatic can be another one than the one that failed.
-    public func sends(summaryAI: AIInUse, localServer: URL) -> String? {
+    /// `personalContext`: the setting is on.
+    public func sends(summaryAI: AIInUse, localServer: URL, personalContext: Bool = false) -> String? {
         let sound = self == .transcribeInCloud ? SettingsText.tryAgainCloud : nil
-        let receiver = summaryAI.isOnThisMac(localServer: localServer) ? nil : summaryAI.name
-        let parts = [sound, receiver.map { "The transcript goes to \($0)." }].compactMap { $0 }
+        let transcript = MeetingText.summaryGoes(to: summaryAI, localServer: localServer, personalContext: personalContext)
+        let parts = [sound, transcript].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
@@ -34,7 +35,8 @@ extension MeetingRetry {
 /// The AI is looked up again when the summary starts, minutes later after a
 /// transcription, and can be another one by then: it gets nothing.
 public struct SummaryReceiver: Sendable, Equatable {
-    /// Nil: nothing was to leave this Mac.
+    /// Nil: nothing was to leave this Mac. Says who gets it, not all of what:
+    /// personal context has no part in the comparison.
     private let line: String?
 
     public init(_ shown: AIInUse, localServer: URL) {

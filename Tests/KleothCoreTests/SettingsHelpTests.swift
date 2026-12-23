@@ -38,7 +38,7 @@ import Testing
                           "kept in History", "try again", "names and spellings go to ElevenLabs", "the app's name"],
             "textAround": ["before the cursor", "rewritten together with what you say", "old text is kept with the dictation",
                            "only your words", "after the selection", "Password managers are never read"],
-            "aiApps": ["search and read", "titles", "people", "summaries", "tasks", "transcripts", "call app", "window title",
+            "aiApps": ["search and read", "titles", "people", "summaries", "tasks with their ticks", "transcripts", "call app", "window title",
                        "calendar event's title", "number of guests", "change nothing", "adds one entry", "Disconnect removes it",
                        "Claude Desktop's and Cursor's settings file is copied once", "~/Library/Caches", "only you can read"],
             "note": ["title, date, people, summary and tasks", "transcript", "{date}, {time}, {title} and {id}", "goes next to it",
