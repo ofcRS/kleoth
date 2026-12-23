@@ -75,6 +75,7 @@ final class FakeRemindersBackend: RemindersBackend, @unchecked Sendable {
     var lists: [String: String] = [:]        // id → title
     var failCreateAfter: Int?                // fail every create after this many
     var listError: RemindersBackendError?
+    var searchError: RemindersBackendError?
     /// Awaited before the first reminder is saved (a slow Reminders).
     var firstCreate: (@Sendable () async -> Void)?
     /// Every reminder ever made, as asked for.
@@ -129,9 +130,10 @@ final class FakeRemindersBackend: RemindersBackend, @unchecked Sendable {
     }
 
     /// Like EventKit's search: the reminders of every list whose notes carry `link`.
-    func remindersMade(link: String) async -> [MadeReminder] {
-        lock.withLock {
-            reminders.filter { $0.notes.split(separator: "\n").contains { $0 == link } }.map { MadeReminder(id: $0.id, title: $0.title) }
+    func remindersMade(link: String) async throws -> [MadeReminder] {
+        try lock.withLock {
+            if let searchError { throw searchError }
+            return reminders.filter { $0.notes.split(separator: "\n").contains { $0 == link } }.map { MadeReminder(id: $0.id, title: $0.title) }
         }
     }
 }

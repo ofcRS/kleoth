@@ -184,6 +184,27 @@ import Testing
         #expect(await add(of: meeting, backend) == .added(0, alreadyThere: 2, list: "Kleoth"))
     }
 
+    /// A failed search doesn't say what is there: nothing is made, no list either.
+    @Test func aSearchThatFailedIsNotNoneFound() async throws {
+        let (meeting, backend) = try fixture(tasks: [lamp])
+        backend.searchError = .searchFailed
+        #expect(await add(of: meeting, backend) == .failed("Reminders didn't answer."))
+        #expect(backend.created.isEmpty && backend.lists.isEmpty)
+        backend.searchError = nil
+        #expect(await add(of: meeting, backend) == .added(1, alreadyThere: 0, list: "Kleoth"))
+
+        // The automation tries again later, and then finds it.
+        backend.searchError = .searchFailed
+        let engine = engine(backend)
+        try engine.begin(.reminders, in: meeting.directory, trigger: .automatic)
+        let failed = await engine.attempt(.reminders, in: meeting.directory)
+        #expect(failed?.state == .pending && failed?.nextAttemptAt != nil && failed?.lastError == "Reminders didn't answer.")
+        #expect(backend.created.count == 1)
+        backend.searchError = nil
+        #expect(await engine.attempt(.reminders, in: meeting.directory)?.state == .done)
+        #expect(backend.created.count == 1)
+    }
+
     // MARK: Which tasks
 
     @Test func openItems() {

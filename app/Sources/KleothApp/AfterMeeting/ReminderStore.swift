@@ -129,12 +129,12 @@ final class ReminderStore: RemindersBackend, @unchecked Sendable {
         return try result.get()
     }
 
-    func remindersMade(link: String) async -> [MadeReminder] {
-        await withCheckedContinuation { continuation in
+    func remindersMade(link: String) async throws -> [MadeReminder] {
+        try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 guard Self.access == .granted else {
                     self.store = nil
-                    continuation.resume(returning: [])
+                    continuation.resume(throwing: RemindersBackendError.noAccess)
                     return
                 }
                 let store = self.store ?? EKEventStore()
@@ -142,8 +142,12 @@ final class ReminderStore: RemindersBackend, @unchecked Sendable {
                 // Every list: the user may have moved one, or picked another list since.
                 // Completed ones too: a reminder the user ticked off is never made again.
                 store.fetchReminders(matching: store.predicateForReminders(in: nil)) { reminders in
+                    guard let reminders else {
+                        continuation.resume(throwing: RemindersBackendError.searchFailed)
+                        return
+                    }
                     var found: [MadeReminder] = []
-                    for reminder in reminders ?? [] {
+                    for reminder in reminders {
                         let notesLink = (reminder.notes ?? "").split(separator: "\n").contains { $0 == link }
                         guard notesLink || reminder.url?.absoluteString == link, let title = reminder.title else { continue }
                         found.append(MadeReminder(id: reminder.calendarItemIdentifier, title: title))

@@ -34,8 +34,9 @@ public protocol RemindersBackend: Sendable {
     func create(_ draft: ReminderDraft, inList listId: String) async throws -> String
     /// The reminders that carry `link` (Kleoth's own, for that meeting), in
     /// every list and completed or not: one the user moved, or one whose
-    /// record write failed, is not made twice (review item 16).
-    func remindersMade(link: String) async -> [MadeReminder]
+    /// record write failed, is not made twice (review item 16). Empty: there
+    /// are none. A search that failed throws: it says nothing about what is there.
+    func remindersMade(link: String) async throws -> [MadeReminder]
 }
 
 /// A reminder found by its meeting's link.
@@ -69,6 +70,8 @@ public enum RemindersBackendError: Error, Equatable, Sendable {
     case cannotMakeList(String)
     /// EventKit refused to save a reminder.
     case saveFailed(String)
+    /// The search for the meeting's reminders gave no result.
+    case searchFailed
 }
 
 /// Action B — the summary's action items as reminders (design §6). Pure: the
@@ -249,7 +252,15 @@ public enum AfterMeetingReminders {
         backend: any RemindersBackend, isStopped: @Sendable () -> Bool, made: @Sendable (ReminderLink) throws -> Void
     ) async throws(RoundError) -> (made: Int, found: Int, list: String) {
         guard !isStopped() else { throw .stopped }
+        var there: [MadeReminder]
         let list: (id: String, title: String)
+        do {
+            // Before the list, which may have to be made: a failed search makes nothing.
+            there = try await backend.remindersMade(link: link)
+        } catch {
+            throw .reminders(error, madeSoFar: 0)
+        }
+        guard !isStopped() else { throw .stopped }
         do {
             list = try await backend.resolveList(
                 identifier: settings.remindersList.isEmpty ? nil : settings.remindersList,
@@ -257,7 +268,6 @@ public enum AfterMeetingReminders {
         } catch {
             throw .reminders(error, madeSoFar: 0)
         }
-        var there = await backend.remindersMade(link: link)
         var count = 0
         var found = 0
         for draft in drafts {
@@ -345,6 +355,8 @@ public enum AfterMeetingReminders {
             return .permanent("Couldn't make the Kleoth list in Reminders: \(reason)")
         case .saveFailed(let reason)?:
             return .transient("Reminders refused a reminder: \(reason)\(kept)")
+        case .searchFailed?:
+            return .transient("Reminders didn't answer.")
         case nil:
             return .transient("Reminders: \(error.localizedDescription)\(kept)")
         }
