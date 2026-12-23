@@ -59,7 +59,7 @@ struct SettingsPersonalContextRows: View {
             LabeledContent("Folder") {
                 HStack(spacing: KleothMetrics.spacingM) {
                     Button("Show in Finder") { showFolder() }
-                    Button("Preview…") { showPreview() }
+                    Button("Preview…") { Self.showPreview(outputDir: controller.settings.outputDir) }
                         .help("Exactly what the next summary of your newest meeting would carry")
                 }
             }
@@ -121,31 +121,25 @@ struct SettingsPersonalContextRows: View {
         }
     }
 
-    private func showPreview() {
-        let outputDir = controller.settings.outputDir
+    static func showPreview(outputDir: URL) {
+        let closings = SettingsRouting.shared.closings
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 PersonalContext(outputDir: outputDir).preview()
             }.value
+            guard SettingsRouting.shared.closings == closings else { return }
             SettingsRouting.shared.open(PersonalContextPreviewSheet(block: result.block))
         }
     }
 }
 
 /// The block as the next summary would carry it, with its sources.
-private struct PersonalContextPreviewSheet: View {
+struct PersonalContextPreviewSheet: View {
     let block: PersonalContextBlock?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
-            Text("Personal context preview")
-                .font(KleothFont.section)
-            if block != nil {
-                Text(SettingsText.previewSample)
-                    .font(KleothFont.small)
-                    .foregroundStyle(.secondary)
-            }
+        SettingsSheetBody("Personal context preview", lines: block == nil ? [] : [SettingsText.previewSample]) {
             ScrollView {
                 Text(block?.text ?? SettingsText.previewEmpty)
                     .font(KleothFont.small.monospaced())
@@ -153,22 +147,17 @@ private struct PersonalContextPreviewSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(KleothMetrics.spacingS)
             }
+            .frame(height: 380)
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            if let block {
-                Text(sourcesLine(block))
-                    .font(KleothFont.small)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
+        } footer: {
+            if let block { Text(sourcesLine(block)).foregroundStyle(.secondary) }
+        } buttons: {
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(KleothMetrics.spacingL)
-        .frame(width: 560, height: 520)
+        // Esc closes it too.
+        .onExitCommand { dismiss() }
     }
 
     private func sourcesLine(_ block: PersonalContextBlock) -> String {

@@ -161,7 +161,7 @@ private struct SettingsSheetPresenter: ViewModifier {
         content
             .sheet(item: $routing.sheet) { $0.content }
             // macOS keeps a closed window's sheet and shows it at the next opening.
-            .background(WindowReader(closes: { routing.sheet = nil }))
+            .background(WindowReader(closes: routing.windowClosed))
     }
 }
 

@@ -23,6 +23,9 @@ final class SettingsRouting: ObservableObject {
     @Published var sheet: Sheet?
     /// Its fields are not saved yet: requests wait until it closes.
     var sheetIsOpen: Bool { sheet != nil }
+    /// How often Settings was closed: what a click started must not open a
+    /// sheet at the next opening.
+    private(set) var closings = 0
     private var serial = 0
     /// The last request followed: each is followed once, so a later page
     /// switch by hand (or the window reopened) never goes back to it.
@@ -41,6 +44,11 @@ final class SettingsRouting: ObservableObject {
     func open(_ sheet: some View) {
         guard self.sheet == nil else { return }
         self.sheet = Sheet(content: AnyView(sheet))
+    }
+
+    func windowClosed() {
+        closings += 1
+        sheet = nil
     }
 
     func go(to page: SettingsPage, anchor: SettingsAnchor? = nil) {
