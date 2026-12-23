@@ -32,7 +32,8 @@ public struct MeetingStore {
     ///
     /// A new transcript removes the failure in `status.json`, a new summary a
     /// summary failure. `summaryIsNew: false` = the same summary with other
-    /// names in it: a summary failure stays.
+    /// names in it: a summary failure stays. A new transcript without its
+    /// summary marks one left in the folder (`outdated_summary`).
     @discardableResult
     public func save(
         in dir: URL,
@@ -49,12 +50,21 @@ public struct MeetingStore {
 
         let encoder = Self.makeEncoder()
         let status = MeetingStatusStore()
-        let failure = status.load(in: dir).failure
+        let before = status.load(in: dir)
+        let outdatesSummary = raw != nil && summary == nil
+            && fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
 
         // transcript.json holds the raw Scribe response (only when present).
         if let raw {
             let data = try encoder.encode(raw)
-            try data.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
+            // Marked first: who reads the new transcript finds the mark.
+            if outdatesSummary { try? status.setOutdatedSummary(true, in: dir) }
+            do {
+                try data.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
+            } catch {
+                try? status.setOutdatedSummary(before.outdatedSummary, in: dir)
+                throw error
+            }
         }
 
         if let summary {
@@ -91,12 +101,48 @@ public struct MeetingStore {
         } else if summary != nil {
             if summaryIsNew {
                 try? status.clearFailure([.summary], in: dir)
-            } else if let failure, failure.step == .summary {
+            } else if let failure = before.failure, failure.step == .summary {
                 try? status.keepFailure(failure, in: dir)
             }
         }
+        if raw != nil ? !outdatesSummary : (summary != nil && summaryIsNew) {
+            try? status.setOutdatedSummary(false, in: dir)
+        }
 
         return dir
+    }
+
+    /// Saves a summary a model has just written, and its Markdown. The title
+    /// and speaker names on disk now stay: `kleoth rename` or another Mac may
+    /// have given them while the model wrote, and it knew only `names`, the map
+    /// already in `transcript`. `metadata` names the model and the cost.
+    @discardableResult
+    public func saveSummary(
+        _ summary: MeetingSummary,
+        transcript: Transcript,
+        askedWith names: SpeakerMap?,
+        metadata: MeetingMetadata,
+        includeTranscript: Bool = true,
+        in dir: URL
+    ) throws -> (summary: MeetingSummary, transcript: Transcript, metadata: MeetingMetadata) {
+        var (summary, transcript, metadata) = (summary, transcript, metadata)
+        if let title = try? loadMetadata(in: dir).title { metadata.title = title }
+        if let now = loadSpeakerMap(in: dir), now.names != names?.names {
+            summary = SpeakerMapper.apply(now, toSummary: summary, previousTranscript: transcript)
+            transcript = SpeakerMapper.apply(now, to: transcript)
+        }
+        // Adopt the model's title only when the current one is an auto-generated
+        // placeholder — a calendar- or user-supplied title is always kept — and
+        // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
+        // Before rendering: the Markdown's heading is the title.
+        if let title = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
+            metadata.title = title
+        }
+        let markdown = MarkdownRenderer.render(
+            summary: summary, transcript: transcript, metadata: metadata, includeTranscript: includeTranscript)
+        try save(in: dir, raw: nil, transcript: transcript, summary: summary, summaryMarkdown: markdown,
+                 speakerMap: nil, metadata: metadata)
+        return (summary, transcript, metadata)
     }
 
     /// Loads the normalized transcript stored in `dir`, with speaker names
@@ -229,6 +275,8 @@ public struct MeetingStore {
             return
         }
         let metadata = try? loadMetadata(in: dir)
+        // Before the files move: a failure older than its file is none.
+        let status = MeetingStatusStore().load(in: dir)
         let tier = metadata?.transcriptTier ?? TranscriptTier.local
         let target = variantDir(for: tier, in: dir)
         if fm.fileExists(atPath: target.path) {
@@ -240,14 +288,17 @@ public struct MeetingStore {
             guard fm.fileExists(atPath: source.path) else { continue }
             try fm.moveItem(at: source, to: target.appendingPathComponent(name))
         }
+        // What the status says about this summary goes with it.
         let info = TranscriptVariantInfo(
             transcriptTier: tier,
             model: metadata?.model,
             languageCode: metadata?.languageCode,
-            cost: metadata?.cost
+            cost: metadata?.cost,
+            outdatedSummary: status.outdatedSummary ? true : nil,
+            summaryFailure: status.failure?.step == .summary ? status.failure : nil
         )
-        let data = try Self.makeEncoder().encode(info)
-        try data.write(to: target.appendingPathComponent("variant.json"), options: .atomic)
+        try info.write(to: target.appendingPathComponent("variant.json"))
+        try? MeetingStatusStore().clearFailure([.summary], in: dir)
     }
 
     /// Every transcript tier available for this meeting: the active (root) one
@@ -309,8 +360,7 @@ public struct MeetingStore {
         let rawData = try Data(contentsOf: source.appendingPathComponent("transcript.json"))
         let raw = try Self.makeDecoder().decode(ScribeResponse.self, from: rawData)
         let info: TranscriptVariantInfo
-        if let data = try? Data(contentsOf: source.appendingPathComponent("variant.json")),
-           let decoded = try? Self.makeDecoder().decode(TranscriptVariantInfo.self, from: data) {
+        if let decoded = try? TranscriptVariantInfo(contentsOf: source.appendingPathComponent("variant.json")) {
             info = decoded
         } else {
             info = TranscriptVariantInfo(transcriptTier: tier)
@@ -320,6 +370,10 @@ public struct MeetingStore {
         // 2. Archive the current root set under its own tier (no-op when the
         //    root is already empty, e.g. recovering from a crashed switch).
         try archiveActiveVariant(in: dir)
+
+        // Before the files: who reads the pair finds the mark.
+        try? MeetingStatusStore().setOutdatedSummary(variantHasSummary && info.outdatedSummary == true, in: dir)
+        try? MeetingStatusStore().replaceSummaryFailure(info.summaryFailure, in: dir)
 
         // 3. Promote the variant's JSON to root. The archived `.md` files are
         //    deliberately left behind (and removed with the emptied dir below):
@@ -387,7 +441,7 @@ public struct MeetingStore {
 
     /// Reverts a meeting to "Untranscribed": removes the four root transcript
     /// artifacts, the entire `variants/` archive, the transcript from before a
-    /// relabel and any failure in `status.json`, keeping the audio files and
+    /// relabel and what `status.json` says of them, keeping the audio files and
     /// `speakers.json` (so a rename like You→Anna survives re-transcription —
     /// the pipeline re-applies the map and `writeDefaultSpeakerMapIfNeeded`
     /// never clobbers an existing one). `meta.json` is KEPT, with its
@@ -410,6 +464,7 @@ public struct MeetingStore {
             }
         }
         try? MeetingStatusStore().clearFailure(in: dir)
+        try? MeetingStatusStore().setOutdatedSummary(false, in: dir)
 
         let metaURL = dir.appendingPathComponent("meta.json")
         guard fm.fileExists(atPath: metaURL.path) else { return }
@@ -522,17 +577,16 @@ public struct MeetingStore {
             }
         }
         for url in costFiles(in: dir) {
-            let data = try Data(contentsOf: url)
             if url.lastPathComponent == "meta.json" {
-                var metadata = try Self.makeDecoder().decode(MeetingMetadata.self, from: data)
+                var metadata = try Self.makeDecoder().decode(MeetingMetadata.self, from: Data(contentsOf: url))
                 guard let cost = metadata.cost, let fixed = lanes.corrected(cost) else { continue }
                 metadata.cost = fixed
                 try Self.makeEncoder().encode(metadata).write(to: url, options: .atomic)
             } else {
-                var info = try Self.makeDecoder().decode(TranscriptVariantInfo.self, from: data)
+                var info = try TranscriptVariantInfo(contentsOf: url)
                 guard let cost = info.cost, let fixed = lanes.corrected(cost) else { continue }
                 info.cost = fixed
-                try Self.makeEncoder().encode(info).write(to: url, options: .atomic)
+                try info.write(to: url)
             }
             rewritten.append(url)
         }
@@ -557,11 +611,11 @@ public struct MeetingStore {
 
     /// The `cost` stored in a `meta.json` or a `variant.json`, if it decodes.
     private static func storedCost(at url: URL) -> CostBreakdown? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
         if url.lastPathComponent == "meta.json" {
+            guard let data = try? Data(contentsOf: url) else { return nil }
             return (try? makeDecoder().decode(MeetingMetadata.self, from: data))?.cost
         }
-        return (try? makeDecoder().decode(TranscriptVariantInfo.self, from: data))?.cost
+        return (try? TranscriptVariantInfo(contentsOf: url))?.cost
     }
 
     // MARK: - Helpers
@@ -625,17 +679,38 @@ public struct TranscriptVariantInfo: Codable, Sendable {
     public var model: String?
     public var languageCode: String?
     public var cost: CostBreakdown?
+    /// `MeetingStatus.outdatedSummary` of this transcript and summary.
+    public var outdatedSummary: Bool?
+    /// The last try at this version's summary failed (`MeetingStatus.failure`).
+    public var summaryFailure: MeetingFailure?
 
     public init(
         transcriptTier: String?,
         model: String? = nil,
         languageCode: String? = nil,
-        cost: CostBreakdown? = nil
+        cost: CostBreakdown? = nil,
+        outdatedSummary: Bool? = nil,
+        summaryFailure: MeetingFailure? = nil
     ) {
         self.transcriptTier = transcriptTier
         self.model = model
         self.languageCode = languageCode
         self.cost = cost
+        self.outdatedSummary = outdatedSummary
+        self.summaryFailure = summaryFailure
+    }
+
+    /// Dates as in `status.json`, for `summaryFailure`.
+    init(contentsOf url: URL) throws {
+        let decoder = MeetingStore.makeDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self = try decoder.decode(Self.self, from: Data(contentsOf: url))
+    }
+
+    func write(to url: URL) throws {
+        let encoder = MeetingStore.makeEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(self).write(to: url, options: .atomic)
     }
 }
 

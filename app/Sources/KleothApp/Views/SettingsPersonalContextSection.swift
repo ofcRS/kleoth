@@ -196,10 +196,10 @@ private struct PersonalContextPreviewSheet: View {
     }
 
     private func sourcesLine(_ block: PersonalContextBlock) -> String {
-        let sent = block.sources.filter { $0.status != "left_out" }.count
+        let used = block.sources.filter { $0.status != "left_out" }.count
         let cut = block.sources.filter { $0.status == "cut" }.count
         let left = block.sources.filter { $0.status == "left_out" }.count
-        var parts = ["\(block.text.count.formatted()) of \(PersonalContextPrompt.totalLimit.formatted()) characters", "\(sent) source\(sent == 1 ? "" : "s") sent"]
+        var parts = ["\(block.text.count.formatted()) of \(PersonalContextPrompt.totalLimit.formatted()) characters", "\(used) source\(used == 1 ? "" : "s")"]
         if cut > 0 { parts.append("\(cut) shortened") }
         if left > 0 { parts.append("\(left) left out over the caps") }
         return parts.joined(separator: " · ")

@@ -323,7 +323,7 @@ import Testing
 
     /// A rerun stopped in the summary leaves a new transcript beside the old
     /// summary: nothing sends that pair, a retry or a Run by hand.
-    @Test func aSummaryOlderThanItsTranscriptIsNotSent() async throws {
+    @Test func aSummaryFromTheEarlierTranscriptWaits() async throws {
         let library = try LibraryFixture()
         defer { library.remove() }
         let dir = try AfterMeetingFixture.folder(in: library)
@@ -333,44 +333,41 @@ import Testing
         let runner = MockProcessRunner(stdout: "")
         let clock = Clock()
         let engine = engine(settings, clock: clock, runner: runner)
-        func written(_ name: String, at seconds: TimeInterval) throws {
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_767_607_200 + seconds)],
-                                                  ofItemAtPath: dir.appendingPathComponent(name).path)
-        }
-        try written("summary.json", at: 0)
-        try written("transcript.json", at: 60)
         let status = MeetingStatusStore()
-        try status.recordSummaryStart(at: Date(timeIntervalSince1970: 1_767_607_260), in: dir)
-        let reason = "Not sent: the summary is older than the transcript."
+        let store = AfterMeetingStore()
 
+        // A round waits as it is, however often it is looked at: also one with
+        // every attempt used but the last, and one cut short (which may have arrived).
         try engine.begin(.command, in: dir, trigger: .automatic)
-        let waiting = try #require(await engine.attempt(.command, in: dir))
-        #expect(waiting.state == .pending && waiting.nextAttemptAt != nil && waiting.lastError == reason)
-        // The command line leaves no retry.
-        let byHand = try await engine.runByHand(.command, in: dir, retries: false)
-        #expect(byHand.entry?.state == .failed && byHand.entry?.lastError?.hasPrefix(reason) == true)
-        // Dismissing the note makes the pair no better.
-        try status.dismissFailure(at: Date(timeIntervalSince1970: 1_767_607_300), in: dir)
-        #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .failed)
-        // An earlier attempt may have arrived: asked again it would arrive twice.
-        try engine.begin(.command, in: dir, trigger: .byHand)
-        try AfterMeetingStore().update(.command, in: dir) { record in
-            var entry = record[.command]
-            entry?.attempts = 1
-            return entry
+        for (runs, (attempts, next)) in ([(0, nil), (5, clock.now.addingTimeInterval(-60)), (1, nil)] as [(Int, Date?)]).enumerated() {
+            try status.setOutdatedSummary(true, in: dir)
+            let waiting = try #require(try store.update(.command, in: dir) { record in
+                var entry = record[.command]
+                entry?.state = .pending
+                entry?.attempts = attempts
+                entry?.nextAttemptAt = next
+                return entry
+            })
+            for _ in 0..<8 { #expect(await engine.run(.command, in: dir) == .waitsForSummary) }
+            #expect(store.load(in: dir)[.command] == waiting)
+            #expect(runner.calls.count == runs)
+            // The new summary is there: the round runs.
+            try status.setOutdatedSummary(false, in: dir)
+            let ran = try #require(await engine.attempt(.command, in: dir))
+            #expect(ran.state == .done && ran.attempts == attempts + 1)
         }
-        #expect(await engine.attempt(.command, in: dir)?.state == .failed)
-        #expect(runner.calls.isEmpty)
 
-        // Try Again wrote the new summary.
-        try written("summary.json", at: 120)
-        try status.clearFailure([.summary], in: dir)
-        #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .done)
+        // The command line starts no round: the last result stays.
+        let done = try #require(store.load(in: dir)[.command])
+        try status.setOutdatedSummary(true, in: dir)
+        #expect(try await engine.runByHand(.command, in: dir, retries: false) == .waitsForSummary)
+        #expect(store.load(in: dir)[.command] == done && runner.calls.count == 3)
+        try status.setOutdatedSummary(false, in: dir)
 
         // The summary failed again on the same transcript: the pair is fine.
-        try status.recordFailure(.summary, message: "No credit left.", at: Date(timeIntervalSince1970: 1_767_607_400), in: dir)
+        try status.recordFailure(.summary, message: "No credit left.", at: Date(), in: dir)
         #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .done)
-        #expect(runner.calls.count == 2)
+        #expect(runner.calls.count == 4)
     }
 
     /// A folder Kleoth can't write in is not "busy elsewhere" (which the app

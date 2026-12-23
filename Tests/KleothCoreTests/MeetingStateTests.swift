@@ -64,6 +64,26 @@ import Testing
         #expect(MeetingCondition(.init(hasTranscript: true, hasSummary: true, status: status, hidesLaneNotes: true)).notes.isEmpty)
     }
 
+    /// One Try Again: the failure's when there is one.
+    @Test func anOutdatedSummaryIsSaid() {
+        func condition(_ status: MeetingStatus, work: MeetingWork? = nil, summary: Bool = true, hides: Bool = false) -> MeetingCondition {
+            MeetingCondition(.init(work: work, hasTranscript: true, hasSummary: summary, status: status, hidesOutdatedSummary: hides))
+        }
+        var status = MeetingStatus(outdatedSummary: true)
+        let note = MeetingNote(kind: .outdatedSummary, title: "Summary out of date", detail: "It is from the earlier transcript.", retry: .summarize)
+        #expect(condition(status).notes == [note])
+        #expect(condition(status).state == .ready && condition(status).rowText == "Summary out of date")
+        #expect(condition(status, work: .summarizing).notes.isEmpty)
+        #expect(condition(status, summary: false).notes.isEmpty)
+        #expect(condition(status, hides: true).notes.isEmpty)
+        status.failure = failure(.summary).failure
+        #expect(condition(status).notes.map(\.retry) == [.summarize, nil])
+        status.failure = failure(.summary, dismissed: true).failure
+        #expect(condition(status).notes == [note])
+        status.failure = failure(.transcription, engine: .cloud).failure
+        #expect(condition(status).notes.map(\.retry) == [.transcribeInCloud, .summarize])
+    }
+
     @Test func workingHidesTheLastFailureAndMessage() {
         let condition = MeetingCondition(.init(work: .waiting, hasTranscript: true, hasSummary: false,
                                                status: failure(.summary), message: "Try again in a minute."))
@@ -101,6 +121,54 @@ import Testing
         #expect(try sends(.transcribeInCloud, .notSetUp) == "Sends the sound to ElevenLabs again.")
         #expect(try sends(.transcribeInCloud, .named(.localServer)) == "Sends the sound to ElevenLabs again.")
         #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript goes to OpenRouter.")
+    }
+
+    /// The click carries what the page said; another receiver by then gets nothing.
+    @Test func onlyTheReceiverThatWasNamedGetsTheTranscript() throws {
+        let here = try #require(URL(string: "http://localhost:11434/v1")), there = try #require(URL(string: "http://192.168.0.7:11434/v1"))
+        func goes(_ shown: AIInUse, _ found: AIProvider, shownServer: URL? = nil, server: URL? = nil) -> Bool {
+            SummaryReceiver(shown, localServer: shownServer ?? here).isStill(found, localServer: server ?? here)
+        }
+        #expect(goes(.named(.codex), .codex))
+        #expect(goes(.named(.localServer), .localServer))
+        // The local server quit: Automatic comes to a cloud one. And back again.
+        #expect(!goes(.named(.localServer), .claudeCode))
+        #expect(!goes(.named(.claudeCode), .localServer))
+        #expect(!goes(.named(.claudeCode), .openRouter))
+        // The page named nobody.
+        #expect(!goes(.unnamed, .openRouter) && !goes(.notSetUp, .openRouter))
+        // The server moved off this Mac.
+        #expect(!goes(.named(.localServer), .localServer, server: there))
+        // Nothing was to leave this Mac, and nothing does.
+        #expect(goes(.notSetUp, .localServer))
+
+        // Kept with the meeting, with a Try Again that names the new one.
+        guard case .keep(let step, let message, nil) = MeetingProblem.receiverChanged.outcome() else { Issue.record("not kept"); return }
+        #expect(step == .summary && message == SettingsText.receiverChanged)
+    }
+
+    /// Said in place of the receiver, on a Try Again that is off.
+    @Test func aRetryThatCanOnlyFailSaysWhy() {
+        typealias Found = Result<ProviderFactory.Selection, ProviderError>
+        func obstacle(_ retry: MeetingRetry, _ summary: Found?, pick: AIProvider? = nil, key: Bool = true) -> String? {
+            retry.obstacle(summary: summary, pick: pick, hasCloudKey: key)
+        }
+        let works = Found.success(.init(provider: .codex, model: "", fellThroughFrom: nil))
+        #expect(obstacle(.summarize, works) == nil)
+        #expect(obstacle(.summarize, nil, pick: .codex) == nil)     // still looking
+        #expect(obstacle(.summarize, works, key: false) == nil)
+        for (error, pick, text) in [
+            (ProviderError.noProvider, .openRouter, "OpenRouter has no API key. Add it in Settings → Accounts."),
+            (.noProvider, nil, "No AI is set up."),
+            (.notSignedIn(tool: "Codex"), .codex, "Codex is not signed in. Open a terminal, run `codex login`, and sign in."),
+            (.from(provider: .claudeCode, reason: "Did not answer", url: URL(fileURLWithPath: "/")), .claudeCode, "Claude Code did not answer."),
+        ] as [(ProviderError, AIProvider?, String)] {
+            #expect(obstacle(.summarize, .failure(error), pick: pick) == text)
+            // The transcript is worth having without a summary.
+            #expect(obstacle(.transcribeOnDevice, .failure(error), pick: pick, key: false) == nil)
+            #expect(obstacle(.transcribeInCloud, .failure(error), pick: pick) == nil)
+        }
+        #expect(obstacle(.transcribeInCloud, works, key: false) == SettingsText.cloudKeyMissing)
     }
 
     /// Everything the list, the page and the popover say about it (the

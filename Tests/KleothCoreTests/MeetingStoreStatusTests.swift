@@ -74,7 +74,7 @@ import Testing
         for step in MeetingFailureStep.allCases {
             try meeting(failing: step)
             try save(raw: raw(), summary: nil)
-            #expect(!exists(MeetingStatusStore.fileName), "\(step)")
+            #expect(status.load(in: dir) == MeetingStatus(outdatedSummary: true), "\(step)")
         }
     }
 
@@ -83,7 +83,8 @@ import Testing
             try meeting(failing: step)
             let before = status.load(in: dir)
             try store.archiveActiveVariant(in: dir)
-            #expect(status.load(in: dir) == before)
+            // A summary failure is the version's own: put away with it, back with it.
+            #expect(status.load(in: dir) == (step == .summary ? MeetingStatus() : before))
             try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
             #expect(status.load(in: dir) == before)
         }
@@ -159,6 +160,132 @@ import Testing
         try store.removeTranscription(in: dir, trash: false)
 
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["meta.json", "mic.m4a"])
+    }
+
+    // MARK: - A summary from an earlier transcript
+
+    private var outdated: Bool { status.load(in: dir).outdatedSummary }
+
+    /// A new transcript saved over a summary, as a rerun does before (or without) a new one.
+    private func rerun() throws {
+        try save(raw: raw(), summary: summary)
+        try #require(!outdated)
+        try save(raw: raw("New words"), summary: nil)
+        try #require(outdated)
+    }
+
+    @Test func aNewTranscriptMarksTheOldSummary() throws {
+        try save(raw: raw(), summary: nil)
+        #expect(!exists(MeetingStatusStore.fileName))
+        try save(raw: raw("New words"), summary: nil)
+        #expect(!outdated)
+        try save(raw: nil, summary: summary)
+        #expect(!outdated)
+        try rerun()
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url("status.json"))) as? [String: Any])
+        #expect(object["outdated_summary"] as? Bool == true && object["failure"] == nil)
+    }
+
+    @Test func theMarkStaysUntilThereIsANewSummary() throws {
+        try rerun()
+        try status.recordSummaryStart(at: Date(), in: dir)
+        #expect(outdated && status.load(in: dir).failure?.message == "Stopped before the new summary was written.")
+        try status.recordFailure(.summary, message: "No credit left", at: at, in: dir)
+        try status.dismissFailure(at: at, in: dir)
+        #expect(outdated)
+        try status.clearFailure(in: dir)
+        try store.renameMeeting(in: dir, to: "Budget Review")
+        try save(raw: nil, summary: summary, summaryIsNew: false)
+        try store.replaceRawTranscript(in: dir, with: raw("New words"))
+        #expect(outdated)
+        try save(raw: nil, summary: summary)
+        #expect(!exists(MeetingStatusStore.fileName))
+    }
+
+    /// Newer than its summary, with the same words; a copy has any dates.
+    @Test func aRelabelledTranscriptMarksNothing() throws {
+        try meeting(failing: .summary)
+        try store.replaceRawTranscript(in: dir, with: raw())
+        #expect(try modified("transcript.json") > modified("summary.json"))
+        #expect(!outdated)
+    }
+
+    @Test func aTranscriptThatCannotBeSavedMarksNothing() throws {
+        try save(raw: raw(), summary: summary)
+        try FileManager.default.removeItem(at: url("transcript.json"))
+        try FileManager.default.createDirectory(at: url("transcript.json/x"), withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try save(raw: raw("New words"), summary: nil) }
+        #expect(!outdated)
+    }
+
+    /// A failed summary of one version says nothing over the other's summary.
+    @Test func aSummaryFailureFollowsItsVersion() throws {
+        try save(raw: raw("Local"), summary: summary, tier: TranscriptTier.local)
+        try age()
+        try store.archiveActiveVariant(in: dir)
+        try save(raw: raw(), summary: nil)
+        try status.recordFailure(.summary, message: "No credit left", at: at, in: dir)
+        try status.dismissFailure(at: at.addingTimeInterval(5), in: dir)
+        let failed = status.load(in: dir)
+
+        try store.activateVariant(TranscriptTier.local, in: dir)
+        #expect(status.load(in: dir) == MeetingStatus() && exists("summary.json"))
+        // Its own failure of a later try, on top of its summary.
+        try status.recordFailure(.summary, message: "Busy", at: at, in: dir)
+
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(status.load(in: dir) == failed && !exists("summary.json"))
+        try store.activateVariant(TranscriptTier.local, in: dir)
+        #expect(status.load(in: dir).failure?.message == "Busy")
+        // What failed for the whole meeting stays, whichever version is shown.
+        try status.recordFailure(.transcription, message: "Offline", at: Date(), in: dir)
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(status.load(in: dir).failure?.message == "Offline")
+    }
+
+    /// The mark belongs to the transcript and summary it was set on.
+    @Test func theMarkFollowsItsVersion() throws {
+        try save(raw: raw("Local"), summary: summary, tier: TranscriptTier.local)
+        try store.archiveActiveVariant(in: dir)
+        try rerun()
+
+        try store.activateVariant(TranscriptTier.local, in: dir)
+        #expect(!outdated && exists("summary.json"))
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(outdated)
+
+        try store.removeTranscription(in: dir, trash: false)
+        #expect(!exists(MeetingStatusStore.fileName))
+    }
+
+    /// `kleoth rename`, or another Mac, while the model writes; what the request
+    /// carried (`Ines`, the placeholder title) is in its answer.
+    @Test func aSummaryKeepsTheTitleAndNamesGivenMeanwhile() throws {
+        try save(raw: raw(), summary: nil)
+        let before = SpeakerMap(names: ["speaker_0": "Ines"])
+        try MeetingStore.makeEncoder().encode(before).write(to: url("speakers.json"))
+        let asked = try store.loadTranscript(in: dir)
+        var metadata = try store.loadMetadata(in: dir)
+        metadata.title = "Recording · Zoom · Jan 5, 09:00"
+        metadata.model = "m"
+        let answer = MeetingSummary(title: "Lens talk", tldr: "Short.", actionItems: [ActionItem(owner: "Ines", task: "Send the notice")])
+
+        // Nothing given: the names stay, the placeholder title goes.
+        try MeetingStore.makeEncoder().encode(metadata).write(to: url("meta.json"))
+        var saved = try store.saveSummary(answer, transcript: asked, askedWith: before, metadata: metadata, in: dir)
+        #expect(saved.metadata.title == "Lens talk" && saved.summary.actionItems.map(\.owner) == ["Ines"])
+
+        try store.renameMeeting(in: dir, to: "Budget Review")
+        try MeetingStore.makeEncoder().encode(SpeakerMap(names: ["speaker_0": "Wren"])).write(to: url("speakers.json"))
+        saved = try store.saveSummary(answer, transcript: asked, askedWith: before, metadata: metadata, in: dir)
+
+        #expect(saved.metadata.title == "Budget Review" && saved.metadata.model == "m")
+        #expect(try store.loadMetadata(in: dir).title == "Budget Review")
+        #expect(try store.loadSummary(in: dir)?.actionItems.map(\.owner) == ["Wren"])
+        for file in ["transcript.md", "summary.md"] {
+            let text = try String(contentsOf: url(file), encoding: .utf8)
+            #expect(text.contains("Wren") && !text.contains("Ines"), "\(file)")
+        }
     }
 
     @Test func savingATranscriptKeepsTheMissingMicrophone() throws {

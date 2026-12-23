@@ -184,8 +184,9 @@ public final class RecordingController: ObservableObject {
     /// Meetings, by standardized path, for this launch only: a failure
     /// dismissed while `status.json` could not be written; a microphone with
     /// failed writes that still left some sound; a lost microphone that
-    /// `status.json` could not take.
+    /// `status.json` could not take; an out-of-date summary's note closed.
     @Published private var hiddenFailures: Set<String> = []
+    @Published private var hiddenOutdatedSummaries: Set<String> = []
     @Published private var microphonePartlyLost: Set<String> = []
     @Published private var microphoneLostInMemory: Set<String> = []
 
@@ -656,7 +657,7 @@ public final class RecordingController: ObservableObject {
     }
 
     private static let noteSets: [ReferenceWritableKeyPath<RecordingController, Set<String>>] = [
-        \.dismissedLaneNotes, \.hiddenFailures, \.microphonePartlyLost, \.microphoneLostInMemory,
+        \.dismissedLaneNotes, \.hiddenFailures, \.hiddenOutdatedSummaries, \.microphonePartlyLost, \.microphoneLostInMemory,
     ]
 
     /// A meeting recorded while unreadable, now in the meetings folder: a
@@ -932,7 +933,10 @@ public final class RecordingController: ObservableObject {
     /// meeting's `status.json` (`report`), unless no AI is set up, or another
     /// run owns the folder by then (it claimed it while the provider
     /// resolved): those are said in the popover only.
-    public func summarize(_ meeting: RecentMeeting) async {
+    ///
+    /// `receiver`: who the page named beside Try Again; another AI by now
+    /// gets nothing.
+    public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
         guard !refusedUntilSettingsReadable(dir) else { return }
@@ -954,10 +958,16 @@ public final class RecordingController: ObservableObject {
         // summarize and both rewrite it. This guard and `markProcessing` run in
         // one main-actor turn, so nothing can slip between them.
         guard !isProcessingMeeting(dir) else { return }
+        guard isStill(receiver, selection) else {
+            await refreshProviderStatus()
+            report(.receiverChanged, in: dir, busy: isProcessingMeeting(dir))
+            return
+        }
         markProcessing(dir, as: .summarizing)
         statusMessage = "Summarizing…"
         let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
         do {
+            let names = store.loadSpeakerMap(in: dir)
             let transcript = try store.loadTranscript(in: dir)
             var meta = loadMetadata(in: dir)
             meta.model = selection.model
@@ -971,34 +981,13 @@ public final class RecordingController: ObservableObject {
                 ? PersonalContextRecord.transcriptTooLong : nil
             let (summary, summaryUSD) = try await summarizer.summarize(transcript: transcript, metadata: meta)
 
-            // Adopt the model-generated title for auto-named meetings only (keep
-            // calendar/user titles), and only a real one — the rule MeetingPipeline.run
-            // and the CLI share.
-            if let generated = MeetingNaming.titleToAdopt(generated: summary.title, replacing: meta.title) {
-                meta.title = generated
-            }
-
             let previous = meta.cost ?? CostBreakdown()
             meta.cost = CostBreakdown(
                 transcriptionUSD: previous.transcriptionUSD,
                 summaryUSD: summaryUSD,
                 audioDurationSecs: previous.audioDurationSecs
             )
-            let markdown = MarkdownRenderer.render(
-                summary: summary,
-                transcript: transcript,
-                metadata: meta,
-                includeTranscript: true
-            )
-            try store.save(
-                in: dir,
-                raw: nil,
-                transcript: transcript,
-                summary: summary,
-                summaryMarkdown: markdown,
-                speakerMap: nil,
-                metadata: meta
-            )
+            meta = try store.saveSummary(summary, transcript: transcript, askedWith: names, metadata: meta, in: dir).metadata
             PersonalContext.recordSummary(background, leftOut: contextLeftOut, metadata: meta, in: dir)
             contentRevision &+= 1
             CoverController.shared?.summaryWritten(in: dir)
@@ -1103,6 +1092,7 @@ public final class RecordingController: ObservableObject {
     public func updateElevenLabsKey(_ key: String) {
         guard Keychain.set(key, Keychain.Account.elevenLabsKey) else { return }
         credentials.elevenLabsKey = key.isEmpty ? nil : key
+        objectWillChange.send()     // an open meeting's cloud buttons follow the key
     }
 
     /// Persists the OpenRouter API key and updates the in-memory credentials.
@@ -2104,7 +2094,8 @@ public final class RecordingController: ObservableObject {
             message: meetingErrors[key],
             damagedLanes: laneNotes[key] ?? (microphonePartlyLost.contains(key) ? Self.microphonePartlyLostMessage : nil),
             hidesFailure: hiddenFailures.contains(key),
-            hidesLaneNotes: dismissedLaneNotes.contains(key)
+            hidesLaneNotes: dismissedLaneNotes.contains(key),
+            hidesOutdatedSummary: hiddenOutdatedSummaries.contains(key)
         ))
     }
 
@@ -2121,6 +2112,8 @@ public final class RecordingController: ObservableObject {
             } else {
                 refreshStatus(dir)
             }
+        case .outdatedSummary:
+            hiddenOutdatedSummaries.insert(key)
         case .missingMicrophone, .damagedLane:
             dismissedLaneNotes.insert(key)
         }
@@ -2128,13 +2121,13 @@ public final class RecordingController: ObservableObject {
 
     /// Try Again: the step that failed, with the same engine. Each run checks
     /// the settings, the key and a running job itself, so a second click does
-    /// nothing.
-    func retry(_ retry: MeetingRetry, _ meeting: RecentMeeting) async {
+    /// nothing. `receiver`: who the page named for the transcript.
+    func retry(_ retry: MeetingRetry, _ meeting: RecentMeeting, receiver: SummaryReceiver) async {
         switch retry {
-        case .summarize: await summarize(meeting)
-        case .transcribeInCloud: await fullyTranscribe(meeting)
-        case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting)
-        case .transcribeOnDevice: await transcribeSaved(meeting)
+        case .summarize: await summarize(meeting, receiver: receiver)
+        case .transcribeInCloud: await fullyTranscribe(meeting, receiver: receiver)
+        case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting, receiver: receiver)
+        case .transcribeOnDevice: await transcribeSaved(meeting, receiver: receiver)
         }
     }
 
@@ -2211,6 +2204,25 @@ public final class RecordingController: ObservableObject {
                      picked: settings.providerSettings.pick != nil, asked: asked)
     }
 
+    /// The summarizer for a transcription's summary, or why there is none.
+    /// The transcript is made either way.
+    private func makeSummarizer(for receiver: SummaryReceiver?) async
+        -> (Summarizer?, ProviderFactory.Selection?, MeetingProblem?) {
+        do {
+            let (summarizer, selection) = try await AppConfig.makeSummarizer()
+            if isStill(receiver, selection) { return (summarizer, selection, nil) }
+            await refreshProviderStatus()
+            return (nil, nil, .receiverChanged)
+        } catch {
+            return (nil, nil, noSummaryAI(error, asked: false))
+        }
+    }
+
+    /// Whether the AI found now is the one the page named; yes when it named none.
+    private func isStill(_ receiver: SummaryReceiver?, _ found: ProviderFactory.Selection) -> Bool {
+        receiver?.isStill(found.provider, localServer: settings.effectiveProviderSettings.localServerURL) ?? true
+    }
+
     /// Reads the folder's `status.json` again into its row.
     private func refreshStatus(_ dir: URL) {
         let folder = dir.standardizedFileURL
@@ -2239,6 +2251,7 @@ public final class RecordingController: ObservableObject {
         processingPaths.insert(key)
         meetingWork[key] = work
         meetingErrors.removeValue(forKey: key)
+        hiddenOutdatedSummaries.remove(key)
         isProcessing = true
         loadRecentMeetings()
     }
@@ -2284,7 +2297,8 @@ public final class RecordingController: ObservableObject {
         startedAt: Date,
         participants: [String] = [],
         otherAttendees: Int? = nil,
-        recoveredCalendar: CalendarLookup.Info? = nil
+        recoveredCalendar: CalendarLookup.Info? = nil,
+        receiver: SummaryReceiver? = nil
     ) async {
         if let meetingDir { markProcessing(meetingDir, as: .transcribing) }  // idempotent re-mark
 
@@ -2338,17 +2352,8 @@ public final class RecordingController: ObservableObject {
         }
 
         // Summarize only when a provider can be resolved for the summary task.
-        var summarizer: Summarizer?
-        var summarySelection: ProviderFactory.Selection?
-        // Said after the run: saving the transcript removes any failure.
-        var summaryProblem: MeetingProblem?
-        do {
-            let made = try await AppConfig.makeSummarizer()
-            summarizer = made.0
-            summarySelection = made.1
-        } catch {
-            summaryProblem = noSummaryAI(error, asked: false)
-        }
+        // The problem is said after the run: saving the transcript removes any failure.
+        let (summarizer, summarySelection, summaryProblem) = await makeSummarizer(for: receiver)
         let canSummarize = (summarizer != nil)
 
         let store = MeetingStore(baseDir: settings.outputDir)
@@ -2426,13 +2431,13 @@ public final class RecordingController: ObservableObject {
     /// the meeting's folder, audio, and original metadata, keeps any speaker map,
     /// and re-summarizes when an OpenRouter key is configured. Queued behind any
     /// in-flight pipeline work; the meeting's row spins while it waits and runs.
-    public func fullyTranscribe(_ meeting: RecentMeeting) async {
+    public func fullyTranscribe(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
         // Before the key check: config.json's key alone is not the user's pick.
         guard !refusedUntilSettingsReadable(dir) else { return }
         guard let elevenKey = credentials.elevenLabsKey, !elevenKey.isEmpty else {
-            report(.passing("Add an ElevenLabs key in Settings first."), in: dir)
+            report(.passing(SettingsText.cloudKeyMissing), in: dir)
             return
         }
         // A quit's or a crash's leftover: its lanes finished first.
@@ -2441,12 +2446,12 @@ public final class RecordingController: ObservableObject {
 
         markProcessing(dir, as: .waiting)
         enqueuePipelineJob(for: dir) { [weak self] in
-            await self?.runFullTranscription(of: meeting, elevenKey: elevenKey)
+            await self?.runFullTranscription(of: meeting, elevenKey: elevenKey, receiver: receiver)
         }
     }
 
     /// The queued worker behind `fullyTranscribe` — does the actual Scribe pass.
-    private func runFullTranscription(of meeting: RecentMeeting, elevenKey: String) async {
+    private func runFullTranscription(of meeting: RecentMeeting, elevenKey: String, receiver: SummaryReceiver?) async {
         let dir = meeting.directory
         await Self.rebuildCombinedAudioIfMissing(in: dir)
         guard let audio = Self.meetingAudioURL(in: dir) else {
@@ -2515,17 +2520,8 @@ public final class RecordingController: ObservableObject {
             transcriber = ScribeClient(apiKey: elevenKey, transport: transport)
         }
 
-        var summarizer: Summarizer?
-        var summarySelection: ProviderFactory.Selection?
-        // Said after the run: saving the transcript removes any failure.
-        var summaryProblem: MeetingProblem?
-        do {
-            let made = try await AppConfig.makeSummarizer()
-            summarizer = made.0
-            summarySelection = made.1
-        } catch {
-            summaryProblem = noSummaryAI(error, asked: false)
-        }
+        // The problem is said after the run: saving the transcript removes any failure.
+        let (summarizer, summarySelection, summaryProblem) = await makeSummarizer(for: receiver)
         let canSummarize = (summarizer != nil)
 
         let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
@@ -2633,7 +2629,7 @@ public final class RecordingController: ObservableObject {
     /// on-device variant next to an existing cloud transcript. The current
     /// (cloud) set is archived as a variant first, so nothing is destroyed.
     /// Queued behind any in-flight pipeline work.
-    public func transcribeOnDevice(_ meeting: RecentMeeting) async {
+    public func transcribeOnDevice(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
         guard !refusedUntilSettingsReadable(dir) else { return }
@@ -2643,7 +2639,7 @@ public final class RecordingController: ObservableObject {
 
         markProcessing(dir, as: .waiting)
         enqueuePipelineJob(for: dir) { [weak self] in
-            await self?.runOnDeviceTranscription(of: meeting)
+            await self?.runOnDeviceTranscription(of: meeting, receiver: receiver)
         }
     }
 
@@ -2652,7 +2648,7 @@ public final class RecordingController: ObservableObject {
     /// `runPipeline`, which archives nothing and rebuilds the metadata (it
     /// carries only the stored title, participants and context), where this
     /// keeps the stored record whole.
-    private func runOnDeviceTranscription(of meeting: RecentMeeting) async {
+    private func runOnDeviceTranscription(of meeting: RecentMeeting, receiver: SummaryReceiver?) async {
         let dir = meeting.directory
         await Self.rebuildCombinedAudioIfMissing(in: dir)
         guard let audio = Self.meetingAudioURL(in: dir) else {
@@ -2732,17 +2728,8 @@ public final class RecordingController: ObservableObject {
             )
         }
 
-        var summarizer: Summarizer?
-        var summarySelection: ProviderFactory.Selection?
-        // Said after the run: saving the transcript removes any failure.
-        var summaryProblem: MeetingProblem?
-        do {
-            let made = try await AppConfig.makeSummarizer()
-            summarizer = made.0
-            summarySelection = made.1
-        } catch {
-            summaryProblem = noSummaryAI(error, asked: false)
-        }
+        // The problem is said after the run: saving the transcript removes any failure.
+        let (summarizer, summarySelection, summaryProblem) = await makeSummarizer(for: receiver)
         let canSummarize = (summarizer != nil)
         if canSummarize {
             metadata.model = summarySelection?.model
@@ -2809,6 +2796,11 @@ public final class RecordingController: ObservableObject {
         do {
             let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
             try store.activateVariant(tier, in: dir)
+            // What this launch closed or said was the other version's.
+            let key = dir.standardizedFileURL.path
+            meetingErrors.removeValue(forKey: key)
+            hiddenFailures.remove(key)
+            hiddenOutdatedSummaries.remove(key)
             invalidateFolderSize(dir)
             loadRecentMeetings()  // the row badge reads metadata.transcriptTier
             contentRevision &+= 1
@@ -2822,7 +2814,7 @@ public final class RecordingController: ObservableObject {
     /// transcript — e.g. a recording whose processing failed) in place, using the
     /// free on-device engine. Queued: several untranscribed meetings can be
     /// kicked off back-to-back and they run one at a time.
-    public func transcribeSaved(_ meeting: RecentMeeting) async {
+    public func transcribeSaved(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
         guard !refusedUntilSettingsReadable(dir) else { return }
@@ -2850,7 +2842,8 @@ public final class RecordingController: ObservableObject {
                 startedAt: started,
                 participants: naming.participants,
                 otherAttendees: naming.otherAttendees,
-                recoveredCalendar: naming.facts
+                recoveredCalendar: naming.facts,
+                receiver: receiver
             )
         }
     }

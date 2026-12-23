@@ -20,11 +20,41 @@ extension MeetingRetry {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /// Why a click could only fail now; nil while the AI is still looked up.
+    /// `summary`: what the lookup came to, `pick`: the AI the user chose.
+    public func obstacle(summary: Result<ProviderFactory.Selection, ProviderError>?, pick: AIProvider?,
+                         hasCloudKey: Bool) -> String? {
+        switch self {
+        case .transcribeOnDevice: return nil
+        case .transcribeInCloud: return hasCloudKey ? nil : SettingsText.cloudKeyMissing
+        case .summarize:
+            guard case .failure(let error)? = summary else { return nil }
+            guard error == .noProvider else { return error.localizedDescription }
+            return pick == .openRouter ? SettingsText.openRouterKeyMissing : SettingsText.noAISetUp
+        }
+    }
+
     private static func isThisMac(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         if ["localhost", "::1", "[::1]"].contains(host) { return true }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
+    }
+}
+
+/// Who a meeting's page said gets the transcript, taken along with the click.
+/// The AI is looked up again when the summary starts, minutes later after a
+/// transcription, and can be another one by then: it gets nothing.
+public struct SummaryReceiver: Sendable, Equatable {
+    /// Nil: nothing was to leave this Mac.
+    private let line: String?
+
+    public init(_ shown: AIInUse, localServer: URL) {
+        line = MeetingRetry.summarize.sends(summaryAI: shown, localServer: localServer)
+    }
+
+    public func isStill(_ found: AIProvider, localServer: URL) -> Bool {
+        self == SummaryReceiver(.named(found), localServer: localServer)
     }
 }
 
@@ -61,7 +91,7 @@ public enum MeetingState: Sendable, Equatable {
 
 /// Something to say about a meeting beside its state.
 public struct MeetingNote: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable { case message, failure, missingMicrophone, damagedLane }
+    public enum Kind: String, Sendable { case message, failure, outdatedSummary, missingMicrophone, damagedLane }
     public var kind: Kind
     /// For a row, and the card's first line.
     public var title: String
@@ -94,10 +124,11 @@ public struct MeetingFacts: Sendable {
     /// Dismissed for this launch, when `status.json` could not take it.
     var hidesFailure: Bool
     var hidesLaneNotes: Bool
+    var hidesOutdatedSummary: Bool
 
     public init(isRecording: Bool = false, work: MeetingWork? = nil, hasTranscript: Bool, hasSummary: Bool,
                 status: MeetingStatus = .init(), message: String? = nil, damagedLanes: String? = nil,
-                hidesFailure: Bool = false, hidesLaneNotes: Bool = false) {
+                hidesFailure: Bool = false, hidesLaneNotes: Bool = false, hidesOutdatedSummary: Bool = false) {
         self.isRecording = isRecording
         self.work = work
         self.hasTranscript = hasTranscript
@@ -107,6 +138,7 @@ public struct MeetingFacts: Sendable {
         self.damagedLanes = damagedLanes
         self.hidesFailure = hidesFailure
         self.hidesLaneNotes = hidesLaneNotes
+        self.hidesOutdatedSummary = hidesOutdatedSummary
     }
 }
 
@@ -145,6 +177,10 @@ public struct MeetingCondition: Sendable, Equatable {
         if let failure {
             notes.append(MeetingNote(kind: .failure, title: failure.step.title, detail: failure.message,
                                      retry: Self.retry(failure, hasTranscript: facts.hasTranscript)))
+        }
+        if !isBusy, facts.hasTranscript, facts.hasSummary, facts.status.outdatedSummary, !facts.hidesOutdatedSummary {
+            notes.append(MeetingNote(kind: .outdatedSummary, title: "Summary out of date", detail: "It is from the earlier transcript.",
+                                     retry: failure?.step == .summary ? nil : .summarize))
         }
         guard !facts.hidesLaneNotes else { return }
         if facts.status.microphoneMissing {
