@@ -37,6 +37,9 @@ public enum SettingsOverview {
         public var summaries: Result<AIProvider, ProviderError>?
         /// nil = covers are off.
         public var coverEngine: CoverEngine?
+        /// Whether each engine can draw, as Settings → Covers shows it. An
+        /// engine that is left out is still looked up.
+        public var coverEngines: [CoverEngine: ProviderAvailability]
         public var coversAutomatic: Bool
         public var afterMeeting: AfterMeetingSetup
         public var dictation: FeatureReadiness
@@ -46,14 +49,16 @@ public enum SettingsOverview {
         public var permissions: [Permission: Permission.State]
 
         public init(modelDownloaded: Bool, autoTranscribe: Bool, hasElevenLabsKey: Bool,
-                    summaries: Result<AIProvider, ProviderError>?, coverEngine: CoverEngine?, coversAutomatic: Bool,
-                    afterMeeting: AfterMeetingSetup, dictation: FeatureReadiness, liveCheck: FeatureReadiness,
-                    connectedApps: [AIApp], permissions: [Permission: Permission.State]) {
+                    summaries: Result<AIProvider, ProviderError>?, coverEngine: CoverEngine?,
+                    coverEngines: [CoverEngine: ProviderAvailability], coversAutomatic: Bool, afterMeeting: AfterMeetingSetup,
+                    dictation: FeatureReadiness, liveCheck: FeatureReadiness, connectedApps: [AIApp],
+                    permissions: [Permission: Permission.State]) {
             self.modelDownloaded = modelDownloaded
             self.autoTranscribe = autoTranscribe
             self.hasElevenLabsKey = hasElevenLabsKey
             self.summaries = summaries
             self.coverEngine = coverEngine
+            self.coverEngines = coverEngines
             self.coversAutomatic = coversAutomatic
             self.afterMeeting = afterMeeting
             self.dictation = dictation
@@ -87,17 +92,46 @@ public enum SettingsOverview {
         return row
     }
 
+    /// Ready only with an AI for the scene and an engine that can draw. What
+    /// is known to be missing is said before what is still looked up.
     private static func cover(_ facts: Facts) -> Row {
         var row = Row(id: "cover", group: .afterMeeting, title: "Cover", line: SettingsText.coversOff,
                       state: .off, detail: nil, page: .summaries, anchor: .covers)
         guard let engine = facts.coverEngine else { return row }
-        if let writer = writer(facts, orWhatIsMissingIn: &row) {
-            // An engine's raw value is its AI's.
-            let drawer = AIProvider(rawValue: engine.rawValue).map(name) ?? engine.displayName
+        // An engine's raw value is its AI's.
+        let drawer = AIProvider(rawValue: engine.rawValue).map(name) ?? engine.displayName
+        let availability = facts.coverEngines[engine]
+        if facts.summaries == nil, case .unavailable(let reason)? = availability {
+            return cover(row, lacks: engine, reason)
+        }
+        guard let writer = writer(facts, orWhatIsMissingIn: &row) else { return row }
+        switch availability {
+        case .available?:
             row.state = .ready
             row.line = "Drawn by \(drawer), from a scene \(name(writer)) writes."
             row.detail = facts.coversAutomatic ? nil : whenYouAsk
+        case .unavailable(let reason)?:
+            return cover(row, lacks: engine, reason)
+        case nil:
+            row.state = nil
+            row.detail = "Looking for \(drawer)…"
         }
+        return row
+    }
+
+    /// `reason` is the engine's line in Settings → Covers. The button goes to
+    /// the key, to the server's address, or to the engines: Codex is
+    /// installed and signed in outside Kleoth.
+    private static func cover(_ row: Row, lacks engine: CoverEngine, _ reason: String) -> Row {
+        var row = row
+        let anchor: SettingsAnchor
+        switch engine {
+        case .openRouter: (row.state, anchor) = (.needs("Needs an OpenRouter key"), .keys)
+        case .localServer: (row.state, anchor) = (.needs(reason), .provider)
+        case .codex: (row.state, anchor) = (.needs("\(engine.displayName): \(reason)"), .covers)
+        }
+        row.page = anchor.page
+        row.anchor = anchor
         return row
     }
 

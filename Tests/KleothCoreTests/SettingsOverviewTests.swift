@@ -7,7 +7,7 @@ import Testing
     func facts(_ change: (inout SettingsOverview.Facts) -> Void = { _ in }) -> SettingsOverview.Facts {
         var facts = SettingsOverview.Facts(
             modelDownloaded: false, autoTranscribe: false, hasElevenLabsKey: false, summaries: nil,
-            coverEngine: nil, coversAutomatic: true, afterMeeting: AfterMeetingSetup(settings: AfterMeetingSettings()),
+            coverEngine: nil, coverEngines: [:], coversAutomatic: true, afterMeeting: AfterMeetingSetup(settings: AfterMeetingSettings()),
             dictation: .off, liveCheck: .off, connectedApps: [], permissions: [:])
         change(&facts)
         return facts
@@ -24,6 +24,7 @@ import Testing
             $0.hasElevenLabsKey = true
             $0.summaries = .success(.claudeCode)
             $0.coverEngine = .openRouter
+            $0.coverEngines = [.openRouter: .available(detail: "API key set")]
             var settings = AfterMeetingSettings()
             settings.notesEnabled = true
             settings.notesFolder = "/tmp/invented-notes"
@@ -44,6 +45,7 @@ import Testing
         facts {
             $0.summaries = .failure(.noProvider)
             $0.coverEngine = .codex
+            $0.coverEngines = [.codex: .unavailable(reason: "Not installed")]
             var settings = AfterMeetingSettings()
             settings.notesEnabled = true
             settings.remindersEnabled = true
@@ -112,7 +114,11 @@ import Testing
     }
 
     @Test func coversNeedAnAI() throws {
-        var known = facts { $0.coverEngine = .codex; $0.summaries = .failure(.noProvider) }
+        var known = facts {
+            $0.coverEngine = .codex
+            $0.coverEngines = Dictionary(uniqueKeysWithValues: CoverEngine.allCases.map { ($0, .available(detail: "")) })
+            $0.summaries = .failure(.noProvider)
+        }
         let none = try row("Cover", known)
         #expect(none.state == .needs("No AI is set up."))
         #expect(none.anchor == .provider)
@@ -140,6 +146,57 @@ import Testing
         #expect(off.line == "Draws a picture for each meeting.")
         #expect(off.detail == nil)
         #expect(off.anchor == .covers)
+    }
+
+    @Test func coversNeedAnEngineThatCanDraw() throws {
+        var known = facts {
+            $0.summaries = .success(.claudeCode)
+            $0.coverEngine = .openRouter
+            $0.coverEngines = [
+                .openRouter: .unavailable(reason: "No API key"),
+                .codex: .unavailable(reason: "Not signed in"),
+                .localServer: .unavailable(reason: "No server at http://devbox.example.test:11434")]
+        }
+        let openRouter = try row("Cover", known)
+        #expect(openRouter.state == .needs("Needs an OpenRouter key"))
+        #expect(openRouter.page == .aiAndKeys)
+        #expect(openRouter.anchor == .keys)
+        #expect(openRouter.line == "Draws a picture for each meeting.")
+        #expect(openRouter.detail == nil)
+        known.coverEngine = .codex
+        #expect(try row("Cover", known).state == .needs("Codex: Not signed in"))
+        #expect(try row("Cover", known).anchor == .covers)
+        known.coverEngine = .localServer
+        #expect(try row("Cover", known).state == .needs("No server at http://devbox.example.test:11434"))
+        #expect(try row("Cover", known).anchor == .provider)
+
+        // Only the chosen engine counts.
+        known.coverEngine = .codex
+        known.coverEngines[.codex] = .available(detail: "Codex · signed in")
+        #expect(try row("Cover", known).state == .ready)
+        // Off needs nothing.
+        known.coverEngine = nil
+        #expect(try row("Cover", known).state == .off)
+    }
+
+    @Test func aCoverEngineStillLookedUpIsNotReady() throws {
+        var known = facts {
+            $0.summaries = .success(.claudeCode)
+            $0.coverEngine = .codex
+            $0.coverEngines = [.openRouter: .available(detail: "API key set")]
+        }
+        let looking = try row("Cover", known)
+        #expect(looking.state == nil)
+        #expect(looking.detail == "Looking for Codex…")
+        #expect(looking.anchor == .covers)
+        // What is known to be missing is said before what is still looked up, the AI first.
+        known.summaries = .failure(.noProvider)
+        #expect(try row("Cover", known).state == .needs("No AI is set up."))
+        known.summaries = nil
+        known.coverEngines[.codex] = .unavailable(reason: "Not installed")
+        #expect(try row("Cover", known).state == .needs("Codex: Not installed"))
+        known.summaries = .failure(.noProvider)
+        #expect(try row("Cover", known).state == .needs("No AI is set up."))
     }
 
     @Test func automationsNameWhatIsOn() throws {
