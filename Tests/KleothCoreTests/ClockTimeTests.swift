@@ -7,4 +7,10 @@ import Testing
         #expect(ClockTime.text(-3) == "0:00" && ClockTime.text(.nan) == "0:00")
         #expect(ClockTime.text(.infinity) == "0:00" && ClockTime.text(1e300) == "0:00")
     }
+
+    @Test func lengthsHaveOneFormat() {
+        #expect([0, 47, 59.6, 63, 3599, 3599.6, 4200, 36_120].map(LengthText.text)
+            == ["0s", "47s", "1m 00s", "1m 03s", "59m 59s", "1h 00m", "1h 10m", "10h 02m"])
+        #expect(LengthText.text(-3) == "0s" && LengthText.text(.nan) == "0s" && LengthText.text(1e300) == "0s")
+    }
 }

@@ -7,8 +7,8 @@ import FoundationNetworking
 /// Live, filtered catalog of summarization models from OpenRouter.
 ///
 /// The Settings model picker used to ship a hardcoded list that went stale and
-/// — worse — listed `openai/*` models that this account's no-train data policy
-/// 404s (see CLAUDE.md). `ModelCatalog` replaces it: it fetches the **public**
+/// — worse — listed `openai/*` models that OpenRouter 404s for an account
+/// with its no-train setting on (see CLAUDE.md). `ModelCatalog` replaces it: it fetches the **public**
 /// OpenRouter models endpoint (no API key needed), keeps only providers known
 /// to work under the no-train policy, and falls back to a small curated list of
 /// real, verified slugs when offline or on any error.
@@ -23,7 +23,7 @@ public struct ModelCatalog: Sendable {
     ///
     /// `z-ai/glm-5.3-flash` (verified live 2026-09-03: 200 with strict
     /// `json_schema`, Russian preserved) rather than `google/gemini-3.8-flash`,
-    /// which this account's OpenRouter Zero-Data-Retention guardrail 404s
+    /// which OpenRouter 404s for an account with Zero Data Retention on
     /// (`zdr-violation-by-account`) whenever the body carries `temperature`
     /// under `require_parameters: true` — the dictation polish call's first
     /// attempt. Not every Google endpoint: without `temperature` (the
@@ -32,8 +32,8 @@ public struct ModelCatalog: Sendable {
     /// 2026-09-03) — see CLAUDE.md. Gemini stays selectable in ``curatedFallback``.
     public static let defaultModel = "z-ai/glm-5.3-flash"
 
-    /// Slugs that no longer work (retired by the provider, or 404'd by this
-    /// account's no-train data policy) mapped to their replacement. A stored
+    /// Slugs that no longer work (retired by the provider, or 404'd for an
+    /// account with OpenRouter's no-train setting on) mapped to their replacement. A stored
     /// value naming one of these is rewritten via ``migrating(_:)`` on every
     /// load (in memory) and persisted the first time Settings opens.
     public static let retiredModels: [String: String] = [
@@ -47,7 +47,8 @@ public struct ModelCatalog: Sendable {
         retiredModels[slug] ?? slug
     }
 
-    /// Provider prefixes that work under this account's no-train data policy.
+    /// Provider prefixes that work with OpenRouter's no-train setting on. A fixed
+    /// choice: Kleoth never reads the account's own settings.
     /// Anything outside this set (`openai/`, `mistralai/`, `x-ai/`, …) is
     /// dropped because OpenRouter 404s it under `require_parameters: true`.
     public static let allowedProviderPrefixes: [String] = [

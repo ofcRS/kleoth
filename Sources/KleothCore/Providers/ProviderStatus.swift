@@ -29,7 +29,8 @@ public struct ProviderStatus: Sendable, Equatable {
             if let from = selection.fellThroughFrom { text += " (\(from.displayName) cannot \(verb))" }
             return text
         case let .failure(error):
-            return "\(task): \(error.localizedDescription)"
+            // Shown in Accounts, so without the way to it.
+            return "\(task): \(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)"
         }
     }
 }

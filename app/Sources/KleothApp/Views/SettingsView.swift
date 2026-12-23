@@ -105,8 +105,8 @@ struct SettingsView: View {
     @State private var coverStyle: String = CoverSettings.randomStyleValue
     @State private var coverModel: String = ""
 
-    /// Provider prefixes that 404 under this account's no-train data policy (see
-    /// CLAUDE.md). A stored default with one of these prefixes (e.g. the obsolete
+    /// Provider prefixes that OpenRouter 404s for an account with its no-train
+    /// setting on (see CLAUDE.md). A fixed list: the account's settings are never read. A stored default with one of these prefixes (e.g. the obsolete
     /// `openai/gpt-4.1-mini`) is migrated to ``ModelCatalog/defaultModel`` on load.
     private static let blockedProviderPrefixes = ["openai/", "mistralai/", "qwen/", "x-ai/"]
 
@@ -1074,8 +1074,8 @@ struct SettingsView: View {
         coverStyle = covers.styleStorageValue
         coverModel = covers.engine.map { covers.models[$0] ?? "" } ?? ""
 
-        // Migrate a stored model whose provider 404s under this account's
-        // no-train policy (e.g. the obsolete "openai/gpt-4.1-mini") or that has
+        // Migrate a stored model whose provider 404s with OpenRouter's no-train
+        // setting on (e.g. the obsolete "openai/gpt-4.1-mini") or that has
         // simply been retired upstream, and PERSIST it so it stops reappearing.
         // `AppConfig.migrating` already rewrites it in memory on every load;
         // this is the one place the Keychain itself gets cleaned up.

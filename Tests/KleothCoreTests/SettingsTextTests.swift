@@ -114,15 +114,28 @@ import Testing
 
     /// Codex writes summaries and cannot clean up a dictation.
     @Test func theWelcomeWindowNamesTheAIOfEachTask() {
-        #expect(SettingsText.welcomeAI(summary: .named(.codex), dictation: .notSetUp)
-            == "Summaries go to Codex. Dictation cleanup has no AI yet: see Settings → Accounts.")
-        #expect(SettingsText.welcomeAI(summary: .named(.codex), dictation: .named(.openRouter))
-            == "Summaries go to Codex, dictation cleanup to OpenRouter. Change it in Settings → Accounts.")
-        #expect(SettingsText.welcomeAI(summary: .named(.claudeCode), dictation: .named(.claudeCode))
-            == "Summaries and dictation cleanup go to Claude Code. Change it in Settings → Accounts.")
-        #expect(SettingsText.welcomeAI(summary: .notSetUp, dictation: .named(.appleOnDevice))
-            == "Dictation cleanup goes to Apple's on-device AI. Summaries have no AI yet: see Settings → Accounts.")
-        #expect(SettingsText.welcomeAI(summary: .notSetUp, dictation: .notSetUp).contains("need an AI"))
+        func line(_ summary: AIInUse, _ dictation: AIInUse, readsField: Bool = true) -> String {
+            SettingsText.welcomeAI(summary: summary, dictation: dictation, readsField: readsField)
+        }
+        #expect(line(.named(.codex), .notSetUp)
+            == "The transcript goes to Codex for the summary. Dictation cleanup has no AI yet: see Settings → Accounts.")
+        #expect(line(.named(.codex), .named(.openRouter))
+            == "The transcript goes to Codex for the summary, your dictated words and the text around the cursor to OpenRouter for cleanup. Change it in Settings → Accounts.")
+        #expect(line(.named(.claudeCode), .named(.claudeCode))
+            == "Claude Code gets the transcript for the summary, and your dictated words and the text around the cursor for cleanup. Change it in Settings → Accounts.")
+        #expect(line(.named(.claudeCode), .named(.claudeCode), readsField: false)
+            == "Claude Code gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → Accounts.")
+        // These never get the text around the cursor.
+        #expect(line(.notSetUp, .named(.appleOnDevice))
+            == "Apple's on-device AI gets your dictated words for cleanup. Summaries have no AI yet: see Settings → Accounts.")
+        #expect(line(.named(.localServer), .named(.localServer))
+            == "Your local server gets the transcript for the summary, and your dictated words for cleanup. Change it in Settings → Accounts.")
+        #expect(line(.notSetUp, .notSetUp).contains("need an AI"))
+        for summary in [AIInUse.unnamed, .notSetUp, .named(.localServer)] {
+            for dictation in [AIInUse.unnamed, .notSetUp, .named(.openRouter)] {
+                #expect(line(summary, dictation).split(separator: " ").count <= 30)
+            }
+        }
     }
 
     @Test func theSameReceiverIsNamedOnce() {

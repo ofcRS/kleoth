@@ -272,14 +272,9 @@ struct MeetingDetailView: View {
                     KleothTierBadge(isSOTA: TranscriptTier.isSOTA(tier))
                 }
             }
-            // Not without a transcript: there is nothing to summarize yet, and
-            // the meeting offers its Transcribe buttons instead.
-            if summary == nil, transcript != nil, !saysNoAI {
+            // Nothing runs, and no card below says so with its Try Again.
+            if hasNoSummary, !saysNoAI {
                 KleothPill("No summary", systemImage: "doc.text", tint: KleothPalette.pendingTint)
-                // Never tried, or the last try failed (its card sits below).
-                // Without this the only retries are transcribing again with the
-                // other engine, summarize-latest (the newest meeting only) or
-                // the CLI.
                 summarizeButton
             }
             // The cover's control when there is no picture (the band has its
@@ -307,10 +302,15 @@ struct MeetingDetailView: View {
     /// The AI that would write a summary now.
     private var summaryAI: AIInUse { controller.aiInUse(.summary) }
 
+    /// A transcript without a summary, and nothing running or failed about it.
+    private var hasNoSummary: Bool {
+        summary == nil && transcript != nil && condition.state == .noSummary
+    }
+
     /// No summary because no AI is set up: said in one line, instead of the
     /// chip and a Summarize that can't run. Not while providers are looked up.
     private var saysNoAI: Bool {
-        summary == nil && transcript != nil && condition.state == .noSummary && summaryAI == .notSetUp
+        hasNoSummary && summaryAI == .notSetUp
     }
 
     private func noAILine(_ text: String) -> some View {
@@ -517,12 +517,16 @@ struct MeetingDetailView: View {
                     Image(systemName: "clock")
                         .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                } else {
+                } else if uploadProgress == nil {
                     ProgressView()
                         .controlSize(.large)
                 }
                 Text(workText)
                     .font(.headline)
+                if let uploadProgress {
+                    ProgressView(value: uploadProgress)
+                        .frame(maxWidth: 320)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding()

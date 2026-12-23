@@ -132,10 +132,10 @@ struct MeetingSummaryView: View {
         }
     }
 
-    /// An action item: an owner pill, the task text, and an optional due date.
+    /// An action item: an owner pill unless nobody owns it, the task text, and an optional due date.
     private func actionItemRow(_ item: ActionItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
-            if let owner = trimmed(item.owner) {
+            if let owner = trimmed(item.owner), !AfterMeetingReminders.isUnassigned(owner) {
                 KleothPill(SpeakerDisplay.name(id: owner, name: nil), systemImage: "person", tint: .accentColor)
             }
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {

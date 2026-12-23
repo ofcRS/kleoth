@@ -43,13 +43,10 @@ extension View {
 // MARK: - Display formatting for meetings
 
 enum MeetingFormat {
-    /// "1m 03s" / "47s", or nil when unknown/zero.
+    /// `LengthText`, or nil when unknown/zero.
     static func duration(_ secs: Double?) -> String? {
         guard let secs, secs > 0 else { return nil }
-        let total = Int(secs.rounded())
-        let minutes = total / 60
-        let seconds = total % 60
-        return minutes > 0 ? "\(minutes)m \(String(format: "%02d", seconds))s" : "\(seconds)s"
+        return LengthText.text(secs)
     }
 
     /// "214 MB" (file-style byte count), or nil when unknown/zero.

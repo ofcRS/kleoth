@@ -12,7 +12,7 @@ import Testing
 
     @Test func footerShowsErrors() {
         let status = ProviderStatus(snapshot: [:], summary: .failure(.noProvider), dictation: .failure(.notSignedIn(tool: "Claude Code")))
-        #expect(status.footerText == "Summaries: No AI provider available — open Settings → Accounts. · Dictation: Claude Code is not signed in. Open a terminal, run `claude`, and sign in.")
+        #expect(status.footerText == "Summaries: No AI is set up. · Dictation: Claude Code is not signed in. Open a terminal, run `claude`, and sign in.")
     }
 
     /// The model row edits the AI in use, and never another one's model.

@@ -380,7 +380,8 @@ struct OnboardingView: View {
     /// detection — so a fresh install knows it needs nothing, or what to add.
     private var providerCaption: String {
         guard controller.providerStatus != nil else { return "Checking installed AI tools…" }
-        return SettingsText.welcomeAI(summary: controller.aiInUse(.summary), dictation: controller.aiInUse(.dictation))
+        return SettingsText.welcomeAI(summary: controller.aiInUse(.summary), dictation: controller.aiInUse(.dictation),
+                                      readsField: controller.settings.dictationContext)
     }
 
     /// The model's live download / ready / not-yet state, mirroring the Settings

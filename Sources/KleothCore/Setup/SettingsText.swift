@@ -166,18 +166,24 @@ public enum SettingsText {
 
     /// The welcome window: who gets a summary's transcript and a dictation's
     /// words. Not every AI does both (Codex writes summaries only).
-    public static func welcomeAI(summary: AIInUse, dictation: AIInUse) -> String {
-        switch (summary.name, dictation.name) {
+    /// `readsField`: "Use the text around the cursor" is on.
+    public static func welcomeAI(summary: AIInUse, dictation: AIInUse, readsField: Bool) -> String {
+        var words = "your dictated words"
+        switch dictation {
+        case .named(let provider) where !provider.supportsDictationContext: break
+        default: if readsField { words += " and the text around the cursor" }
+        }
+        return switch (summary.name, dictation.name) {
         case (nil, nil):
             "Summaries and dictation cleanup need an AI: add an OpenRouter key in Settings, or install Ollama or Claude Code."
         case let (summary?, dictation?) where summary == dictation:
-            "Summaries and dictation cleanup go to \(summary). Change it in Settings → Accounts."
+            "\(sentenceStart(summary)) gets the transcript for the summary, and \(words) for cleanup. Change it in Settings → Accounts."
         case let (summary?, dictation?):
-            "Summaries go to \(summary), dictation cleanup to \(dictation). Change it in Settings → Accounts."
+            "The transcript goes to \(summary) for the summary, \(words) to \(dictation) for cleanup. Change it in Settings → Accounts."
         case let (summary?, nil):
-            "Summaries go to \(summary). Dictation cleanup has no AI yet: see Settings → Accounts."
+            "The transcript goes to \(summary) for the summary. Dictation cleanup has no AI yet: see Settings → Accounts."
         case let (nil, dictation?):
-            "Dictation cleanup goes to \(dictation). Summaries have no AI yet: see Settings → Accounts."
+            "\(sentenceStart(dictation)) gets \(words) for cleanup. Summaries have no AI yet: see Settings → Accounts."
         }
     }
 
