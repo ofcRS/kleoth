@@ -258,6 +258,25 @@ import Testing
         #expect(!exists(MeetingStatusStore.fileName))
     }
 
+    /// A crash or a full disk while a version is put away: what the files don't
+    /// say about it is on disk before they move.
+    @Test func aVersionIsDescribedBeforeItsFilesMove() throws {
+        try rerun()
+        var metadata = try store.loadMetadata(in: dir)
+        metadata.model = "m"
+        try MeetingStore.makeEncoder().encode(metadata).write(to: url("meta.json"))
+        try FileManager.default.createDirectory(at: url("variants"), withIntermediateDirectories: true)
+        // Nothing can leave the folder.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
+
+        #expect(throws: (any Error).self) { try store.archiveActiveVariant(in: dir) }
+
+        try #require(exists("transcript.json"))
+        let info = try TranscriptVariantInfo(contentsOf: url("variants/\(TranscriptTier.sotaScribe)/variant.json"))
+        #expect(info.outdatedSummary == true && info.model == "m")
+    }
+
     /// `kleoth rename`, or another Mac, while the model writes; what the request
     /// carried (`Ines`, the placeholder title) is in its answer.
     @Test func aSummaryKeepsTheTitleAndNamesGivenMeanwhile() throws {

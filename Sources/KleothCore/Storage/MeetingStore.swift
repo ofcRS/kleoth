@@ -283,12 +283,8 @@ public struct MeetingStore {
             try fm.removeItem(at: target)
         }
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        for name in Self.variantArtifacts {
-            let source = dir.appendingPathComponent(name)
-            guard fm.fileExists(atPath: source.path) else { continue }
-            try fm.moveItem(at: source, to: target.appendingPathComponent(name))
-        }
-        // What the status says about this summary goes with it.
+        // What the status says about this summary goes with it. Written before the
+        // files move: a crash or a full disk in between loses none of it.
         let info = TranscriptVariantInfo(
             transcriptTier: tier,
             model: metadata?.model,
@@ -298,6 +294,11 @@ public struct MeetingStore {
             summaryFailure: status.failure?.step == .summary ? status.failure : nil
         )
         try info.write(to: target.appendingPathComponent("variant.json"))
+        for name in Self.variantArtifacts {
+            let source = dir.appendingPathComponent(name)
+            guard fm.fileExists(atPath: source.path) else { continue }
+            try fm.moveItem(at: source, to: target.appendingPathComponent(name))
+        }
         try? MeetingStatusStore().clearFailure([.summary], in: dir)
     }
 
