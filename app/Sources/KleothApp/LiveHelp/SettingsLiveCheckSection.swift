@@ -49,6 +49,7 @@ struct SettingsLiveCheckSection: View {
                 HStack(spacing: KleothMetrics.spacingS) {
                     Button(live.isTesting ? "Testing…" : "Test") { live.test() }
                         .disabled(live.isTesting)
+                        .accessibilityLabel(live.isTesting ? "Testing the agent" : "Test the agent")
                     Button("Edit…") { SettingsRouting.shared.open(AgentSheet(.checkThat, turningOn: false)) }
                         .accessibilityLabel("Edit the agent")
                 }

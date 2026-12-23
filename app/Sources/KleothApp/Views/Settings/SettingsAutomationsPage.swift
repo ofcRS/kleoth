@@ -60,6 +60,7 @@ struct SettingsAutomationsPage: View {
                 HStack(spacing: KleothMetrics.spacingS) {
                     value((after.settings.notesFolder as NSString).abbreviatingWithTildeInPath)
                     Button("Choose…") { chooseNotesFolder(turningOn: false) }
+                        .accessibilityLabel("Choose the notes folder")
                 }
             }
             if !after.settings.notesFolder.isEmpty, let problem = after.settings.notesFolderProblem {
@@ -111,7 +112,7 @@ struct SettingsAutomationsPage: View {
         }
         hint(.prompt)
         if after.settings.promptEnabled {
-            details("Prompt", promptName) { open(PromptSheet(turningOn: false)) }
+            details("Prompt", promptName, "the prompt") { open(PromptSheet(turningOn: false)) }
             lastResult(.prompt)
         }
     }
@@ -137,7 +138,7 @@ struct SettingsAutomationsPage: View {
         }
         hint(.agent)
         if after.settings.agentEnabled {
-            details("Connection", connection) { open(AgentSheet(.automation, turningOn: false)) }
+            details("Connection", connection, "the agent") { open(AgentSheet(.automation, turningOn: false)) }
             lastResult(.agent)
         }
     }
@@ -159,7 +160,7 @@ struct SettingsAutomationsPage: View {
         }
         hint(.webhook)
         if after.settings.webhookEnabled {
-            details("Sent to", after.settings.webhookHost ?? "") { open(WebhookSheet(turningOn: false)) }
+            details("Sent to", after.settings.webhookHost ?? "", "the webhook") { open(WebhookSheet(turningOn: false)) }
             lastResult(.webhook)
         }
     }
@@ -188,7 +189,9 @@ struct SettingsAutomationsPage: View {
                     value((after.settings.commandPath as NSString).lastPathComponent)
                     Button(after.isTesting ? "Testing…" : "Test") { after.testCommand() }
                         .disabled(after.isTesting || after.settings.commandURL == nil)
+                        .accessibilityLabel(after.isTesting ? "Testing the command" : "Test the command")
                     Button("Edit…") { open(CommandSheet(turningOn: false)) }
+                        .accessibilityLabel("Edit the command")
                 }
             } label: {
                 Text("Program")
@@ -249,11 +252,12 @@ struct SettingsAutomationsPage: View {
         return true
     }
 
-    private func details(_ title: String, _ text: String, edit: @escaping () -> Void) -> some View {
+    private func details(_ title: String, _ text: String, _ what: String, edit: @escaping () -> Void) -> some View {
         LabeledContent(title) {
             HStack(spacing: KleothMetrics.spacingS) {
                 value(text)
                 Button("Edit…", action: edit)
+                    .accessibilityLabel("Edit \(what)")
             }
         }
     }
