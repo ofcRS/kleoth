@@ -144,15 +144,20 @@ import Testing
         #expect(throws: (any Error).self) { try store.recordFailure(.summary, message: "x", at: at, in: dir) }
     }
 
+    /// A writer waits for the lock, and only then reads what it changes.
     @Test func twoWritersLoseNothing() throws {
-        for _ in 0..<50 {
-            try? FileManager.default.removeItem(at: file)
-            DispatchQueue.concurrentPerform(iterations: 2) { i in
-                if i == 0 { try? store.recordFailure(.summary, message: "x", at: at, in: dir) }
-                else { try? store.recordMissingMicrophone(in: dir) }
-            }
-            #expect(store.load(in: dir).failure != nil && store.load(in: dir).microphoneMissing)
+        let lock = try #require(AfterMeetingLock(dir.appendingPathComponent(MeetingStatusStore.lockName), wait: true))
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread { [store, dir, at] in
+            try? store.recordFailure(.summary, message: "x", at: at, in: dir)
+            done.signal()
         }
+        #expect(done.wait(timeout: .now() + 1) == .timedOut)
+        // What the holder of the lock writes meanwhile.
+        try Data(#"{"version":1,"missing_lanes":["mic"]}"#.utf8).write(to: file, options: .atomic)
+        lock.release()
+        #expect(done.wait(timeout: .now() + 10) == .success)
+        #expect(store.load(in: dir).failure != nil && store.load(in: dir).microphoneMissing)
     }
 
     @Test func unknownKeysOfAFailureAreKept() throws {
