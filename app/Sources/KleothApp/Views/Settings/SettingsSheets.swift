@@ -50,7 +50,6 @@ struct SettingsDraftSheet<Draft: SettingsDraft, Fields: View>: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!state.canSave)
         }
-        .holdsSettingsPage()
     }
 }
 
@@ -94,7 +93,7 @@ struct SettingsSheetBody<Content: View, Footer: View, Buttons: View>: View {
         }
         .padding(KleothMetrics.spacingL)
         .frame(width: 540)
-        .background(SheetWindowReader { $0.preventsApplicationTerminationWhenModal = false })
+        .background(WindowReader(found: { $0.preventsApplicationTerminationWhenModal = false }))
     }
 }
 
@@ -147,85 +146,45 @@ struct SettingsSecondsPicker: View {
     }
 }
 
-// MARK: - An open sheet
+// MARK: - The sheet over Settings
 
-private extension View {
-    /// While the sheet shows, a request for another page waits: following it
-    /// would drop what was typed.
-    func holdsSettingsPage() -> some View { modifier(HoldsSettingsPage()) }
+extension View {
+    /// Shows `SettingsRouting.sheet`. For a view that is there as long as the
+    /// window: never a page, nor one side of an `if`.
+    func showsSettingsSheet() -> some View { modifier(SettingsSheetPresenter()) }
 }
 
-private struct HoldsSettingsPage: ViewModifier {
-    /// The sheet that set the flag: one that ends late doesn't clear it for the next.
-    @MainActor private static var holder: UUID?
-    @State private var id = UUID()
-    @Environment(\.dismiss) private var dismiss
+private struct SettingsSheetPresenter: ViewModifier {
+    @ObservedObject private var routing = SettingsRouting.shared
 
     func body(content: Content) -> some View {
         content
-            .onAppear {
-                Self.holder = id
-                SettingsRouting.shared.sheetIsOpen = true
-            }
-            .onDisappear(perform: release)
-            // SwiftUI may keep a dismissed sheet's views without `onDisappear`
-            // (seen on macOS 26), and closing the window leaves its sheet open.
-            .background(SheetWindowReader(ended: release, parentClosed: { dismiss() }))
-    }
-
-    private func release() {
-        guard Self.holder == id else { return }
-        Self.holder = nil
-        SettingsRouting.shared.sheetIsOpen = false
+            .sheet(item: $routing.sheet) { $0.content }
+            // macOS keeps a closed window's sheet and shows it at the next opening.
+            .background(WindowReader(closes: { routing.sheet = nil }))
     }
 }
 
-/// Tells about the window a sheet is in.
-private struct SheetWindowReader: NSViewRepresentable {
+/// Tells about the window it is in.
+private struct WindowReader: NSViewRepresentable {
     var found: (NSWindow) -> Void = { _ in }
-    var ended: () -> Void = {}
-    var parentClosed: () -> Void = {}
+    var closes: () -> Void = {}
 
     func makeNSView(context: Context) -> Reader { Reader() }
     func updateNSView(_ view: Reader, context: Context) { view.actions = self }
 
     final class Reader: NSView {
-        var actions = SheetWindowReader()
-        private var isSheet = false
+        var actions = WindowReader()
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
             guard let window else { return }
             actions.found(window)
-            let center = NotificationCenter.default
-            center.removeObserver(self)
-            center.addObserver(self, selector: #selector(sheetBegins), name: NSWindow.willBeginSheetNotification, object: nil)
-            center.addObserver(self, selector: #selector(sheetEnded), name: NSWindow.didEndSheetNotification, object: nil)
-            center.addObserver(self, selector: #selector(windowCloses), name: NSWindow.willCloseNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowCloses), name: NSWindow.willCloseNotification, object: window)
         }
 
-        // These two come for every window's sheets, and a turn before
-        // `sheetParent` says so.
-        @objc private func sheetBegins(_ note: Notification) {
-            DispatchQueue.main.async { [weak self] in
-                if self?.window?.sheetParent != nil { self?.isSheet = true }
-            }
-        }
-
-        @objc private func sheetEnded(_ note: Notification) {
-            // Holds the view until then: the sheet may let go of it.
-            DispatchQueue.main.async { [self] in
-                guard isSheet, window?.sheetParent == nil else { return }
-                isSheet = false
-                actions.ended()
-            }
-        }
-
-        @objc private func windowCloses(_ note: Notification) {
-            guard let parent = window?.sheetParent, note.object as? NSWindow === parent else { return }
-            actions.parentClosed()
-            actions.ended()
-        }
+        @objc private func windowCloses(_ note: Notification) { actions.closes() }
     }
 }
 
@@ -418,6 +377,5 @@ struct ElevenLabsKeySheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(trimmed.isEmpty)
         }
-        .holdsSettingsPage()
     }
 }

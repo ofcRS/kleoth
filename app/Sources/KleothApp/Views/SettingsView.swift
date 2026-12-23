@@ -170,7 +170,8 @@ struct SettingsView: View {
         // as a floating glass card under an empty toolbar band with a sidebar
         // toggle nobody needs (rejected on sight, 2026-09-20). System Settings
         // itself is a plain vibrant list beside a grouped form; so is this.
-        Group {
+        // A ZStack, not a Group: what is attached to it stays when the two swap.
+        ZStack {
             if access.isAvailable {
                 HStack(spacing: 0) {
                     sidebar
@@ -189,6 +190,7 @@ struct SettingsView: View {
             }
         }
         .modifier(SettingsWindowSize(height: height))
+        .showsSettingsSheet()
         .onAppear {
             loadFromController()
             refreshModelStatus()
