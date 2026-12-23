@@ -194,11 +194,12 @@ struct Show: ParsableCommand {
             }
         }
         let (summary, summaryError) = lib.summary(for: listing)
+        let ticks = lib.ticks(for: listing)
 
         if json {
             var object = LibraryJSON.listing(listing).objectValue ?? [:]
             object["context"] = listing.context ?? .null
-            object["summary"] = summary.map(LibraryJSON.summary) ?? .null
+            object["summary"] = summary.map { LibraryJSON.summary($0, done: $0.actionItems.map(ticks.isDone)) } ?? .null
             if let summaryError { object["summary_error"] = .string(summaryError) }
             if transcript {
                 object["transcript_lines"] = transcriptWindow.map { .array($0.lines.map(LibraryJSON.transcriptLine)) } ?? .null
@@ -233,8 +234,10 @@ struct Show: ParsableCommand {
             if !summary.actionItems.isEmpty {
                 print("\nAction items:")
                 for item in summary.actionItems {
-                    print("- \(item.owner): \(item.task)\(item.due.map { " (due \($0))" } ?? "")")
+                    let box = ticks.isDone(item).map { $0 ? "[x] " : "[ ] " } ?? ""
+                    print("- \(box)\(item.owner): \(item.task)\(item.due.map { " (due \($0))" } ?? "")")
                 }
+                if ticks == .unreadable { LibraryFormat.stderr("Ticks can't be read (\(MeetingTaskStore.fileName)).") }
             }
         } else if let summaryError {
             print(summaryError)

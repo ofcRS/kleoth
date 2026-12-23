@@ -44,12 +44,14 @@ extension MeetingLibrary {
     }
 
     /// Every action item in the summaries of `listings`, newest meeting first,
-    /// in each summary's order.
+    /// in each summary's order, with its tick.
     public func actionItems(in listings: [MeetingListing]) -> [LibraryActionItem] {
         listings.flatMap { listing -> [LibraryActionItem] in
-            guard let summary = summary(for: listing).summary else { return [] }
+            guard let summary = summary(for: listing).summary, !summary.actionItems.isEmpty else { return [] }
+            let ticks = ticks(for: listing)
             return summary.actionItems.enumerated().map { index, item in
-                LibraryActionItem(listing: listing, index: index, owner: item.owner, task: item.task, due: item.due)
+                LibraryActionItem(listing: listing, index: index, owner: item.owner, task: item.task, due: item.due,
+                                  done: ticks.isDone(item))
             }
         }
     }
@@ -68,6 +70,8 @@ public struct LibraryActionItem: Sendable, Equatable {
     public var owner: String
     public var task: String
     public var due: String?
+    /// Ticked in Kleoth; nil when the ticks can't be read.
+    public var done: Bool?
 }
 
 // MARK: - Filters

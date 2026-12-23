@@ -31,13 +31,17 @@ public enum LibraryJSON {
         return .object(object)
     }
 
-    public static func summary(_ summary: MeetingSummary) -> JSONValue {
+    /// `done`: each task's tick, by its position in `summary`; null where it can't be read.
+    public static func summary(_ summary: MeetingSummary, done: [Bool?]) -> JSONValue {
         .object([
             "title": .optional(summary.title),
             "tldr": .string(summary.tldr),
             "overview": .optional(summary.overview),
-            "action_items": .array(summary.actionItems.map { item in
-                .object(["owner": .string(item.owner), "task": .string(item.task), "due": .optional(item.due)])
+            "action_items": .array(summary.actionItems.enumerated().map { index, item in
+                .object([
+                    "owner": .string(item.owner), "task": .string(item.task), "due": .optional(item.due),
+                    "done": .optional(done.indices.contains(index) ? done[index] : nil),
+                ])
             }),
             "per_speaker_highlights": .array(summary.perSpeakerHighlights.map { group in
                 .object(["speaker": .string(group.speaker), "highlights": .array(group.highlights.map(JSONValue.string))])
@@ -53,6 +57,7 @@ public enum LibraryJSON {
             "owner": .string(item.owner),
             "task": .string(item.task),
             "due": .optional(item.due),
+            "done": .optional(item.done),
         ])
     }
 
