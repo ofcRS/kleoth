@@ -70,6 +70,36 @@ import Testing
         #expect(!MeetingProblem.reason(for: URLError(.notConnectedToInternet), engine: .onDevice).contains("NSURLErrorDomain error"))
     }
 
+    /// Never a server's raw answer or the model's words: `status.json` holds nothing of the meeting.
+    @Test func aReasonHoldsNoAnswer() {
+        func openRouter(_ status: Int, _ body: String) -> any Error { OpenRouterError.httpError(status: status, bodySnippet: body) }
+        let refused = #"{"error":{"code":403,"message":"Your input was flagged","metadata":{"reasons":["x"],"flagged_input":"Wren said the lens is late"}}}"#
+        let cases: [(any Error, String)] = [
+            (openRouter(403, refused), "The AI answered HTTP 403. Your input was flagged."),
+            (openRouter(402, #"{"error":{"message":"Insufficient credits."}}"#), "The AI answered HTTP 402. Insufficient credits."),
+            (openRouter(400, #"{"error":"the lens is late"}"#), "The AI answered HTTP 400."),
+            (openRouter(403, String(refused.dropLast(12))), "The AI answered HTTP 403."),
+            (openRouter(502, "<html>Wren</html>"), "The AI answered HTTP 502."),
+            (openRouter(500, ""), "The AI answered HTTP 500."),
+            (SummarizerError.invalidJSON(snippet: "The lens is late"), "The model did not return a complete summary."),
+            (SummarizerError.invalidJSON(snippet: ""), "The model returned an empty answer."),
+            (ProviderError.backend(#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#),
+             "API Error: 529 Overloaded"),
+            (ProviderError.backend(#"API Error: 400 {"type":"error","input":"Wren"#), "API Error: 400"),
+            (ProviderError.backend(#"{"input":"Wren"}"#), "The AI answered with an error."),
+            (ProviderError.backend("The usage limit is reached."), "The usage limit is reached."),
+        ]
+        for (error, text) in cases {
+            #expect(MeetingProblem.reason(for: error) == text)
+            if let error = error as? ProviderError {
+                #expect(MeetingProblem.noSummaryAI(error, picked: true, asked: false).outcome() == .keep(.summary, text, nil))
+            }
+        }
+        #expect(throws: ProviderError.backend("Claude Code returned unreadable output.")) {
+            try ClaudeCodeClient.parse(Data("Wren said the lens is late".utf8))
+        }
+    }
+
     /// What reaches `status.json` keeps the hint about the key.
     @Test func theScrubberLeavesTheReasonsReadable() {
         for status in [401, 402, 429, 503] {
