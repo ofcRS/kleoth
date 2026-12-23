@@ -288,19 +288,28 @@ struct MeetingDetailView: View {
     /// Summarizes this meeting in place on the current summary provider.
     private var summarizeButton: some View {
         let availability = summarizeAvailability
+        // As drawn: the click sends to nobody the tooltip doesn't name.
+        let receiver = shownReceiver
         return Button("Summarize") {
-            Task { await controller.summarize(meeting) }
+            Task { await controller.summarize(meeting, receiver: receiver) }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(!availability.isEnabled)
         .help(availability.help)
+        // The AI named is the one Automatic comes to now, not at launch.
+        .task { await controller.refreshProviderStatus() }
     }
 
     private var condition: MeetingCondition { controller.condition(of: meeting) }
 
     /// The AI that would write a summary now.
     private var summaryAI: AIInUse { controller.aiInUse(.summary) }
+
+    /// Who the page says gets the transcript, for the click to check.
+    private var shownReceiver: SummaryReceiver {
+        SummaryReceiver(summaryAI, localServer: controller.settings.effectiveProviderSettings.localServerURL)
+    }
 
     /// A transcript without a summary, and nothing running or failed about it.
     private var hasNoSummary: Bool {
@@ -331,8 +340,8 @@ struct MeetingDetailView: View {
     /// meeting is busy, and when no provider resolves for summaries — the
     /// tooltip then gives the provider's reason instead of a click that can
     /// only fail. A `nil` status means detection hasn't finished yet: stay
-    /// enabled, since `summarize(_:)` resolves the provider itself and pins a
-    /// failure to resolve on this meeting's card.
+    /// enabled, since `summarize(_:)` resolves the provider itself and says on
+    /// this meeting's card who would get the transcript, or why nobody can.
     private var summarizeAvailability: (isEnabled: Bool, help: String) {
         let isBusy = controller.isProcessingMeeting(meeting.directory)
         switch controller.providerStatus?.summary {
@@ -341,7 +350,7 @@ struct MeetingDetailView: View {
         case let .success(selection)?:
             return (!isBusy, "Summarize with \(selection.provider.displayName)")
         case nil:
-            return (!isBusy, "Summarize")
+            return (!isBusy, "Summarize with your AI")
         }
     }
 
@@ -486,15 +495,15 @@ struct MeetingDetailView: View {
         let obstacle = obstacle(to: retry)
         let localServer = controller.settings.effectiveProviderSettings.localServerURL
         // As drawn: the click sends to nobody this line doesn't name.
-        let ai = summaryAI
+        let receiver = shownReceiver
         return HStack(spacing: KleothMetrics.spacingS) {
             Button("Try Again") {
-                Task { await controller.retry(retry, meeting, receiver: SummaryReceiver(ai, localServer: localServer)) }
+                Task { await controller.retry(retry, meeting, receiver: receiver) }
             }
             .controlSize(.small)
             .fixedSize()
             .disabled(obstacle != nil)
-            if let line = obstacle ?? retry.sends(summaryAI: ai, localServer: localServer) {
+            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
                 Text(line)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

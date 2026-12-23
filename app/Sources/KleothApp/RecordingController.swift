@@ -934,7 +934,7 @@ public final class RecordingController: ObservableObject {
     /// run owns the folder by then (it claimed it while the provider
     /// resolved): those are said in the popover only.
     ///
-    /// `receiver`: who the page named beside Try Again; another AI by now
+    /// `receiver`: who the page named beside the button; another AI by now
     /// gets nothing.
     public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
         let dir = meeting.directory
