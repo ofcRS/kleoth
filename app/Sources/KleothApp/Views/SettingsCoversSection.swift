@@ -7,7 +7,7 @@ import KleothCore
 /// opt-in — Off by default, because every engine spends money, plan quota or
 /// GPU memory — with a live status line per engine; once an engine is picked,
 /// the automatic toggle, the look and (for the HTTP engines) the image model.
-/// Plain rows and one caption per engine: no artwork in Settings, and no
+/// Plain rows and short captions: no artwork in Settings, and no
 /// prices, since money stays in Accounts → Usage.
 ///
 /// The four values live in `SettingsView` so `commitAll()` can flush an
@@ -75,7 +75,7 @@ struct SettingsCoversSection: View {
             ForEach(CoverEngine.allCases) { engine in
                 LabeledContent(engine.displayName) {
                     Text(statusText(engine))
-                        .foregroundStyle(isAvailable(engine) ? KleothPalette.successTint : .secondary)
+                        .foregroundStyle(isAvailable(engine) ? Color.primary : Color.secondary)
                         .multilineTextAlignment(.trailing)
                 }
             }
@@ -89,12 +89,15 @@ struct SettingsCoversSection: View {
                         controller.updateCoverAutomatic(newValue)
                     }
 
-                Picker("Look", selection: $coverStyle) {
+                Picker(selection: $coverStyle) {
                     Text("Random for each meeting").tag(CoverSettings.randomStyleValue)
                     Divider()
                     ForEach(CoverStyle.allCases) { style in
                         Text(style.displayName).tag(style.rawValue)
                     }
+                } label: {
+                    Text("Look")
+                    if coverStyle == CoverSettings.randomStyleValue { Text(SettingsText.randomLook) }
                 }
                 .onChange(of: coverStyle) { _, newValue in
                     guard newValue != stored.styleStorageValue else { return }
@@ -112,7 +115,7 @@ struct SettingsCoversSection: View {
         } header: {
             Text("Covers")
         } footer: {
-            captionFooter(caption)
+            captionFooter(captions)
         }
     }
 
@@ -134,37 +137,22 @@ struct SettingsCoversSection: View {
 
     // MARK: - Caption
 
-    /// Who reads what, and what the picked engine sees and spends, in words
-    /// (covers looks and rating design §5). A cloud engine's caption opens
-    /// with the names it now gets: the owner's call (design §11) was to tell
-    /// existing users, not to ask them again. Never a price: money appears
-    /// only in Accounts → Usage.
-    private var caption: String {
-        let what = "Your summary provider writes a scene from the meeting's title, summary and action items, the covers of the meetings around it, and your comments on covers."
-        let random = "Random skips the last two looks and favours the ones you rate well."
-        func names(_ engine: String) -> String {
-            "Product, project, customer and brand names from your meetings go to \(engine). Kleoth checks each scene for the names of the meeting's participants and takes out any it finds."
-        }
-        let only = "gets only that scene, and some looks write one of those names into the picture."
-        switch pickedEngine {
-        case nil:
-            return "Draws one picture per meeting that shows what it was about, across the top of the meeting page. Pick an engine to turn it on."
-        case .localServer?:
-            return "\(what) Your local server draws it on this Mac. \(random)"
-        case .codex?:
-            return "\(names("OpenAI through Codex")) \(what) Codex \(only) About a minute per cover; it uses your ChatGPT plan's limits. \(random)"
-        case .openRouter?:
-            return "\(names("OpenRouter")) \(what) OpenRouter \(only) Each cover is billed to your OpenRouter account (Accounts → Usage). \(random)"
-        }
+    /// Who reads what (covers looks and rating design §5) and what the picked
+    /// engine spends. Never a price: money appears only in Accounts → Usage.
+    private var captions: [String] {
+        guard let engine = pickedEngine else { return [SettingsText.coversOff] }
+        return [SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary)), SettingsText.coverEngine(engine)]
     }
 
-    /// The standard quiet footer caption used under each Settings section.
-    /// Duplicated from `SettingsView` on purpose, as the other section files
-    /// do: that one is `private` to its own type.
-    private func captionFooter(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.top, KleothMetrics.spacingXS)
+    /// The standard quiet footer caption used under each Settings section, one
+    /// text under the other. Duplicated from `SettingsView` on purpose, as the
+    /// other section files do: that one is `private` to its own type.
+    private func captionFooter(_ texts: [String]) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+            ForEach(texts, id: \.self) { Text($0) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.top, KleothMetrics.spacingXS)
     }
 }

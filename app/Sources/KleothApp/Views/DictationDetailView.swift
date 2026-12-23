@@ -275,7 +275,7 @@ struct DictationDetailView: View {
             if !isBusy, case .failed(let reason) = runNote, reason != entry.transcriptionError {
                 Text(reason)
                     .font(.callout)
-                    .foregroundStyle(KleothPalette.failureTint)
+                    .foregroundStyle(KleothPalette.failureText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let audio {

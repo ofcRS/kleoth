@@ -51,11 +51,11 @@ struct SettingsLiveCheckSection: View {
                     .onSubmit(commit)
                 Toggle(isOn: prepareBinding) {
                     Text("Prepare when the recording starts")
-                    Text("20 seconds into every meeting you record, Kleoth starts the meeting's T3 thread with its title, invite and your context file, and the agent reads the project's threads, notes, docs and code on its topic (no queries, logs or dashboards: those wait for a press), so the first answer comes as fast as the later ones. This makes one thread per recorded meeting, even when you never press. Only when a press could work: host, project, ElevenLabs key and shortcut set.")
+                    Text(SettingsText.prepareAtStart(contextFile: !live.settings.contextFile.isEmpty))
                 }
                 Toggle(isOn: backgroundBinding) {
                     Text("Transcribe in the background")
-                    Text("The meeting's audio goes to ElevenLabs Scribe in pieces of about 2½ minutes all through the meeting, not only when you press, so the agent gets the whole meeting and a press waits only for the last minutes. The text stays in memory until a press sends it. Only while a press could work: host, project, ElevenLabs key and shortcut set. Off: only a press sends audio. Switching it off stops it at once; switching it on applies from the next meeting.")
+                    Text(SettingsText.backgroundTranscription)
                 }
                 Picker(selection: windowBinding) {
                     ForEach(Self.windowChoices, id: \.self) { seconds in
@@ -64,7 +64,7 @@ struct SettingsLiveCheckSection: View {
                 } label: {
                     if live.settings.backgroundTranscription {
                         Text("Audio kept for a press to catch up")
-                        Text("A press transcribes whatever the background has not reached, as far back as Kleoth keeps the call in memory: this long, and never less than 5 minutes. Audio the background could not transcribe in that time is left out, and the agent is told.")
+                        Text(SettingsText.keptSound)
                     } else {
                         Text("A press transcribes the last")
                     }
@@ -76,9 +76,7 @@ struct SettingsLiveCheckSection: View {
                 }
                 KeyboardShortcuts.Recorder("Shortcut:", name: .liveCheck) { _ in live.shortcutsChanged() }
                 if live.shortcutCollides {
-                    Label("This is also the shortcut that starts and stops recording. Pick another: Check that stays off until you do.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KleothPalette.failureTint)
+                    KleothStatusLabel(SettingsText.shortcutTaken, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                         .font(.callout)
                 }
                 LabeledContent {
@@ -108,7 +106,7 @@ struct SettingsLiveCheckSection: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Check that asks your T3 Code agent over SSH: the machine it runs on and its project.")
+            Text(SettingsText.agentMachine)
         }
     }
 
@@ -118,12 +116,10 @@ struct SettingsLiveCheckSection: View {
         case .none:
             Text("Connection")
         case let .passed(message):
-            Label(message, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(KleothPalette.successTint)
+            KleothStatusLabel(message, systemImage: "checkmark.circle.fill", tone: .success)
                 .font(.callout)
         case let .failed(message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(KleothPalette.failureTint)
+            KleothStatusLabel(message, systemImage: "exclamationmark.triangle.fill", tone: .failure)
                 .font(.callout)
         }
     }

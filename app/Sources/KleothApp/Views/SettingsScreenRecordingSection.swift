@@ -42,14 +42,14 @@ struct SettingsScreenRecordingSection: View {
                     }
                 }
 
-            Button("Open Recordings Folder") {
+            Button("Open Screen Recordings Folder") {
                 screenRecording.openRecordingsFolder()
             }
             .help("Reveal ~/Kleoth/screen-recordings in Finder, creating it if this is the first time")
         } header: {
             Text("Screen Recording")
         } footer: {
-            captionFooter("Records the screen with system audio and your microphone into ~/Kleoth/screen-recordings. macOS may ask you to re-allow screen recording about once a month. A Bluetooth headset's playback quality drops while its microphone is open.")
+            captionFooter(SettingsText.screenRecording)
         }
     }
 
@@ -61,16 +61,19 @@ struct SettingsScreenRecordingSection: View {
     private var permissionRow: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             if screenRecording.permissionState == .granted {
-                Label("Screen Recording access granted", systemImage: "checkmark.circle.fill")
+                KleothStatusLabel("Screen Recording access granted", systemImage: "checkmark.circle.fill", tone: .success)
                     .font(.callout)
-                    .foregroundStyle(KleothPalette.successTint)
                     .labelStyle(.titleAndIcon)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: KleothMetrics.spacingS) {
-                    Text("Not granted — allow it, then quit and reopen Kleoth.")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Screen Recording access")
+                            .font(.callout)
+                        Text(SettingsText.screenRecordingNotAllowed)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: KleothMetrics.spacingM)
                     Button("Open System Settings") { openScreenRecordingSettings() }
                 }

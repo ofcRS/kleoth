@@ -66,7 +66,7 @@ struct SettingsAIProviderSection: View {
             ForEach(AIProvider.allCases) { provider in
                 LabeledContent(provider.displayName) {
                     Text(availabilityText(provider))
-                        .foregroundStyle(isAvailable(provider) ? KleothPalette.successTint : .secondary)
+                        .foregroundStyle(isAvailable(provider) ? Color.primary : Color.secondary)
                         .multilineTextAlignment(.trailing)
                 }
             }

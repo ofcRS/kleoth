@@ -400,7 +400,7 @@ struct SettingsView: View {
                 Button("Record Screen…") { screenRecording.start(from: .popover) }
             }
             LabeledContent("History") {
-                Button("Open Recordings") { openHistory(.recordings) }
+                Button("Open Screen Recordings") { openHistory(.recordings) }
             }
         }
     }
@@ -451,7 +451,7 @@ struct SettingsView: View {
         } header: {
             Text("Credentials")
         } footer: {
-            captionFooter("Stored in your macOS Keychain and never logged. ElevenLabs powers cloud transcription; OpenRouter is one of the AI providers above.")
+            captionFooter(SettingsText.keys)
         }
     }
 
@@ -469,20 +469,22 @@ struct SettingsView: View {
         } header: {
             Text("Output")
         } footer: {
-            captionFooter(outputFooterText)
+            if let tally = outputTally {
+                captionFooter(SettingsText.outputFolder, tally)
+            } else {
+                captionFooter(SettingsText.outputFolder)
+            }
         }
     }
 
-    /// The output footer, with a live "N meetings · X on disk" tally appended
-    /// once folder sizes have resolved (they're computed in the background, so
-    /// the plain caption shows until at least one size is known).
-    private var outputFooterText: String {
-        let base = "Each meeting is written to its own folder here — audio, transcript, summary, and metadata you own."
+    /// The output footer's live "N meetings · X on disk"; nil until at least
+    /// one folder size is known (they're computed in the background).
+    private var outputTally: String? {
         let meetings = controller.recentMeetings
         let bytes = meetings.compactMap(\.sizeBytes).reduce(0, +)
-        guard let size = MeetingFormat.fileSize(bytes) else { return base }
+        guard let size = MeetingFormat.fileSize(bytes) else { return nil }
         let count = meetings.count == 1 ? "1 meeting" : "\(meetings.count) meetings"
-        return "\(base) \(count) · \(size) on disk."
+        return "\(count) · \(size) on disk"
     }
 
     /// On-device transcription engine status: model name, ready/downloading/missing
@@ -513,10 +515,14 @@ struct SettingsView: View {
             }
             .padding(.vertical, KleothMetrics.spacingXS)
 
-            Picker("Language", selection: $transcriptionLanguage) {
+            Picker(selection: $transcriptionLanguage) {
                 ForEach(Self.transcriptionLanguages, id: \.code) { lang in
                     Text(lang.label).tag(lang.code)
                 }
+            } label: {
+                // The grouped form shows the second line as the row's caption.
+                Text("Language")
+                Text(SettingsText.language)
             }
             // Each picker writes only a value the controller doesn't hold
             // already: `loadFromController()` setting the field fires this too.
@@ -534,7 +540,7 @@ struct SettingsView: View {
         } header: {
             Text("On-device transcription")
         } footer: {
-            captionFooter("Kleoth transcribes locally on the Apple Neural Engine — free, private, offline, and multilingual. The model downloads once (~626 MB) and is cached on this Mac. Leave Language on Auto-detect, or pin one if detection ever guesses wrong. With automatic transcription off, finished recordings wait in the list as Untranscribed until you choose an engine.")
+            captionFooter(SettingsText.onDeviceModel)
         }
     }
 
@@ -598,17 +604,7 @@ struct SettingsView: View {
                 .disabled(isRefreshingModels)
             }
         } footer: {
-            captionFooter(summarizationFooterText)
-        }
-    }
-
-    /// Names the provider summaries resolve to, so the model control above it
-    /// never looks like OpenRouter's when another provider is in charge.
-    private var summarizationFooterText: String {
-        switch resolvedProvider(.summary) ?? .openRouter {
-        case .openRouter: "The models your OpenRouter account's data policy allows. Choose the provider in Accounts."
-        case .localServer: "Summaries run on your local server. Choose the provider in Accounts."
-        case let provider: "Summaries run on \(provider.displayName). Choose the provider in Accounts."
+            captionFooter(SettingsText.summaryModel(controller.aiInUse(.summary)))
         }
     }
 
@@ -619,7 +615,7 @@ struct SettingsView: View {
     private var usageSection: some View {
         Section {
             if !hasUsageKeys {
-                Text("Add an API key above to see your account usage here.")
+                Text(SettingsText.usageWithoutKey)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
@@ -651,9 +647,8 @@ struct SettingsView: View {
                     }
                 }
                 if let usageError {
-                    Label(usageError, systemImage: "exclamationmark.triangle")
+                    KleothStatusLabel(usageError, systemImage: "exclamationmark.triangle", tone: .pending)
                         .font(.caption)
-                        .foregroundStyle(KleothPalette.pendingTint)
                 }
             }
         } header: {
@@ -677,7 +672,7 @@ struct SettingsView: View {
                 .disabled(isLoadingUsage || !hasUsageKeys)
             }
         } footer: {
-            captionFooter("Account-wide numbers reported live by ElevenLabs and OpenRouter; the covers and Your prompt rows add up what OpenRouter reported for each cover or answer.")
+            if hasUsageKeys { captionFooter(SettingsText.usage) }
         }
     }
 
@@ -852,7 +847,7 @@ struct SettingsView: View {
         } header: {
             Text("Microphone")
         } footer: {
-            captionFooter("Used for meetings, dictation and screen recordings. Automatic follows the system input; a microphone that is not connected falls back to it.")
+            captionFooter(SettingsText.microphone)
         }
     }
 
@@ -865,8 +860,6 @@ struct SettingsView: View {
             }
         } header: {
             Text("Shortcuts")
-        } footer: {
-            captionFooter("Scripts and launchers can do the same with kleoth://toggle.")
         }
     }
 
@@ -929,7 +922,7 @@ struct SettingsView: View {
         } header: {
             Text("Updates")
         } footer: {
-            captionFooter("Kleoth checks once a day and asks before it installs anything. An update never interrupts a recording, a transcription or a dictation: it waits until they finish.")
+            captionFooter(SettingsText.updates)
         }
     }
 
@@ -951,12 +944,15 @@ struct SettingsView: View {
 
     // MARK: - Section helpers
 
-    /// The standard quiet footer caption used under each section.
-    private func captionFooter(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.top, KleothMetrics.spacingXS)
+    /// The standard quiet footer caption used under each section, one text
+    /// under the other.
+    private func captionFooter(_ texts: String...) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+            ForEach(texts, id: \.self) { Text($0) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.top, KleothMetrics.spacingXS)
     }
 
     /// Display label for a model slug — show the bare slug, but tag the default so
@@ -1188,4 +1184,17 @@ private struct SidebarMaterial: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+extension RecordingController {
+    /// The AI that gets what `task` sends, for the captions that name it. A
+    /// pick that can do the task always gets it (`ProviderResolver`), so it is
+    /// named at once, also while its state is still being looked up; without
+    /// one, what the lookup came to. `settings` publishes nothing itself, but
+    /// a pick that changes the name also changes `providerStatus`, which does.
+    func aiInUse(_ task: AIProvider.Task) -> AIInUse {
+        let pick = settings.effectiveProviderSettings.pick
+        if let pick, pick.supports(task) { return .named(pick) }
+        return AIInUse(task == .summary ? providerStatus?.summary : providerStatus?.dictation, pick: pick, for: task)
+    }
 }
