@@ -134,10 +134,9 @@ public enum SettingsText {
     public static func namesAndSpellings(_ ais: [AIInUse]) -> String {
         var names: [String] = []
         for name in ais.compactMap(\.name) where !names.contains(name) { names.append(name) }
-        let base = "One per line. The first \(Keyterms.maxTerms) go to ElevenLabs, which costs slightly more"
-        guard let last = names.last else { return base + "." }
-        guard names.count > 1 else { return base + ", and to \(last)." }
-        return base + ", " + names.dropLast().map { "to \($0)" }.joined(separator: ", ") + " and to \(last)."
+        let base = "One per line. The first \(Keyterms.maxTerms) go to ElevenLabs (costs slightly more)"
+        guard let last = names.popLast() else { return base + "." }
+        return ([base] + names).joined(separator: ", ") + " and \(last)."
     }
 
     /// Everything `LiveCheckPrompt.preparation` puts in the message.
@@ -176,8 +175,9 @@ public enum SettingsText {
         return "Also sends your profile, your notes about the people, when you met them, event notes and up to three earlier meetings to \(to)."
     }
 
+    /// None: no summary is written either, and that is what starts the prompt.
     public static func prompt(summaryAI: AIInUse) -> String {
-        guard let name = summaryAI.name else { return noAISetUp }
+        guard let name = summaryAI.name else { return "No AI is set up, so it won't run until you choose one in AI and Keys." }
         return "Sends the summary and transcript to \(name) with your prompt."
     }
 

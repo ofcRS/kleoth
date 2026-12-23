@@ -178,6 +178,18 @@ import Testing
         }
     }
 
+    @Test func theSpellingsLineReadsAsAList() {
+        let line = "One per line. The first 100 go to ElevenLabs (costs slightly more)"
+        #expect(SettingsText.namesAndSpellings([.notSetUp]) == line + ".")
+        #expect(SettingsText.namesAndSpellings([.named(.codex)]) == line + " and Codex.")
+        #expect(SettingsText.namesAndSpellings([.named(.codex), .named(.claudeCode)]) == line + ", Codex and Claude Code.")
+    }
+
+    /// Without an AI there is no summary, and only a written summary starts the prompt.
+    @Test func aPromptWithoutAnAISaysItWaits() {
+        #expect(SettingsText.prompt(summaryAI: .notSetUp) == "No AI is set up, so it won't run until you choose one in AI and Keys.")
+    }
+
     @Test func theSameReceiverIsNamedOnce() {
         let codex = AIInUse.named(.codex)
         for text in [SettingsText.namesAndSpellings([codex, codex]), SettingsText.covers(engine: .codex, summaryAI: codex)] {
