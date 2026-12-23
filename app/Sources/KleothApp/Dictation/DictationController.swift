@@ -334,6 +334,8 @@ final class DictationController: ObservableObject {
     func setEnabled(_ on: Bool) {
         guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationEnabled) else { return }
         isEnabled = on
+        // A demo launch shows the switch: no hotkey, no permission prompt.
+        guard !DemoMode.isOn else { return }
         if on {
             ensureEventLoop()
             if !AccessibilityPermission.isTrusted {

@@ -58,6 +58,7 @@ extension DemoDirector {
             ("webhook", AnyView(WebhookSheet(turningOn: true))), ("command", AnyView(CommandSheet(turningOn: true))),
             ("prompt", AnyView(PromptSheet(turningOn: true))), ("key", AnyView(ElevenLabsKeySheet(turnOn: { _ in }))),
             ("spellings", AnyView(SpellingsSheet(text: .constant(""), readers: []))),
+            ("personal context", AnyView(PersonalContextPreviewSheet(block: nil))),
         ]
 
         // Every way a sheet can end, this many milliseconds after the click:
@@ -134,6 +135,17 @@ extension DemoDirector {
         }
         show(false)
         openPage(.automations)
+
+        // A preview asked for right before the window closes stays away.
+        for closes in [false, true] {
+            let window = openWindow()
+            await pause(50)
+            SettingsPersonalContextRows.showPreview(outputDir: DemoMode.outputDir)
+            if closes { window.close() }
+            if await wait(for: { routing.sheetIsOpen }) == closes { failed(closes ? "the preview waits for the next opening" : "no preview") }
+            routing.sheet = nil
+            await expectClosed(window, "the preview")
+        }
 
         // The buttons: Esc is Cancel, Return is Save or Turn On.
         let stored = WebhookDraft(AfterMeetingSettings(webhookURL: "https://hooks.example.test/a", webhookSecret: "invented"))

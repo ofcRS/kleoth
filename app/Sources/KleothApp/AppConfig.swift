@@ -24,7 +24,8 @@ enum AppConfig {
         guard Keychain.isAvailable else {
             return base.withholdingStoredOptIns(outputDir: lastSeenOutputDir)
         }
-        return mergeSettingsFromKeychain(base)
+        let merged = mergeSettingsFromKeychain(base)
+        return DemoMode.isOn ? demoLimits(merged) : merged
     }
 
     /// config.json's settings; the defaults on a demo launch, which never opens the file.
@@ -228,20 +229,30 @@ enum AppConfig {
         // Chains `ModelCatalog.migrating` and the retired polish defaults
         // (`DictationDefaults.retiredPolishModels`).
         merged.dictationModel = DictationDefaults.migratingPolishModel(merged.dictationModel)
-        // Demo mode: every folder is the demo folder and nothing starts on its
-        // own. Covers stay Off, so no cover is ever drawn;
-        // `CoverController.showsCovers` still shows the pictures the folder holds.
-        if DemoMode.isOn {
-            merged.outputDir = DemoMode.outputDir
-            merged.dictationEnabled = false
-            merged.autoTranscribe = false
-            merged.coverSettings = CoverSettings()
-            merged.meetingDetection = false      // no controller runs on a demo launch anyway
-            merged.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
-            merged.personalContext = false           // no summary runs on a demo launch either
-            merged.afterMeeting = AfterMeetingSettings()   // no action runs or asks for access
-        }
         return merged
+    }
+
+    /// Demo mode: every folder is the demo folder and nothing starts on its
+    /// own. Covers stay Off, so no cover is ever drawn;
+    /// `CoverController.showsCovers` still shows the pictures the folder holds.
+    private static func demoLimits(_ settings: KleothCore.Settings) -> KleothCore.Settings {
+        var limited = settings
+        limited.outputDir = DemoMode.outputDir
+        limited.dictationEnabled = false
+        limited.autoTranscribe = false
+        limited.coverSettings = CoverSettings()
+        limited.meetingDetection = false      // no controller runs on a demo launch anyway
+        limited.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
+        limited.personalContext = false           // no summary runs on a demo launch either
+        limited.afterMeeting = AfterMeetingSettings()   // no action runs or asks for access
+        return limited
+    }
+
+    /// What a normal launch would make of the values stored now, for the
+    /// `settings` script's check of them. Nothing that runs gets these.
+    static var demoStored: (settings: KleothCore.Settings, credentials: Credentials)? {
+        guard DemoMode.isOn else { return nil }
+        return (mergeSettingsFromKeychain(fileSettings()), mergeCredentialsFromKeychain(Credentials()))
     }
 
     // MARK: - Personal context

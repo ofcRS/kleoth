@@ -39,6 +39,7 @@ extension DemoDirector {
                 .environmentObject(live).environmentObject(after))
         }
         await checkPages(show: show, inApp: whole)
+        await checkSavedValues(show: show, inApp: whole)
         await checkSheets(show: { show($0 ? .on(folder: DemoMode.outputDir) : .off(folder: DemoMode.outputDir)) }, inApp: whole)
 
         for (appearance, look) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
@@ -158,12 +159,36 @@ extension DemoDirector {
 // MARK: - What pages say
 
 extension DemoDirector {
+    /// `text` as Vision reads it: a capital I and a small l look the same to it.
+    static func asRead(_ text: String) -> String { text.replacing("’", with: "'").replacing("I", with: "l") }
+
+    /// The lines of text drawn in `view`, with their places.
+    static func words(in view: NSView) -> [(text: String, box: CGRect)] {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let image = rep.cgImage else { return [] }
+        // In parts that overlap: a tall picture is read badly.
+        let (width, height, part) = (CGFloat(image.width), CGFloat(image.height), CGFloat(image.width))
+        return stride(from: 0, to: height, by: part * 0.9).flatMap { top -> [(text: String, box: CGRect)] in
+            let area = CGRect(x: 0, y: top, width: width, height: min(part, height - top))
+            guard let piece = image.cropping(to: area) else { return [] }
+            let request = VNRecognizeTextRequest()
+            request.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: piece).perform([request])
+            return (request.results ?? []).compactMap { found in
+                var box = found.boundingBox
+                box.origin.y = (height - area.maxY + box.minY * area.height) / height
+                box.size.height *= area.height / height
+                return found.topCandidates(1).first.map { (asRead($0.string), box) }
+            }
+        }
+    }
+
     /// What a page must and must never say in a state, read off its picture:
     /// a wrong word fails the script instead of waiting for someone to see it.
     private func checkPages(show: (SettingsState) -> Void, inApp: (SettingsView) -> AnyView) async {
         let folder = DemoMode.outputDir
-        /// A capital I and a small l look the same to Vision.
-        func read(_ text: String) -> String { text.replacing("’", with: "'").replacing("I", with: "l") }
+        func read(_ text: String) -> String { Self.asRead(text) }
         func lines(_ page: SettingsPage, _ state: SettingsState) async -> [(text: String, box: CGRect)] {
             show(state)
             UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.storageKey)
@@ -176,15 +201,7 @@ extension DemoDirector {
             window.contentView = host
             host.layoutSubtreeIfNeeded()
             try? await Task.sleep(for: .milliseconds(800))
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return [] }
-            host.cacheDisplay(in: host.bounds, to: rep)
-            guard let image = rep.cgImage else { return [] }
-            let request = VNRecognizeTextRequest()
-            request.usesLanguageCorrection = false
-            try? VNImageRequestHandler(cgImage: image).perform([request])
-            return (request.results ?? []).compactMap { found in
-                found.topCandidates(1).first.map { (read($0.string), found.boundingBox) }
-            }
+            return Self.words(in: host)
         }
         /// `shown` stands in the row titled `row`, or anywhere on the page; `hidden` doesn't.
         func expect(_ page: SettingsPage, _ state: SettingsState, _ rows: [(row: String?, shown: [String], hidden: [String])]) async {
@@ -222,7 +239,7 @@ extension DemoDirector {
 }
 
 /// Everything Settings shows, in one state.
-private struct SettingsState {
+struct SettingsState {
     var name: String
     var settings: KleothCore.Settings
     var credentials = Credentials()
@@ -307,6 +324,15 @@ private struct SettingsState {
         return state
     }
 
+    /// Everything on, written by OpenRouter.
+    static func openRouter(folder: URL) -> SettingsState {
+        var state = on(folder: folder)
+        state.settings.providerSettings.pick = .openRouter
+        let selection = ProviderFactory.Selection(provider: .openRouter, model: ModelCatalog.defaultModel, fellThroughFrom: nil)
+        state.status = status(summary: .success(selection), dictation: .success(selection), [.openRouter: .available(detail: "API key set")])
+        return state
+    }
+
     /// Every switch on without its value: no key, signed out, everything refused.
     static func lacking(folder: URL) -> SettingsState {
         var settings = switchedOn(folder: folder)
@@ -385,7 +411,7 @@ private struct SettingsState {
                                                webhookEnabled: true, promptEnabled: true, agentEnabled: true))
     }
 
-    private static func status(
+    static func status(
         summary: Result<ProviderFactory.Selection, ProviderError>, dictation: Result<ProviderFactory.Selection, ProviderError>,
         _ known: ProviderSnapshot = [:]
     ) -> ProviderStatus {
