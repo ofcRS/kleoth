@@ -143,8 +143,27 @@ import Testing
         #expect(goes(.notSetUp, .localServer))
 
         // Kept with the meeting. True as well when the page still said "your AI" and nothing changed.
-        guard case .keep(let step, let message, nil) = MeetingProblem.receiverChanged(.localServer).outcome() else { Issue.record("not kept"); return }
-        #expect(step == .summary && message == "Not sent yet: the transcript would go to your local server. Try Again sends it.")
+        let problem = MeetingProblem.receiverChanged(.localServer), text = "The transcript would go to your local server. Try Again sends it."
+        #expect(problem.outcome() == .notSent(text))
+        #expect(problem.outcome(busy: true) == .statusLine("Summary not sent: " + text))
+    }
+
+    /// Nothing went wrong, so nothing calls it failed.
+    @Test func aSummaryThatWasNotSentHasNotFailed() {
+        let status = MeetingStatus(failure: MeetingFailure(step: .summary, message: "Why.", at: Date(), notSent: true))
+        let without = MeetingCondition(MeetingFacts(hasTranscript: true, hasSummary: false, status: status))
+        #expect(without.state == .notSent && !without.state.isWorking)
+        #expect(without.rowText == "Summary not sent" && without.spoken == "Summary not sent")
+        #expect(without.notes == [MeetingNote(kind: .notSent, title: "Summary not sent", detail: "Why.", retry: .summarize)])
+        // Over the summary there was, which is out of date.
+        var old = status
+        old.outdatedSummary = true
+        let with = MeetingCondition(MeetingFacts(hasTranscript: true, hasSummary: true, status: old))
+        #expect(with.state == .ready && with.rowText == "Summary not sent")
+        #expect(with.notes.map(\.kind) == [.notSent, .outdatedSummary])
+        #expect(with.spoken == "Summary not sent. Summary out of date")
+        // Dismissed.
+        #expect(MeetingCondition(MeetingFacts(hasTranscript: true, hasSummary: false, status: status, hidesFailure: true)).state == .noSummary)
     }
 
     /// Said in place of the receiver, on a Try Again that is off.

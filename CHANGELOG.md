@@ -8,6 +8,7 @@
 - Failed transcriptions and summaries have Try Again, with a line saying what is sent and to whom.
 - A meeting recorded without your microphone keeps saying so.
 - A summary from an earlier transcript is marked, and after-meeting actions wait for a new one.
+- If your AI changed since the page named it, nothing is sent until you click again.
 
 ### Changed
 

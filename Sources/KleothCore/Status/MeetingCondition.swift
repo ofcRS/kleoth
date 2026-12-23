@@ -64,7 +64,7 @@ public enum MeetingWork: Sendable, Equatable { case saving, waiting, transcribin
 /// The one state of a meeting (redesign §5.2), the same in the list, the page,
 /// the popover and VoiceOver.
 public enum MeetingState: Sendable, Equatable {
-    case recording, saving, waiting, transcribing, summarizing, failed(String), notTranscribed, noSummary, ready
+    case recording, saving, waiting, transcribing, summarizing, failed(String), notSent, notTranscribed, noSummary, ready
 
     /// Nil for ready.
     public var words: String? {
@@ -75,6 +75,7 @@ public enum MeetingState: Sendable, Equatable {
         case .transcribing: return "Transcribing…"
         case .summarizing: return "Writing the summary…"
         case .failed(let reason): return reason
+        case .notSent: return MeetingFailure.notSentTitle
         case .notTranscribed: return "Not transcribed"
         case .noSummary: return "No summary"
         case .ready: return nil
@@ -84,14 +85,14 @@ public enum MeetingState: Sendable, Equatable {
     public var isWorking: Bool {
         switch self {
         case .saving, .waiting, .transcribing, .summarizing: return true
-        case .recording, .failed, .notTranscribed, .noSummary, .ready: return false
+        case .recording, .failed, .notSent, .notTranscribed, .noSummary, .ready: return false
         }
     }
 }
 
 /// Something to say about a meeting beside its state.
 public struct MeetingNote: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable { case message, failure, outdatedSummary, missingMicrophone, damagedLane }
+    public enum Kind: String, Sendable { case message, failure, notSent, outdatedSummary, missingMicrophone, damagedLane }
     public var kind: Kind
     /// For a row, and the card's first line.
     public var title: String
@@ -165,7 +166,11 @@ public struct MeetingCondition: Sendable, Equatable {
             // A failed summary says nothing about a transcript that isn't there.
             if let failure, failure.step != .summary { state = .failed(failure.message) } else { state = .notTranscribed }
         } else if !facts.hasSummary {
-            if let failure, failure.step == .summary { state = .failed(failure.message) } else { state = .noSummary }
+            if let failure, failure.step == .summary {
+                state = failure.wasHeldBack ? .notSent : .failed(failure.message)
+            } else {
+                state = .noSummary
+            }
         } else {
             state = .ready
         }
@@ -175,7 +180,7 @@ public struct MeetingCondition: Sendable, Equatable {
             notes.append(MeetingNote(kind: .message, title: message))
         }
         if let failure {
-            notes.append(MeetingNote(kind: .failure, title: failure.step.title, detail: failure.message,
+            notes.append(MeetingNote(kind: failure.wasHeldBack ? .notSent : .failure, title: failure.title, detail: failure.message,
                                      retry: Self.retry(failure, hasTranscript: facts.hasTranscript)))
         }
         if !isBusy, facts.hasTranscript, facts.hasSummary, facts.status.outdatedSummary, !facts.hidesOutdatedSummary {
@@ -205,7 +210,8 @@ public struct MeetingCondition: Sendable, Equatable {
 
     /// The state and every note, for VoiceOver.
     public var spoken: String? {
-        let parts = ([state.words] + notes.map(\.title)).compactMap { $0 }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
+        // "Summary not sent" is both the state and its note.
+        let parts = ([state.words] + notes.map(\.title).filter { $0 != state.words }).compactMap { $0 }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ". ")
     }
 }

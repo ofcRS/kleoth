@@ -244,7 +244,7 @@ struct OnboardingView: View {
         permissionRow(
             symbol: "calendar",
             title: "Calendar (optional)",
-            caption: "Names each meeting from its event and lists today's next calls in the menu."
+            caption: SettingsText.welcomeCalendar(summaryAI: controller.aiInUse(.summary))
         ) {
             if controller.calendarAuthorized {
                 grantedCheck

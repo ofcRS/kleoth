@@ -66,7 +66,7 @@ function transcript(turns: Turn[], seconds: number, language: string) {
   return { language_code: language, audio_duration_secs: seconds, transcription_id: "pages-fixture", text: turns.map((t) => t[1]).join(" "), words };
 }
 
-type Failure = { step: "transcription" | "summary"; message: string; engine?: "cloud" | "on_device" };
+type Failure = { step: "transcription" | "summary"; message: string; engine?: "cloud" | "on_device"; not_sent?: true };
 type Meeting = {
   day: number;
   title: string;
@@ -138,7 +138,7 @@ const longTasks = [
 
 const meetings: Meeting[] = [
   { day: 3, title: "Rope and buoys", ...complete, summary: relaunchSummary("Rope and buoys"), outdatedSummary: true },
-  { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", message: "Not sent yet: the transcript would go to Codex. Try Again sends it." } },
+  { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", not_sent: true, message: "The transcript would go to Codex. Try Again sends it." } },
   { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: true },
   { day: 6, title: "Harbour office call", ...complete, summary: relaunchSummary("Harbour office call") },
   {

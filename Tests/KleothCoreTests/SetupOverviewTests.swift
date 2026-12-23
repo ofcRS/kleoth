@@ -46,7 +46,7 @@ import Testing
             connectedApps: [.claudeCode, .cursor]))
         #expect(try row(rows, .cloudTranscription).state == .ready)
         let summaries = try row(rows, .summaries)
-        #expect(summaries.state == .needs(ProviderError.noProvider.localizedDescription))
+        #expect(summaries.state == .needs("No AI is set up."))
         #expect(try row(rows, .afterMeeting(.notes)).state == .needs("Needs a folder"))
         #expect(try row(rows, .afterMeeting(.webhook)).state == .ready)
         #expect(try row(rows, .liveCheck).state == .needs("Needs a T3 project"))

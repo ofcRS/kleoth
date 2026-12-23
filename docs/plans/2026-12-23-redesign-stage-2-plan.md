@@ -1338,13 +1338,14 @@ Everything that differs from the approved spec, and nothing else. The builder ke
 | Welcome, model step: one line naming the AI tools found | "The transcript goes to *summary AI* for the summary. Dictation cleanup has no AI yet: see Settings → Accounts." With both: also "your dictated words and the text around the cursor to *dictation AI* for cleanup". | The tools found are not the ones used, and Codex writes summaries only. |
 | Try Again | beside it, what is sent and to whom: "Sends the sound to ElevenLabs again. The transcript goes to *summary AI*." Nothing when nothing leaves the Mac. | A click can send the sound a second time. |
 | Try Again | off, with the reason beside it, where it could only fail: no key, no AI, not signed in | A click would only bring the same failure back. |
-| Try Again and Summarize when the AI is another one than the page named | nothing is sent: "Not sent yet: the transcript would go to *AI*. Try Again sends it." | On Automatic the AI can change between the look and the click. |
+| Try Again and Summarize when the AI is another one than the page named | nothing is sent: "Summary not sent", under it "The transcript would go to *AI*. Try Again sends it." Orange, not a failure, in the list and the popover too. | On Automatic the AI can change between the look and the click. |
 | no text | "Summary out of date. It is from the earlier transcript." with Try Again and ✕. After-meeting actions wait: "Waits for a new summary". | A new transcript is saved before its summary, so the old one can be left beside it. |
 | Model rows for summaries and dictation: OpenRouter's list | the chosen AI's own model, or its state ("Not signed in", "None") | The list was shown while another AI was in use. |
 | Lengths: "70m 00s" | "1h 10m" from an hour on | Nobody counts seconds in an hour. |
 | "No summary" and Summarize beside a failed or running summary | only when nothing runs and no card says it | It was said twice. |
 | A task without an owner: a badge "unassigned" | no badge | It names nobody. |
-| Accounts: "No AI provider available — open Settings → Accounts." | "No AI is set up." | It pointed to its own page. |
+| Accounts and Overview: "No AI provider available — open Settings → Accounts." | "No AI is set up." | It pointed to its own page, and Overview has the button. |
+| Welcome, Calendar: "Names each meeting from its event and lists today's next calls in the menu." | the same, then the calendar card's "The title and people's names go to *summary AI* for each summary." | It didn't say that both leave the Mac. |
 | First Cloud upload: "42%" in words | the same bar as for a later one | The same work looked different. |
 
 **Moved to stage 3** with the popover they need: the ten longest texts, "Use the text around the cursor", "Clean-up on this

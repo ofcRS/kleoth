@@ -158,10 +158,19 @@ public enum SettingsText {
     }
 
     public static func calendarCard(summaryAI: AIInUse) -> String {
+        "Names meetings from your calendar. " + eventGoes(to: summaryAI)
+    }
+
+    /// The welcome window's calendar row.
+    public static func welcomeCalendar(summaryAI: AIInUse) -> String {
+        "Names each meeting from its event and lists today's next calls in the menu. " + eventGoes(to: summaryAI)
+    }
+
+    private static func eventGoes(to summaryAI: AIInUse) -> String {
         guard let name = summaryAI.name else {
-            return "Names meetings from your calendar. With an AI set up, the title and people's names go to it for each summary."
+            return "With an AI set up, the title and people's names go to it for each summary."
         }
-        return "Names meetings from your calendar. The title and people's names go to \(name) for each summary."
+        return "The title and people's names go to \(name) for each summary."
     }
 
     /// The welcome window: who gets a summary's transcript and a dictation's
@@ -218,7 +227,7 @@ public enum SettingsText {
     public static let noAISetUp = "No AI is set up."
     /// `ai`: the one found at the click, which the page had not named.
     public static func receiverChanged(_ ai: AIInUse) -> String {
-        "Not sent yet: the transcript would go to \(ai.name ?? "your AI"). Try Again sends it."
+        "The transcript would go to \(ai.name ?? "your AI"). Try Again sends it."
     }
     public static let waiting = "Waiting for its turn."
     public static let cloudKeyMissing = "Add an ElevenLabs key in Settings first."

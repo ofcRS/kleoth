@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1535 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1536 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -163,7 +163,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
 - `status.json` in a meeting folder (none = nothing to say): `version` 1; `failure` {`step` summary/transcription/audio,
-  `message` ≤ 300 characters, one scrubbed line, `engine` cloud/on_device, `at`, `dismissed_at`}, one per meeting, the newest;
+  `message` ≤ 300 characters, one scrubbed line, `engine` cloud/on_device, `at`, `dismissed_at`, `not_sent` = held back because the AI changed, never called failed}, one per meeting, the newest;
   `missing_lanes` (only `"mic"`); `outdated_summary` (the summary is from an earlier transcript). Only the app records a
   failure or the microphone, never in demo mode; `MeetingStore.save` (CLI too) clears a failure whose file is new
   (`summaryIsNew: false` for a rewrite) and sets or clears the flag; a version put away keeps its flag and failed summary in
@@ -904,7 +904,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (§11.2): a list named after a product is a list (any service word), lettering never becomes "someone". Verified: core
   1455, red first, 17 more mutations all red, all three probe files (but the one), the owner's 225 attendee entries
   read as before. Not yet: the cached rating row by eye.
-- Unreleased (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1535 / CLI 24 /
+- Unreleased (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1536 / CLI 24 /
   capture 123, both builds, the release smoke test, every state and Settings page as pictures. Not yet: a real failure after
   a restart, clicks on Try Again/✕/Remove, a failed start by shortcut, VoiceOver, the open panels.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`

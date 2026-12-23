@@ -231,12 +231,12 @@ import Testing
         try store.activateVariant(TranscriptTier.local, in: dir)
         #expect(status.load(in: dir) == MeetingStatus() && exists("summary.json"))
         // Its own failure of a later try, on top of its summary.
-        try status.recordFailure(.summary, message: "Busy", at: at, in: dir)
+        try status.recordFailure(.summary, message: "Busy", notSent: true, at: at, in: dir)
 
         try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
         #expect(status.load(in: dir) == failed && !exists("summary.json"))
         try store.activateVariant(TranscriptTier.local, in: dir)
-        #expect(status.load(in: dir).failure?.message == "Busy")
+        #expect(status.load(in: dir).failure?.message == "Busy" && status.load(in: dir).failure?.notSent == true)
         // What failed for the whole meeting stays, whichever version is shown.
         try status.recordFailure(.transcription, message: "Offline", at: Date(), in: dir)
         try store.activateVariant(TranscriptTier.sotaScribe, in: dir)

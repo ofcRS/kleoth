@@ -102,7 +102,8 @@ public enum SetupOverview {
             row.state = .ready
             row.detail = "With \(name)"
         case .failure(let error)?:
-            row.state = .needs(error.localizedDescription)
+            // Its button goes there, so without the way to it.
+            row.state = .needs(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)
         case nil:
             row.detail = "Looking for an AI provider…"
         }

@@ -31,14 +31,24 @@ public struct MeetingFailure: Codable, Sendable, Equatable {
     /// Whole seconds on disk.
     public var at: Date
     public var dismissedAt: Date?
+    /// The step was held back, nothing went wrong: `MeetingProblem.receiverChanged`.
+    /// Only true is stored.
+    public var notSent: Bool?
 
-    public init(step: MeetingFailureStep, message: String, engine: MeetingEngine? = nil, at: Date, dismissedAt: Date? = nil) {
+    public init(step: MeetingFailureStep, message: String, engine: MeetingEngine? = nil, at: Date, dismissedAt: Date? = nil,
+                notSent: Bool? = nil) {
         self.step = step
         self.message = message
         self.engine = engine
         self.at = at
         self.dismissedAt = dismissedAt
+        self.notSent = notSent
     }
+
+    public static let notSentTitle = "Summary not sent"
+
+    var wasHeldBack: Bool { step == .summary && notSent == true }
+    var title: String { wasHeldBack ? Self.notSentTitle : step.title }
 }
 
 /// A meeting's `status.json`, decoded.
@@ -87,9 +97,10 @@ public struct MeetingStatusStore: Sendable {
 
     /// Replaces the failure there was.
     public func recordFailure(_ step: MeetingFailureStep, message: String, engine: MeetingEngine? = nil,
-                              at: Date, in dir: URL) throws {
+                              notSent: Bool = false, at: Date, in dir: URL) throws {
         let message = AfterMeetingText.scrubbedLastLine(of: message, limit: Self.messageLimit) ?? "No reason given."
-        let failure = try Self.encoded(MeetingFailure(step: step, message: message, engine: engine, at: at))
+        let failure = try Self.encoded(MeetingFailure(step: step, message: message, engine: engine, at: at,
+                                                      notSent: notSent ? true : nil))
         try change(in: dir) { $0["failure"] = failure }
     }
 

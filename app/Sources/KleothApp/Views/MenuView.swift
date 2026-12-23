@@ -789,10 +789,10 @@ struct RecentMeetingRow: View {
         .onHover { isHovering = $0 }
     }
 
-    /// Orange for sound still to transcribe, red for a failure, else the accent.
+    /// Orange for sound still to transcribe or a summary not sent, red for a failure, else the accent.
     private var dot: Color {
         switch condition.state {
-        case .notTranscribed: KleothPalette.pendingTint
+        case .notTranscribed, .notSent: KleothPalette.pendingTint
         case .failed: KleothPalette.failureTint
         default: .accentColor
         }

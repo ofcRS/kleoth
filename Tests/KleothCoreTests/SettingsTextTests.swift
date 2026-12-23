@@ -98,6 +98,7 @@ import Testing
             rows.append((SettingsText.summaryModel(ai), one))
             rows.append((SettingsText.coverRating(summaryAI: ai), one))
             rows.append((SettingsText.calendarCard(summaryAI: ai), one))
+            rows.append((SettingsText.welcomeCalendar(summaryAI: ai), one))
             for engine in CoverEngine.allCases {
                 rows.append((SettingsText.covers(engine: engine, summaryAI: ai),
                              ai == .notSetUp ? [] : one.union([receiver(engine)])))

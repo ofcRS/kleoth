@@ -2106,7 +2106,7 @@ public final class RecordingController: ObservableObject {
         switch note.kind {
         case .message:
             meetingErrors.removeValue(forKey: key)
-        case .failure:
+        case .failure, .notSent:
             if DemoMode.isOn || (try? statusStore.dismissFailure(at: Date(), in: dir)) == nil {
                 hiddenFailures.insert(key)
             } else {
@@ -2172,19 +2172,14 @@ public final class RecordingController: ObservableObject {
     private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) {
         switch problem.outcome(busy: busy) {
         case .keep(let step, let message, let engine):
-            let line = "\(step.title): \(message)"
-            statusMessage = line
             log.error("\(dir?.lastPathComponent ?? "an import", privacy: .public): \(step.rawValue, privacy: .public) failed")
-            guard let dir else { return }
-            let key = dir.standardizedFileURL.path
-            hiddenFailures.remove(key)
-            meetingErrors.removeValue(forKey: key)
-            do {
-                guard !DemoMode.isOn else { throw CocoaError(.fileWriteNoPermission) }
-                try statusStore.recordFailure(step, message: message, engine: engine, at: Date(), in: dir)
-                refreshStatus(dir)
-            } catch {
-                meetingErrors[key] = line
+            keep("\(step.title): \(message)", in: dir) {
+                try statusStore.recordFailure(step, message: message, engine: engine, at: Date(), in: $0)
+            }
+        case .notSent(let message):
+            log.notice("\(dir?.lastPathComponent ?? "an import", privacy: .public): summary not sent, the AI is another one")
+            keep("\(MeetingFailure.notSentTitle): \(message)", in: dir) {
+                try statusStore.recordFailure(.summary, message: message, notSent: true, at: Date(), in: $0)
             }
         case .thisLaunch(let message):
             statusMessage = message
@@ -2193,6 +2188,23 @@ public final class RecordingController: ObservableObject {
             statusMessage = message
         case .nothing:
             break
+        }
+    }
+
+    /// `line` in the popover, and on the meeting through `write`; in memory
+    /// when `status.json` can't take it.
+    private func keep(_ line: String, in dir: URL?, write: (URL) throws -> Void) {
+        statusMessage = line
+        guard let dir else { return }
+        let key = dir.standardizedFileURL.path
+        hiddenFailures.remove(key)
+        meetingErrors.removeValue(forKey: key)
+        do {
+            guard !DemoMode.isOn else { throw CocoaError(.fileWriteNoPermission) }
+            try write(dir)
+            refreshStatus(dir)
+        } catch {
+            meetingErrors[key] = line
         }
     }
 

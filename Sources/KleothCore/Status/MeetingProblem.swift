@@ -17,6 +17,8 @@ public enum MeetingProblem: Sendable, Equatable {
     public enum Outcome: Sendable, Equatable {
         /// `status.json`.
         case keep(MeetingFailureStep, String, MeetingEngine?)
+        /// `status.json` too, but not as a failure: the summary was held back.
+        case notSent(String)
         /// On the meeting, in memory.
         case thisLaunch(String)
         case statusLine(String)
@@ -29,6 +31,7 @@ public enum MeetingProblem: Sendable, Equatable {
         guard busy else { return outcome }
         switch outcome {
         case .keep(let step, let message, _): return .statusLine("\(step.title): \(message)")
+        case .notSent(let message): return .statusLine("\(MeetingFailure.notSentTitle): \(message)")
         case .thisLaunch(let message): return .statusLine(message)
         case .statusLine, .nothing: return outcome
         }
@@ -44,7 +47,7 @@ public enum MeetingProblem: Sendable, Equatable {
         case .noSummaryAI(let error, let picked, let asked):
             return picked || asked ? .keep(.summary, AfterMeetingText.line(Self.reason(for: error)), nil) : .nothing
         case .receiverChanged(let found):
-            return .keep(.summary, SettingsText.receiverChanged(.named(found)), nil)
+            return .notSent(SettingsText.receiverChanged(.named(found)))
         case .transcriptionFailed(let reason, let engine):
             return .keep(.transcription, AfterMeetingText.line(reason), engine)
         case .transcriptNotPutAway(let reason, let engine):

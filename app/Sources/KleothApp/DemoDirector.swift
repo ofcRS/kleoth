@@ -609,6 +609,7 @@ final class DemoDirector {
             recording.showInDemo(providerStatus: noAI)
             UserDefaults.standard.set(SettingsPage.overview.rawValue, forKey: SettingsPage.storageKey)
             await draw(SettingsView(), 780, 560, "Settings, Overview, no AI", wait: 1)
+            await draw(OnboardingView(startingAt: .permissions), 560, 600, "welcome, permissions, no AI", wait: 1.4)
             recording.showInDemo(providerStatus: codex)
             await draw(PromptTurnOnSheet { _, _ in }, 620, 330, "turn Your prompt on")
 

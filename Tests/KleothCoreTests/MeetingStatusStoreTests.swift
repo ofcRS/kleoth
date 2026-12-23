@@ -34,8 +34,14 @@ import Testing
         #expect(failure["engine"] as? String == "cloud")
         #expect(failure["message"] as? String == "ElevenLabs: no credit left")
         #expect(failure["at"] as? String == "2026-01-05T10:00:00Z")
-        #expect(failure["dismissed_at"] == nil)
+        #expect(failure["dismissed_at"] == nil && failure["not_sent"] == nil)
         #expect(store.load(in: dir).failure?.at == at)
+
+        try store.recordFailure(.summary, message: "x", notSent: true, at: at, in: dir)
+        let held = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect((held["failure"] as? [String: Any])?["not_sent"] as? Bool == true)
+        try store.dismissFailure(at: at, in: dir)
+        #expect(store.load(in: dir).failure?.notSent == true)
     }
 
     @Test func aFailureOlderThanWhatItsStepMakesIsIgnored() throws {

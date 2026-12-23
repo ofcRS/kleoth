@@ -31,14 +31,15 @@ struct MeetingStateLabel: View {
 
     /// The whole text; a note's second line too.
     private var tooltip: String? {
-        guard condition.state.words == nil, let note = condition.notes.first else { return condition.state.words }
+        let words = condition.state.words
+        guard words == nil || condition.state == .notSent, let note = condition.notes.first else { return words }
         return note.detail.map { "\(note.title): \($0)" } ?? note.title
     }
 
     private var words: AnyShapeStyle {
         switch condition.state {
         case .failed: AnyShapeStyle(KleothPalette.failureText)
-        case .ready: AnyShapeStyle(KleothPalette.pendingText)
+        case .ready, .notSent: AnyShapeStyle(KleothPalette.pendingText)
         default: AnyShapeStyle(.secondary)
         }
     }
@@ -57,7 +58,7 @@ struct MeetingStateLabel: View {
         case .failed: image("exclamationmark.triangle.fill", KleothPalette.failureTint)
         case .notTranscribed: image("waveform", .secondary)
         case .noSummary: image("doc.text", .secondary)
-        case .ready: image("exclamationmark.triangle.fill", KleothPalette.pendingTint)
+        case .ready, .notSent: image("exclamationmark.triangle.fill", KleothPalette.pendingTint)
         }
     }
 

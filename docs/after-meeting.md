@@ -32,6 +32,7 @@ Overview page lists them all.
 - In the background, one meeting and one action at a time. They never hold up a transcription, and an
   update waits until a running action has finished. While `kleoth actions run` works on a meeting, the
   app leaves it alone and looks again a minute later (and the other way round).
+- While the summary is from an earlier transcript, they wait for a new one; `kleoth actions run` then exits 75.
 
 ## When something fails
 
@@ -104,8 +105,8 @@ kleoth_meeting: "meeting-2026-01-15-100000"
 
 ## Reminders
 
-- Your own action items and unassigned ones become reminders. **Everyone's action items** adds the
-  others' too. "Yours" means owned by you: the name set in Settings, the name of your microphone's lane
+- Your own action items and unassigned ones become reminders. **Everyone's tasks, not only yours** adds
+  the others' too. "Yours" means owned by you: the name set in Settings, the name of your microphone's lane
   in the meeting, "You" or "Me".
 - Each reminder: the task as its title; the meeting's title and date, the owner (when not you), the
   due text and a `kleoth://` link in its notes. A due date is set when the summary has a plain date.
