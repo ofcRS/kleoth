@@ -7,12 +7,14 @@ public enum MeetingText {
 
     /// What `Summarizer.buildUserContent` puts in the request, and to whom; nil
     /// when the summary is written on this Mac or there is no AI.
-    /// `personalContext`: the setting is on.
-    public static func summaryGoes(to ai: AIInUse, localServer: URL, personalContext: Bool) -> String? {
+    /// `personalContext`: the setting is on. `spellings`: there are some
+    /// (`PersonalDictionaryStore.sentTerms`).
+    public static func summaryGoes(to ai: AIInUse, localServer: URL, personalContext: Bool, spellings: Bool) -> String? {
         guard let name = ai.name, !ai.isOnThisMac(localServer: localServer) else { return nil }
-        return personalContext
-            ? "The transcript, title, people's names and personal context go to \(name)."
-            : "The transcript, title and people's names go to \(name)."
+        var sent = ["The transcript", "title", "people's names"]
+        if spellings { sent.append("your spellings") }
+        if personalContext { sent.append("personal context") }
+        return "\(sent.dropLast().joined(separator: ", ")) and \(sent[sent.count - 1]) go to \(name)."
     }
 
     /// `offered`: a button for the Cloud is there. `again`: Try Again of a
@@ -21,30 +23,46 @@ public enum MeetingText {
 
     /// What a new summary or transcript sends and sets off, one line each.
     /// `obstacle`: why no summary can be written now; then nothing follows.
-    /// `runs`: the titles of the `AfterSummaryStep`s.
-    public static func newSummary(ai: AIInUse, localServer: URL, personalContext: Bool, obstacle: String?, cloud: CloudLine?,
-                                  runs: [String]) -> [String] {
+    /// The Cloud gets the sound and the spellings (`ScribeOptions.meeting`).
+    public static func newSummary(ai: AIInUse, localServer: URL, personalContext: Bool, spellings: Bool, obstacle: String?, cloud: CloudLine?,
+                                  runs: [AfterSummaryStep]) -> [String] {
+        let obstacle = obstacle ?? (ai == .notSetUp ? SettingsText.noAISetUp : nil)
+        let summary = obstacle == nil
+            ? summaryGoes(to: ai, localServer: localServer, personalContext: personalContext, spellings: spellings) : nil
+        let sound = spellings ? "the sound and your spellings" : "the sound"
         var lines: [String] = []
         switch cloud {
-        case .offered(hasKey: true)?: lines.append("Fully Transcribe in the Cloud also sends the sound to ElevenLabs.")
+        case .offered(hasKey: true)?:
+            lines.append("Fully Transcribe in the Cloud \(summary == nil ? "sends" : "also sends") \(sound) to ElevenLabs.")
         case .offered(hasKey: false)?: lines.append(SettingsText.cloudKeyMissing)
-        case .again?: lines.append(SettingsText.tryAgainCloud)
+        case .again?: lines.append("Sends \(sound) to ElevenLabs again.")
         case nil: break
         }
-        if let obstacle = obstacle ?? (ai == .notSetUp ? SettingsText.noAISetUp : nil) { return lines + [obstacle] }
-        lines.append(summaryGoes(to: ai, localServer: localServer, personalContext: personalContext) ?? "The summary is written on this Mac.")
-        if !runs.isEmpty { lines.append("Then runs: \(runs.joined(separator: ", ")).") }
+        if let obstacle { return lines + [obstacle] }
+        lines.append(summary ?? "The summary is written on this Mac.")
+        if !runs.isEmpty {
+            lines.append("Then runs: \(runs.map { title(of: $0, sceneBy: summary == nil ? nil : ai.name) }.joined(separator: ", ")).")
+        }
         return lines
     }
 
+    /// `sceneBy`: the AI that gets the text a cover's scene is written from,
+    /// when it leaves this Mac. Said only where it isn't the one that draws.
+    private static func title(of step: AfterSummaryStep, sceneBy ai: String?) -> String {
+        guard case .cover = step, let ai, step.title != "Cover by \(ai)" else { return step.title }
+        return "\(step.title) (\(ai) gets the text for its scene)"
+    }
+
     /// The same lines for a menu, which gets as wide as its longest one: one
-    /// over 84 characters (about 520 pt) is split at a comma, else at a space.
+    /// over 84 characters (about 520 pt) is split after a sentence, else at a
+    /// comma, else at a space.
     public static func menuLines(_ lines: [String]) -> [String] {
         lines.flatMap { line in
             var parts: [String] = [], rest = Substring(line)
             while rest.count > 84 {
                 let start = rest.prefix(84)
-                guard let end = start.range(of: ", ", options: .backwards)?.upperBound ?? start.lastIndex(of: " ").map(rest.index(after:))
+                guard let end = (start.range(of: ". ", options: .backwards) ?? start.range(of: ", ", options: .backwards))?.upperBound
+                    ?? start.lastIndex(of: " ").map(rest.index(after:))
                 else { break }
                 parts.append(rest[..<end].trimmingCharacters(in: .whitespaces))
                 rest = rest[end...]

@@ -102,32 +102,22 @@ import Testing
         #expect(condition.spoken == "No credit left. Try again in a minute. Summary failed. Your microphone was not recorded. The other side's audio could not be read")
     }
 
-    // MARK: - What Try Again sends
+    // MARK: - Who gets the transcript
 
-    @Test func tryAgainNamesWhoGetsWhat() throws {
-        let here = ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://127.0.0.2:1/v1", "http://[::1]:1234/v1"]
-        let there = ["http://192.168.0.7:11434/v1", "https://ai.lighthouse.example/v1", "http://127.lighthouse.example/v1"]
-        func sends(_ retry: MeetingRetry, _ ai: AIInUse, _ server: String = "http://localhost:11434/v1") throws -> String? {
-            retry.sends(summaryAI: ai, localServer: try #require(URL(string: server)))
+    @Test func theTranscriptLeavesOnlyForAnotherComputer() throws {
+        func goes(_ ai: AIInUse, _ server: String = "http://localhost:11434/v1") throws -> String? {
+            MeetingText.summaryGoes(to: ai, localServer: try #require(URL(string: server)), personalContext: false, spellings: false)
         }
-        #expect(try sends(.summarize, .named(.codex)) == "The transcript, title and people's names go to Codex.")
-        #expect(try sends(.summarize, .unnamed) == "The transcript, title and people's names go to your AI.")
-        #expect(try sends(.summarize, .notSetUp) == nil)
-        #expect(try sends(.summarize, .named(.appleOnDevice)) == nil)
-        for server in here { #expect(try sends(.summarize, .named(.localServer), server) == nil, "\(server)") }
-        for server in there {
-            #expect(try sends(.summarize, .named(.localServer), server) == "The transcript, title and people's names go to your local server.", "\(server)")
+        #expect(try goes(.named(.codex)) == "The transcript, title and people's names go to Codex.")
+        #expect(try goes(.unnamed) == "The transcript, title and people's names go to your AI.")
+        #expect(try goes(.notSetUp) == nil)
+        #expect(try goes(.named(.appleOnDevice)) == nil)
+        for server in ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://127.0.0.2:1/v1", "http://[::1]:1234/v1"] {
+            #expect(try goes(.named(.localServer), server) == nil, "\(server)")
         }
-        // A new transcript is summarized too.
-        #expect(try sends(.transcribeOnDevice, .notSetUp) == nil)
-        #expect(try sends(.transcribeOnDevice, .named(.claudeCode)) == "The transcript, title and people's names go to Claude Code.")
-        #expect(try sends(.transcribeInCloud, .notSetUp) == "Sends the sound to ElevenLabs again.")
-        #expect(try sends(.transcribeInCloud, .named(.localServer)) == "Sends the sound to ElevenLabs again.")
-        #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript, title and people's names go to OpenRouter.")
-        let home = try #require(URL(string: here[0]))
-        #expect(MeetingRetry.summarize.sends(summaryAI: .named(.codex), localServer: home, personalContext: true)
-            == "The transcript, title, people's names and personal context go to Codex.")
-        #expect(MeetingRetry.summarize.sends(summaryAI: .named(.localServer), localServer: home, personalContext: true) == nil)
+        for server in ["http://192.168.0.7:11434/v1", "https://ai.lighthouse.example/v1", "http://127.lighthouse.example/v1"] {
+            #expect(try goes(.named(.localServer), server) == "The transcript, title and people's names go to your local server.", "\(server)")
+        }
     }
 
     /// The click carries what the page said; another receiver by then gets nothing.
@@ -195,6 +185,20 @@ import Testing
             #expect(obstacle(.transcribeInCloud, .failure(error), pick: pick) == nil)
         }
         #expect(obstacle(.transcribeInCloud, works, key: false) == SettingsText.cloudKeyMissing)
+    }
+
+    /// A summary is written from the transcript, so there must be words in it. A new transcript needs none.
+    @Test func noSummaryFromATranscriptWithoutWords() {
+        let works = Result<ProviderFactory.Selection, ProviderError>.success(.init(provider: .codex, model: "", fellThroughFrom: nil))
+        func obstacle(_ retry: MeetingRetry, _ transcript: MeetingPageCommands.Part) -> String? {
+            retry.obstacle(summary: works, pick: nil, hasCloudKey: true, transcript: transcript)
+        }
+        #expect(obstacle(.summarize, .unreadable) == MeetingText.transcriptUnreadable)
+        #expect(obstacle(.summarize, .empty) == MeetingText.noWords)
+        #expect(obstacle(.summarize, .readable) == nil && obstacle(.summarize, .unread) == nil)
+        for part in [MeetingPageCommands.Part.unreadable, .empty, .missing] {
+            #expect(obstacle(.transcribeOnDevice, part) == nil && obstacle(.transcribeInCloud, part) == nil)
+        }
     }
 
     /// Everything the list, the page and the popover say about it (the

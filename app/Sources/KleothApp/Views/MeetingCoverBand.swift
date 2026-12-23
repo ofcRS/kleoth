@@ -41,14 +41,13 @@ struct MeetingCoverMenuItems: View {
             Text(failure)
             Button("Try Again") { covers.draw([meeting]) }
                 .disabled(!canDraw)
-                .help(whoGetsWhat)
             Divider()
         }
         if let picture = meeting.coverImageURL {
             if !isShort { Text(pictureLine) }
             Menu("New Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!canDraw)
-                .help(whoGetsWhat)
+            whoGetsWhat
             switch covers.ratingState(for: meeting.directory) {
             case .dismissed, .rated:
                 Button("Rate This Cover…") {
@@ -74,12 +73,17 @@ struct MeetingCoverMenuItems: View {
             // The scene is written from the summary.
             Menu("Draw Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!hasSummary || !canDraw)
-                .help(whoGetsWhat)
+            whoGetsWhat
         }
     }
 
-    private var whoGetsWhat: String {
-        covers.engine.map { SettingsText.covers(engine: $0, summaryAI: controller.aiInUse(.summary)) } ?? ""
+    /// Under the command, grey, as in "…".
+    @ViewBuilder
+    private var whoGetsWhat: some View {
+        if let engine = covers.engine {
+            let lines = MeetingText.menuLines([SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary))])
+            ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
+        }
     }
 
     /// New Cover ▸ / Draw Cover ▸: an explicit pick wins over the Look

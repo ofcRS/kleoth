@@ -133,9 +133,10 @@ struct MeetingStateCards: View {
     private func tryAgain(_ retry: MeetingRetry, title: String) -> some View {
         // As drawn: the click sends to nobody the lines don't name.
         let receiver = shownReceiver
-        let isOff = retry.obstacle(summary: controller.providerStatus?.summary,
-                                   pick: controller.settings.effectiveProviderSettings.pick, hasCloudKey: controller.hasElevenLabsKey) != nil
-        return sending(retry == .transcribeInCloud ? (controller.hasElevenLabsKey ? .again : .offered(hasKey: false)) : nil) {
+        let source = retry == .summarize ? transcript : .readable
+        let isOff = retry.obstacle(summary: controller.providerStatus?.summary, pick: controller.settings.effectiveProviderSettings.pick,
+                                   hasCloudKey: controller.hasElevenLabsKey, transcript: source) != nil
+        return sending(retry == .transcribeInCloud ? (controller.hasElevenLabsKey ? .again : .offered(hasKey: false)) : nil, from: source) {
             Button(title) {
                 guard !DemoMode.isOn else { return }
                 Task { await controller.retry(retry, meeting, receiver: receiver) }
@@ -215,10 +216,11 @@ struct MeetingStateCards: View {
     }
 
     /// Buttons that lead to a summary, and under them what goes to whom.
-    private func sending(_ cloud: MeetingText.CloudLine?, @ViewBuilder buttons: () -> some View) -> some View {
+    /// `from`: the transcript it is written from, unless a new one is made.
+    private func sending(_ cloud: MeetingText.CloudLine?, from transcript: MeetingPageCommands.Part = .readable, @ViewBuilder buttons: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
             KleothFlowLayout(spacing: KleothMetrics.spacingS) { buttons() }
-            NewSummaryLines(cloud: cloud, runs: runs)
+            NewSummaryLines(cloud: cloud, transcript: transcript, runs: runs)
         }
         .padding(.top, 2)
         // The AI named is the one Automatic comes to now, not at launch.
@@ -238,13 +240,15 @@ struct NewSummaryLines: View {
     @EnvironmentObject private var controller: RecordingController
 
     private let cloud: MeetingText.CloudLine?
+    private let transcript: MeetingPageCommands.Part
     private let runs: [AfterSummaryStep]
     private let isMenu: Bool
 
     /// `isMenu`: long lines are split, since a menu gets as wide as its
     /// longest one.
-    init(cloud: MeetingText.CloudLine?, runs: [AfterSummaryStep], isMenu: Bool = false) {
+    init(cloud: MeetingText.CloudLine?, transcript: MeetingPageCommands.Part = .readable, runs: [AfterSummaryStep], isMenu: Bool = false) {
         self.cloud = cloud
+        self.transcript = transcript
         self.runs = runs
         self.isMenu = isMenu
     }
@@ -268,9 +272,11 @@ struct NewSummaryLines: View {
         let providers = controller.settings.effectiveProviderSettings
         return MeetingText.newSummary(
             ai: controller.aiInUse(.summary), localServer: providers.localServerURL, personalContext: controller.settings.personalContext,
+            spellings: !AppConfig.dictionaryStore.sentTerms().isEmpty,
             obstacle: MeetingRetry.summarize.obstacle(
-                summary: controller.providerStatus?.summary, pick: providers.pick, hasCloudKey: controller.hasElevenLabsKey),
-            cloud: cloud, runs: runs.map(\.title))
+                summary: controller.providerStatus?.summary, pick: providers.pick, hasCloudKey: controller.hasElevenLabsKey,
+                transcript: transcript),
+            cloud: cloud, runs: runs)
     }
 }
 

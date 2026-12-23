@@ -10,40 +10,55 @@ import Testing
     private func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
     @Test func whoGetsTheTranscript() {
-        #expect(MeetingText.summaryGoes(to: .named(.codex), localServer: Self.here, personalContext: false)
-            == "The transcript, title and people's names go to Codex.")
-        #expect(MeetingText.summaryGoes(to: .named(.localServer), localServer: Self.there, personalContext: true)
+        func goes(_ ai: AIInUse, _ server: URL = Self.here, context: Bool = false, spellings: Bool = false) -> String? {
+            MeetingText.summaryGoes(to: ai, localServer: server, personalContext: context, spellings: spellings)
+        }
+        #expect(goes(.named(.codex)) == "The transcript, title and people's names go to Codex.")
+        #expect(goes(.named(.localServer), Self.there, context: true)
             == "The transcript, title, people's names and personal context go to your local server.")
-        #expect(MeetingText.summaryGoes(to: .unnamed, localServer: Self.here, personalContext: false)
-            == "The transcript, title and people's names go to your AI.")
+        #expect(goes(.named(.codex), spellings: true) == "The transcript, title, people's names and your spellings go to Codex.")
+        #expect(goes(.named(.codex), context: true, spellings: true)
+            == "The transcript, title, people's names, your spellings and personal context go to Codex.")
+        #expect(goes(.unnamed) == "The transcript, title and people's names go to your AI.")
         for ai in [AIInUse.notSetUp, .named(.localServer), .named(.appleOnDevice)] {
-            #expect(MeetingText.summaryGoes(to: ai, localServer: Self.here, personalContext: true) == nil)
+            #expect(goes(ai, context: true, spellings: true) == nil)
         }
     }
 
     struct Case: Sendable, CustomTestStringConvertible {
-        var ai: AIInUse, server: URL, context: Bool, obstacle: String?, cloud: MeetingText.CloudLine?, runs: [String]
-        var testDescription: String { "\(ai) \(server.host ?? "") context \(context) obstacle \(obstacle ?? "-") \(String(describing: cloud)) \(runs)" }
+        var ai: AIInUse, server: URL, context: Bool, spellings: Bool, obstacle: String?, cloud: MeetingText.CloudLine?, runs: [AfterSummaryStep]
+        var testDescription: String {
+            "\(ai) \(server.host ?? "") context \(context) spellings \(spellings) obstacle \(obstacle ?? "-") \(String(describing: cloud)) \(runs)"
+        }
+        var summarizes: Bool { obstacle == nil }
         /// The one that gets the transcript.
         var receiver: String? {
-            guard obstacle == nil, !ai.isOnThisMac(localServer: server) else { return nil }
+            guard summarizes, !ai.isOnThisMac(localServer: server) else { return nil }
             return ai.name?.replacingOccurrences(of: "your local server", with: "local server")
         }
+        var drawer: String? {
+            guard summarizes, case .cover(let engine)? = runs.first else { return nil }
+            return engine == .localServer ? "local server" : engine.displayName
+        }
+        var isCloud: Bool { cloud == .offered(hasKey: true) || cloud == .again }
         var lines: [String] {
-            MeetingText.newSummary(ai: ai, localServer: server, personalContext: context, obstacle: obstacle, cloud: cloud, runs: runs)
+            MeetingText.newSummary(ai: ai, localServer: server, personalContext: context, spellings: spellings, obstacle: obstacle,
+                                   cloud: cloud, runs: runs)
         }
     }
 
     static let cases: [Case] = {
-        let all = ["Notes folder", "Reminders", "Webhook", "Your agent", "Your prompt", "Command"]
+        let all = AfterMeetingAction.runOrder.map(AfterSummaryStep.action)
+        let runs = [[], [.action(.webhook)], all] + CoverEngine.allCases.map { [.cover($0)] + all }
         var cases: [Case] = []
         for ai in SettingsTextTests.summaryAIs + [.named(.appleOnDevice)] {
             for server in [here, there] {
-                for context in [false, true] {
+                for (context, spellings) in [(false, false), (true, false), (false, true), (true, true)] {
                     for obstacle in [nil, SettingsText.noAISetUp] where ai != .notSetUp || obstacle != nil {
                         for cloud in [nil, .offered(hasKey: true), .offered(hasKey: false), .again] as [MeetingText.CloudLine?] {
-                            for runs in [[], ["Webhook"], all] {
-                                cases.append(Case(ai: ai, server: server, context: context, obstacle: obstacle, cloud: cloud, runs: runs))
+                            for runs in runs {
+                                cases.append(Case(ai: ai, server: server, context: context, spellings: spellings, obstacle: obstacle,
+                                                  cloud: cloud, runs: runs))
                             }
                         }
                     }
@@ -57,33 +72,47 @@ import Testing
     @Test func newSummaryNamesWhoGetsWhat() {
         for each in Self.cases {
             let text = each.lines.joined(separator: " ")
-            var expected = Set([each.receiver].compactMap { $0 })
+            var expected = Set([each.receiver, each.drawer].compactMap { $0 })
             // The missing key's line names ElevenLabs as well: as the one the key is for.
             if each.cloud != nil { expected.insert("ElevenLabs") }
             #expect(Set(Self.receivers.filter { text.contains($0) }) == expected, "\(each): \(text)")
-            #expect(text.contains("sound to ElevenLabs") == (each.cloud == .offered(hasKey: true) || each.cloud == .again), "\(each)")
+            #expect(text.contains("the sound") == each.isCloud, "\(each)")
+            #expect(text.contains("sound and your spellings") == (each.isCloud && each.spellings), "\(each): \(text)")
+            #expect(text.contains("names and your spellings go") == (each.spellings && !each.context && each.receiver != nil), "\(each): \(text)")
+            // "Also": beside a transcript that is sent, and only then.
+            #expect(text.contains("also") == (each.cloud == .offered(hasKey: true) && each.receiver != nil), "\(each): \(text)")
             #expect(each.lines.contains(SettingsText.cloudKeyMissing) == (each.cloud == .offered(hasKey: false)), "\(each)")
             #expect(text.contains("personal context") == (each.context && each.receiver != nil), "\(each): \(text)")
-            #expect(text.contains("on this Mac") == (each.obstacle == nil && each.ai.isOnThisMac(localServer: each.server)), "\(each)")
-            #expect(text.contains("Then runs") == (each.obstacle == nil && !each.runs.isEmpty), "\(each)")
+            #expect(text.contains("on this Mac") == (each.summarizes && each.ai.isOnThisMac(localServer: each.server)), "\(each)")
+            #expect(text.contains("Then runs") == (each.summarizes && !each.runs.isEmpty), "\(each)")
+            // Another AI than the one that draws writes the scene.
+            #expect(text.contains("gets the text for its scene") == (each.drawer != nil && each.receiver != nil && each.receiver != each.drawer),
+                    "\(each): \(text)")
             if let obstacle = each.obstacle { #expect(each.lines.last == obstacle) }
-            for line in each.lines { #expect(words(line) <= 16, "\(line)") }
+            for line in each.lines { #expect(words(line) <= 30, "\(line)") }
         }
     }
 
     @Test func newSummaryInFull() {
-        func lines(_ ai: AIInUse, obstacle: String? = nil, _ cloud: MeetingText.CloudLine?, _ runs: [String] = []) -> [String] {
-            MeetingText.newSummary(ai: ai, localServer: Self.here, personalContext: false, obstacle: obstacle, cloud: cloud, runs: runs)
+        func lines(_ ai: AIInUse, spellings: Bool = false, _ cloud: MeetingText.CloudLine?, _ runs: [AfterSummaryStep] = []) -> [String] {
+            MeetingText.newSummary(ai: ai, localServer: Self.here, personalContext: false, spellings: spellings, obstacle: nil, cloud: cloud, runs: runs)
         }
-        #expect(lines(.named(.codex), .offered(hasKey: true), ["Cover by Codex", "Webhook", "Your agent"]) == [
+        #expect(lines(.named(.codex), .offered(hasKey: true), [.cover(.codex), .action(.webhook), .action(.agent)]) == [
             "Fully Transcribe in the Cloud also sends the sound to ElevenLabs.",
             "The transcript, title and people's names go to Codex.",
             "Then runs: Cover by Codex, Webhook, Your agent.",
         ])
-        #expect(lines(.named(.localServer), nil, ["Webhook"]) == ["The summary is written on this Mac.", "Then runs: Webhook."])
+        #expect(lines(.named(.claudeCode), .offered(hasKey: true), [.cover(.codex), .action(.webhook)]).last
+            == "Then runs: Cover by Codex (Claude Code gets the text for its scene), Webhook.")
+        // The text for the scene stays here.
+        #expect(lines(.named(.localServer), nil, [.cover(.codex)]) == ["The summary is written on this Mac.", "Then runs: Cover by Codex."])
+        #expect(lines(.named(.localServer), spellings: true, .offered(hasKey: true)) == [
+            "Fully Transcribe in the Cloud sends the sound and your spellings to ElevenLabs.", "The summary is written on this Mac."])
         #expect(lines(.named(.codex), .again) == ["Sends the sound to ElevenLabs again.", "The transcript, title and people's names go to Codex."])
+        #expect(lines(.named(.codex), spellings: true, .again).first == "Sends the sound and your spellings to ElevenLabs again.")
         // Never a line that promises a summary nobody can write.
-        #expect(lines(.notSetUp, nil, ["Webhook"]) == ["No AI is set up."])
+        #expect(lines(.notSetUp, nil, [.action(.webhook)]) == ["No AI is set up."])
+        #expect(lines(.notSetUp, .offered(hasKey: true)) == ["Fully Transcribe in the Cloud sends the sound to ElevenLabs.", "No AI is set up."])
     }
 
     /// A menu is as wide as its longest line.
@@ -95,6 +124,11 @@ import Testing
         let long = Array(repeating: "lighthouse", count: 20).joined(separator: " ")
         let split = MeetingText.menuLines([long])
         #expect(split.count == 3 && split.allSatisfy { $0.count <= 84 } && split.joined(separator: " ") == long)
+        // Sentence by sentence first.
+        #expect(MeetingText.menuLines([SettingsText.covers(engine: .openRouter, summaryAI: .named(.codex))]) == [
+            "Codex gets the title, summary, tasks, other covers and your comments.",
+            "OpenRouter gets the scene, with product, project and company names.",
+            "Only participants' names are taken out."])
         let unbroken = String(repeating: "x", count: 200)
         #expect(MeetingText.menuLines([unbroken]) == [unbroken])
     }

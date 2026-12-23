@@ -132,7 +132,6 @@ import Testing
         var rows: [(String, Set<String>)] = [
             (SettingsText.backgroundTranscription, ["ElevenLabs"]),
             (SettingsText.welcome, ["your AI"]),
-            (SettingsText.tryAgainCloud, ["ElevenLabs"]),
             (SettingsText.dictationTurnOn, ["ElevenLabs"]),
             (SettingsText.aiApps, ["their own AI"]),
             (SettingsText.agent, ["T3 Code agent"]),
@@ -246,6 +245,12 @@ import Testing
     @Test func oneAIForBothStillGetsTheNamesInTheSummary() {
         let text = SettingsText.covers(engine: .codex, summaryAI: .named(.codex))
         #expect(text.hasSuffix("Only the scene has participants' names taken out."), "\(text)")
+    }
+
+    /// All that `CoverSceneWriter.userContent` holds: "other covers" are the nearby meetings' and this one's earlier ones.
+    @Test func aCoverSaysAllTheSceneIsWrittenFrom() {
+        #expect(SettingsText.covers(engine: .openRouter, summaryAI: .named(.codex))
+            == "Codex gets the title, summary, tasks, other covers and your comments. OpenRouter gets the scene, with product, project and company names. Only participants' names are taken out.")
     }
 
     /// A line follows its switch: it says what goes now, no more and no less.

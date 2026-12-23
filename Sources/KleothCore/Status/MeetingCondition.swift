@@ -4,26 +4,17 @@ import Foundation
 public enum MeetingRetry: Sendable, Equatable { case summarize, transcribeOnDevice, transcribeInCloud }
 
 extension MeetingRetry {
-    /// What leaves this Mac when it is clicked, and to whom; nil when nothing
-    /// does. A new transcript is summarized too, so it goes to the AI as well.
-    /// `summaryAI`: the AI that would write the summary now, which on
-    /// Automatic can be another one than the one that failed.
-    /// `personalContext`: the setting is on.
-    public func sends(summaryAI: AIInUse, localServer: URL, personalContext: Bool = false) -> String? {
-        let sound = self == .transcribeInCloud ? SettingsText.tryAgainCloud : nil
-        let transcript = MeetingText.summaryGoes(to: summaryAI, localServer: localServer, personalContext: personalContext)
-        let parts = [sound, transcript].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
-    }
-
     /// Why a click could only fail now; nil while the AI is still looked up.
-    /// `summary`: what the lookup came to, `pick`: the AI the user chose.
+    /// `summary`: what the lookup came to, `pick`: the AI the user chose,
+    /// `transcript`: the one a summary is written from.
     public func obstacle(summary: Result<ProviderFactory.Selection, ProviderError>?, pick: AIProvider?,
-                         hasCloudKey: Bool) -> String? {
+                         hasCloudKey: Bool, transcript: MeetingPageCommands.Part = .readable) -> String? {
         switch self {
         case .transcribeOnDevice: return nil
         case .transcribeInCloud: return hasCloudKey ? nil : SettingsText.cloudKeyMissing
         case .summarize:
+            if transcript == .unreadable { return MeetingText.transcriptUnreadable }
+            if transcript == .empty { return MeetingText.noWords }
             guard case .failure(let error)? = summary else { return nil }
             guard error == .noProvider else { return error.localizedDescription }
             return pick == .openRouter ? SettingsText.openRouterKeyMissing : SettingsText.noAISetUp
@@ -36,11 +27,11 @@ extension MeetingRetry {
 /// transcription, and can be another one by then: it gets nothing.
 public struct SummaryReceiver: Sendable, Equatable {
     /// Nil: nothing was to leave this Mac. Says who gets it, not all of what:
-    /// personal context has no part in the comparison.
+    /// personal context and spellings have no part in the comparison.
     private let line: String?
 
     public init(_ shown: AIInUse, localServer: URL) {
-        line = MeetingRetry.summarize.sends(summaryAI: shown, localServer: localServer)
+        line = MeetingText.summaryGoes(to: shown, localServer: localServer, personalContext: false, spellings: false)
     }
 
     public func isStill(_ found: AIProvider, localServer: URL) -> Bool {
