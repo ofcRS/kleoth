@@ -183,24 +183,6 @@ final class LiveCheckController: ObservableObject {
         if turningOn { setEnabled(true) } else { reload() }
     }
 
-    /// Settings' switch turned on without a host or project: both, checked,
-    /// then the switch (an invalid value leaves it off and says why).
-    func turnOn(host: String, project: String) -> String? {
-        guard !DemoMode.isOn else { return nil }
-        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let project = project.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            _ = try LiveCheckValidation.host(host)
-            _ = try LiveCheckValidation.project(project)
-        } catch {
-            return String(describing: error)
-        }
-        _ = Keychain.set(host, LiveCheckSettings.Key.host)
-        _ = Keychain.set(project, LiveCheckSettings.Key.project)
-        setEnabled(true)
-        return nil
-    }
-
     /// Whether a press could happen now (`LiveCheckSettings.readyForPresses`):
     /// the background sends audio and the preparation starts only then.
     private func readyForPresses() -> Bool {

@@ -20,90 +20,58 @@ struct SettingsMeetingsPage: View {
 
     var body: some View {
         SettingsMeetingDetectionSection()
-        Section {
-            SettingsCalendarRow()
-        } header: {
-            Text("Calendar")
-        } footer: {
-            SettingsFooter("A recording started during a calendar event — or from Up next in the menu — takes the event's title, and its meta.json keeps the event's people (names, e-mail addresses, replies), organizer, calendar and notes, on this Mac. Up next lists today's next calls. The calendar is read only on this Mac. Every summary request names the meeting and its people (the Participants line, as names); with personal context on, the event's notes and what Kleoth knows about those people go too. An event only on a calendar shared with you keeps its title, never its people or notes.")
-        }
         SettingsLiveCheckSection()
-        transcriptionSection
+        afterSection
             .id(SettingsAnchor.transcription)
     }
 
-    /// On-device transcription: the model's name, state and size with Download
-    /// or Reveal, the language, and whether each recording is transcribed.
-    private var transcriptionSection: some View {
+    /// Whether each recording is transcribed, in which language, and the
+    /// model that does it.
+    private var afterSection: some View {
         Section {
-            HStack(spacing: KleothMetrics.spacingM) {
-                Image(systemName: modelSymbol)
-                    .font(.title3)
-                    .foregroundStyle(modelTint)
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Whisper Large v3 Turbo")
-                        .font(.callout.weight(.medium))
-                    Text(modelDetail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            SettingsToggle(
+                "Transcribe every meeting",
+                line: SettingsText.transcribeEveryMeeting(
+                    summaryAI: controller.aiInUse(.summary), localServer: controller.settings.providerSettings.localServerURL),
+                isOn: $autoTranscribe)
+                // Each writes only a value the controller doesn't hold already:
+                // the window's load sets the field too.
+                .onChange(of: autoTranscribe) { _, newValue in
+                    guard newValue != controller.settings.autoTranscribe else { return }
+                    controller.updateAutoTranscribe(newValue)
                 }
-
-                Spacer(minLength: KleothMetrics.spacingM)
-
-                modelAction
-            }
-            .padding(.vertical, KleothMetrics.spacingXS)
 
             Picker(selection: $language) {
                 ForEach(SettingsView.transcriptionLanguages, id: \.code) { language in
                     Text(language.label).tag(language.code)
                 }
             } label: {
-                // The grouped form shows the second line as the row's caption.
-                Text("Language")
-                Text(SettingsText.language)
+                SettingsRowLabel("Language spoken", SettingsText.language)
             }
-            // Each writes only a value the controller doesn't hold already:
-            // the window's load sets the field too.
             .onChange(of: language) { _, newValue in
                 guard RecordingController.normalizedTranscriptionLanguage(newValue)
                     != controller.settings.transcriptionLanguage else { return }
                 controller.updateTranscriptionLanguage(newValue)
             }
 
-            Toggle("Transcribe automatically after recording", isOn: $autoTranscribe)
-                .onChange(of: autoTranscribe) { _, newValue in
-                    guard newValue != controller.settings.autoTranscribe else { return }
-                    controller.updateAutoTranscribe(newValue)
-                }
+            LabeledContent {
+                modelAction
+            } label: {
+                SettingsRowLabel("Speech model on this Mac", modelLine)
+            }
         } header: {
-            Text("On-device transcription")
-        } footer: {
-            SettingsFooter(SettingsText.onDeviceModel)
+            SettingsSectionTitle("After you stop")
         }
     }
 
     // MARK: - The speech model
 
-    private var modelSymbol: String {
-        if model.progress != nil { return "arrow.down.circle" }
-        return model.isDownloaded ? "checkmark.circle.fill" : "exclamationmark.circle"
-    }
-
-    private var modelTint: Color {
-        if model.progress != nil { return .accentColor }
-        return model.isDownloaded ? KleothPalette.successTint : KleothPalette.pendingTint
-    }
-
-    private var modelDetail: String {
-        if let progress = model.progress { return "Downloading… \(Int(progress * 100))%" }
-        if model.isDownloaded { return "Ready · \(Self.formatBytes(model.sizeBytes)) on disk" }
-        return "Not downloaded — downloads automatically on first recording"
+    /// Its name, and whether it is here.
+    private var modelLine: String {
+        let name = "Whisper Large v3 Turbo"
+        if let progress = model.progress { return "\(name). Downloading… \(Int(progress * 100))%" }
+        guard model.isDownloaded else { return "\(name)\n\(SettingsText.modelNotDownloaded)" }
+        return "\(name). Ready, \(Self.formatBytes(model.sizeBytes)) on disk."
     }
 
     @ViewBuilder
@@ -113,15 +81,10 @@ struct SettingsMeetingsPage: View {
                 .controlSize(.small)
                 .frame(width: 84)
         } else if model.isDownloaded {
-            Button("Reveal") { revealModel() }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Show the downloaded model in Finder")
+            Button("Show in Finder") { revealModel() }
         } else {
             Button("Download") { Task { await controller.prewarmTranscriptionModel() } }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Download the on-device transcription model now")
+                .help(SettingsText.onDeviceModel)
         }
     }
 
