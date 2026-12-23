@@ -39,7 +39,10 @@ import Testing
         enum Plain: Error { case noFormat }
         struct Described: Error, CustomStringConvertible { var description: String { "The file is locked" } }
         let noCredit = #"{"detail":{"status":"quota_exceeded","message":"You have 0 credits remaining."}}"#
+        let badKey = #"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#
         let cloud: [(any Error, String)] = [
+            (ScribeError.httpError(status: 401, body: noCredit), "Scribe answered HTTP 401. You have 0 credits remaining."),
+            (ScribeError.httpError(status: 401, body: badKey), "Scribe answered HTTP 401. Invalid API key."),
             (ScribeError.httpError(status: 401, body: ""), "Scribe answered HTTP 401 — check the ElevenLabs key in Settings."),
             (ScribeError.httpError(status: 402, body: noCredit), "Scribe answered HTTP 402. You have 0 credits remaining."),
             (ScribeError.httpError(status: 429, body: ""), "Scribe answered HTTP 429 (too many requests)."),

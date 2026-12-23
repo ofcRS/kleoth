@@ -326,6 +326,13 @@ private final class AttemptLog: @unchecked Sendable {
         #expect(offline.cause == "No internet connection")
 
         #expect(DictationTranscription.summary(of: URLError(.networkConnectionLost), attempts: 2).cause == "Network error")
+        // ElevenLabs refuses a used-up quota with 401 as well: the key is good then.
+        #expect(DictationTranscription.summary(of: ScribeError.httpError(
+            status: 401, body: #"{"detail":{"status":"quota_exceeded","message":"You have 0 credits remaining."}}"#), attempts: 1)
+            == .init(cause: "Transcription failed (HTTP 401)", detail: "Scribe answered HTTP 401. You have 0 credits remaining."))
+        #expect(DictationTranscription.summary(of: ScribeError.httpError(
+            status: 401, body: #"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#), attempts: 1).cause
+            == "ElevenLabs rejected the key")
         #expect(DictationTranscription.summary(of: ScribeError.httpError(status: 401, body: ""), attempts: 1).cause
             == "ElevenLabs rejected the key")
         #expect(DictationTranscription.summary(of: ScribeError.httpError(status: 503, body: ""), attempts: 2).cause
