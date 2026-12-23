@@ -69,7 +69,7 @@ public enum SettingsOverview {
     }
 
     public static func rows(_ facts: Facts) -> [Row] {
-        [transcript(facts), summary(facts), cover(facts)] + automations(facts.afterMeeting)
+        [transcript(facts), summary(facts), cover(facts)] + automations(facts)
             + onRequest(facts) + permissions(facts)
     }
 
@@ -153,16 +153,21 @@ public enum SettingsOverview {
     }
 
     /// One row for those that run, and one for each that is on but lacks something.
-    private static func automations(_ setup: AfterMeetingSetup) -> [Row] {
-        let running = setup.readyActions
+    private static func automations(_ facts: Facts) -> [Row] {
+        let setup = facts.afterMeeting
+        var hasAI = true    // also while it is looked up
+        if case .failure? = facts.summaries { hasAI = false }
+        let running = AfterMeetingAction.runOrder.filter { setup.shownReadiness($0, hasAI: hasAI).isReady }
         let named = running.isEmpty ? AfterMeetingAction.runOrder : running
         let all = Row(id: "automations", group: .afterMeeting, title: "Automations", line: list(named.map(\.title)),
                       state: running.isEmpty ? .off : .ready, detail: running.isEmpty ? nil : "\(running.count) on",
                       page: .automations, anchor: nil)
         return [all] + AfterMeetingAction.runOrder.compactMap { action in
-            guard case .needs(let what) = setup.readiness(action) else { return nil }
+            guard case .needs(let what) = setup.shownReadiness(action, hasAI: hasAI) else { return nil }
+            // Ready by itself: only the AI is missing.
+            let anchor: SettingsAnchor = setup.readiness(action).isReady ? .provider : .automation(action)
             return Row(id: "automation.\(action.rawValue)", group: .afterMeeting, title: action.title, line: nil,
-                       state: .needs(what), detail: nil, page: .automations, anchor: .automation(action))
+                       state: .needs(what), detail: nil, page: anchor.page, anchor: anchor)
         }
     }
 

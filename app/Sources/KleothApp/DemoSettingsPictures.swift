@@ -62,6 +62,11 @@ extension DemoDirector {
                 }
             }
 
+            // The prompt's text is there, the AI isn't.
+            show(.promptWithoutAI(folder: DemoMode.outputDir))
+            open(.automations)
+            await draw(SettingsView(height: 900), 900, "prompt without an AI, Automations", grows: { SettingsView(height: $0) })
+
             // The window itself.
             show(.on(folder: DemoMode.outputDir))
             open(.meetings)
@@ -212,6 +217,14 @@ private struct SettingsState {
         state.detectionProblem = "Call detection isn't available: -50"
         state.apps[.claudeCode] = .otherLaunch(command: "/Applications/Old/Kleoth.app/Contents/Helpers/kleoth")
         state.apps[.cursor] = .unreadable("Its settings file isn't JSON.")
+        return state
+    }
+
+    /// Everything on, with no AI that works.
+    static func promptWithoutAI(folder: URL) -> SettingsState {
+        var state = on(folder: folder)
+        state.settings.providerSettings.pick = nil
+        state.status = status(summary: .failure(.noProvider), dictation: .failure(.noProvider))
         return state
     }
 

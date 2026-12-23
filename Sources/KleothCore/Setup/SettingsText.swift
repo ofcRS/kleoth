@@ -71,7 +71,6 @@ public enum SettingsText {
     public static let agentMachineShared = "Where your agent runs, and its project. Shared with Check that."
     public static let webhookAddress = "https, or http on this Mac."
     public static let webhookSecret = "Signs each request. Kept in your Keychain."
-    public static let promptTurnOn = "Runs on every meeting after its summary."
     public static let noteFolder = "Each meeting's note goes here."
     public static let commandFile = "A script or program to run after each meeting."
     public static let onDeviceModel = "Runs on this Mac. Downloaded once, 626 MB."

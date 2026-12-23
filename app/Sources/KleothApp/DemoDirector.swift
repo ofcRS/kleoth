@@ -620,7 +620,6 @@ final class DemoDirector {
             await draw(SettingsView(), 780, 560, "Settings, Overview, no AI", wait: 1)
             await draw(OnboardingView(startingAt: .permissions), 560, 600, "welcome, permissions, no AI", wait: 1.4)
             recording.showInDemo(providerStatus: codex)
-            await draw(PromptTurnOnSheet { _, _ in }, 620, 330, "turn Your prompt on")
 
             for step in OnboardingView.Step.allCases {
                 await draw(OnboardingView(startingAt: step), 560, 600, "welcome, \(step)", wait: 1.4)

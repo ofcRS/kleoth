@@ -24,7 +24,7 @@ import Testing
          SettingsText.fnKey, SettingsText.keptSound, SettingsText.shortcutTaken, SettingsText.agentMachine,
          SettingsText.agentMachineShared, SettingsText.worksOffline, SettingsText.waiting, SettingsText.cloudKeyMissing,
          SettingsText.openRouterKeyMissing, SettingsText.noAISetUp, SettingsText.receiverChanged(.named(.claudeCode)),
-         SettingsText.webhookAddress, SettingsText.webhookSecret, SettingsText.promptTurnOn, SettingsText.noteFolder,
+         SettingsText.webhookAddress, SettingsText.webhookSecret, SettingsText.noteFolder,
          SettingsText.commandFile, SettingsText.onDeviceModel, SettingsText.language, SettingsText.coversOff,
          SettingsText.randomLook, SettingsText.peopleFiles, SettingsText.previewEmpty, SettingsText.previewSample,
          SettingsText.keys, SettingsText.usage, SettingsText.usageWithoutKey, SettingsText.outputFolder,

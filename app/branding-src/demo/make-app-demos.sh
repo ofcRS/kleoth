@@ -9,7 +9,7 @@
 #       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the popover, Settings and the welcome steps, light
 #       and dark, no window on screen; data-dir from make-pages-data.ts. ~4 min
 #       KLEOTH_DEMO_SCRIPT=settings: every Settings page off, on, lacking what it needs, with a local server here and
-#       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~3 min
+#       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~5 min
 #
 # data-dir is what make-demo-data.ts wrote (a stand-in for ~/Kleoth, marked .kleoth-demo) — or a hand-made
 # folder of fictional copies carrying the same marker, like the covers-hero fixtures; without

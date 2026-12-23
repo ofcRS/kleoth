@@ -260,6 +260,14 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         AfterMeetingCommand.executableURL(path: commandPath)
     }
 
+    /// Where the webhook sends, as Settings shows it: the host, and its port.
+    /// Never the user, path or query, which can hold a token.
+    public var webhookHost: String? {
+        guard let url = URL(string: webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+
     /// The notes folder, `~` expanded; nil when none is set or it is not a
     /// full path.
     public var notesFolderURL: URL? {

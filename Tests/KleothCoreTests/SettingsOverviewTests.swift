@@ -228,6 +228,39 @@ import Testing
         #expect(webhook.anchor == .automation(.webhook))
     }
 
+    /// The prompt's answer is written by the AI that writes summaries.
+    @Test func thePromptAlsoNeedsAnAI() throws {
+        var settings = AfterMeetingSettings()
+        settings.notesEnabled = true
+        settings.notesFolder = "/tmp/invented-notes"
+        settings.promptEnabled = true
+        settings.promptText = "List the invented risks."
+        let setup = AfterMeetingSetup(settings: settings)
+        for error in [ProviderError.noProvider, .notSignedIn(tool: "Codex")] {
+            let known = facts { $0.afterMeeting = setup; $0.summaries = .failure(error) }
+            #expect(try row("Automations", known).detail == "1 on")
+            #expect(try row("Automations", known).line == "Notes folder")
+            let prompt = try row("Your prompt", known)
+            #expect(prompt.state == .needs("Needs a working AI"))
+            #expect(prompt.page == .aiAndKeys)
+            #expect(prompt.anchor == .provider)
+        }
+        // Not known to be missing: it counts as on.
+        for summaries in [nil, .success(AIProvider.codex)] as [Result<AIProvider, ProviderError>?] {
+            let known = facts { $0.afterMeeting = setup; $0.summaries = summaries }
+            #expect(try row("Automations", known).detail == "2 on")
+            #expect(!SettingsOverview.rows(known).contains { $0.title == "Your prompt" })
+        }
+        // Its own text is said first, where it is typed.
+        settings.promptText = ""
+        let without = try row("Your prompt", facts {
+            $0.afterMeeting = AfterMeetingSetup(settings: settings)
+            $0.summaries = .failure(.noProvider)
+        })
+        #expect(without.state == .needs("Needs a prompt"))
+        #expect(without.anchor == .automation(.prompt))
+    }
+
     @Test func cloudTranscriptionNeedsAKey() throws {
         let without = try row("Cloud transcription", facts())
         #expect(without.state == .off)

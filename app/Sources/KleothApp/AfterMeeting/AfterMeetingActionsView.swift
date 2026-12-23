@@ -128,8 +128,8 @@ struct AfterMeetingActionsView: View {
     }
 
     private func offHelp(_ action: AfterMeetingAction) -> String {
-        if let hint = after.readiness(action).hint { return "\(hint): set it in Settings → After a Meeting." }
-        return "Turn it on in Settings → After a Meeting."
+        if let hint = after.readiness(action).hint { return "\(hint): set it in Settings → Automations." }
+        return "Turn it on in Settings → Automations."
     }
 
     private func runHelp(_ action: AfterMeetingAction) -> String {

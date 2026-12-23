@@ -387,33 +387,6 @@ final class AfterMeetingController: ObservableObject {
         )
     }
 
-    /// "Your agent" turned on without Check that's connection (design
-    /// 2026-12-08 §5): the SSH host and the T3 project or thread, checked,
-    /// written (Check that's own `live_check_host`/`_project`, Check that's
-    /// switch left as it was), then the switch. Returns why it stays off, or nil.
-    func turnOnAgent(host: String, project: String, thread: String) -> String? {
-        guard !DemoMode.isOn else { return nil }
-        var draft = settings
-        draft.agentEnabled = true
-        draft.agentThread = thread.trimmingCharacters(in: .whitespacesAndNewlines)
-        var connection = liveCheck
-        connection.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        connection.project = project.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = AfterMeetingAgent.problem(settings: draft, connection: connection) { return problem }
-        if connection.host != liveCheck.host || connection.project != liveCheck.project {
-            if !connection.host.isEmpty { _ = Keychain.set(connection.host, LiveCheckSettings.Key.host) }
-            if !connection.project.isEmpty { _ = Keychain.set(connection.project, LiveCheckSettings.Key.project) }
-            LiveCheckController.shared?.reload()
-            refreshConnection()
-        }
-        // Always written: a thread cleared in the dialog is cleared, so the
-        // meetings go to a new thread each (review §14 item 6).
-        _ = Keychain.set(draft.agentThread.isEmpty ? AfterMeetingSettings.clearedValue : draft.agentThread,
-                         AfterMeetingSettings.Key.agentThread)
-        set("true", for: AfterMeetingSettings.Key.agent)
-        return nil
-    }
-
     // MARK: - Settings
 
     /// Writes one setting into the Keychain item and re-reads everything. A
@@ -529,12 +502,6 @@ final class AfterMeetingController: ObservableObject {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
         return bytes.map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// A new secret, stored in the Keychain item.
-    func generateWebhookSecret() {
-        guard let secret = Self.newWebhookSecret() else { return }
-        set(secret, for: AfterMeetingSettings.Key.webhookSecret)
     }
 
     /// What Settings shows in a demo picture. Nothing is written.

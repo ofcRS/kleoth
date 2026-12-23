@@ -270,7 +270,7 @@ struct CommandForm: View {
                         TextField("Program", text: draft.path, prompt: Text("/path/to/script"))
                             .labelsHidden()
                         Button("Choose…") {
-                            if let path = Self.chooseProgram() { draft.wrappedValue.path = path }
+                            if let path = Self.chooseProgram(button: "Choose") { draft.wrappedValue.path = path }
                         }
                     }
                 }
@@ -281,14 +281,14 @@ struct CommandForm: View {
         }
     }
 
-    private static func chooseProgram() -> String? {
+    static func chooseProgram(button: String) -> String? {
         let panel = NSOpenPanel()
         // First: with the macOS 27 SDK it resets the two "can choose" flags.
         panel.treatsFilePackagesAsDirectories = true
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.prompt = "Choose"
+        panel.prompt = button
         panel.message = SettingsText.commandFile
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
