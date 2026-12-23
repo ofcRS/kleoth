@@ -78,4 +78,40 @@ import Testing
         #expect(condition.notes.map(\.kind) == [.message, .failure, .missingMicrophone, .damagedLane])
         #expect(condition.spoken == "No credit left. Try again in a minute. Summary failed. Your microphone was not recorded. The other side's audio could not be read")
     }
+
+    // MARK: - What Try Again sends
+
+    @Test func tryAgainNamesWhoGetsWhat() throws {
+        let here = ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://127.0.0.2:1/v1", "http://[::1]:1234/v1"]
+        let there = ["http://192.168.0.7:11434/v1", "https://ai.lighthouse.example/v1", "http://127.lighthouse.example/v1"]
+        func sends(_ retry: MeetingRetry, _ ai: AIInUse, _ server: String = "http://localhost:11434/v1") throws -> String? {
+            retry.sends(summaryAI: ai, localServer: try #require(URL(string: server)))
+        }
+        #expect(try sends(.summarize, .named(.codex)) == "The transcript goes to Codex.")
+        #expect(try sends(.summarize, .unnamed) == "The transcript goes to your AI.")
+        #expect(try sends(.summarize, .notSetUp) == nil)
+        #expect(try sends(.summarize, .named(.appleOnDevice)) == nil)
+        for server in here { #expect(try sends(.summarize, .named(.localServer), server) == nil, "\(server)") }
+        for server in there {
+            #expect(try sends(.summarize, .named(.localServer), server) == "The transcript goes to your local server.", "\(server)")
+        }
+        // A new transcript is summarized too.
+        #expect(try sends(.transcribeOnDevice, .notSetUp) == nil)
+        #expect(try sends(.transcribeOnDevice, .named(.claudeCode)) == "The transcript goes to Claude Code.")
+        #expect(try sends(.transcribeInCloud, .notSetUp) == "Sends the sound to ElevenLabs again.")
+        #expect(try sends(.transcribeInCloud, .named(.localServer)) == "Sends the sound to ElevenLabs again.")
+        #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript goes to OpenRouter.")
+    }
+
+    /// Everything the list, the page and the popover say about it (the
+    /// title, the row, VoiceOver, the card): a note, not a failure.
+    @Test func aMeetingThatOnlyLacksItsMicrophoneNeverSaysFailed() throws {
+        let condition = MeetingCondition(MeetingFacts(hasTranscript: true, hasSummary: true, status: MeetingStatus(microphoneMissing: true)))
+        #expect(condition.state == .ready)
+        let note = try #require(condition.notes.first)
+        #expect(condition.notes.count == 1 && note.kind == .missingMicrophone && note.retry == nil)
+        for text in [condition.rowText, condition.spoken, note.title, note.detail].compactMap({ $0 }) {
+            #expect(!text.localizedCaseInsensitiveContains("fail"), "\(text)")
+        }
+    }
 }

@@ -27,7 +27,7 @@ enum HistoryScope: String, CaseIterable, Identifiable {
         switch self {
         case .meetings: return "Meetings"
         case .dictations: return "Dictations"
-        case .recordings: return "Recordings"
+        case .recordings: return "Screen recordings"
         }
     }
 }
@@ -48,6 +48,44 @@ struct HistoryScopePicker: View {
         .labelsHidden()
         .padding(.horizontal, KleothMetrics.spacingS)
         .padding(.vertical, KleothMetrics.spacingS)
+    }
+}
+
+/// What stands above every History list: the picker, and why the last
+/// recording did not start, until the next one is tried. No background of its
+/// own (`kleothSidebarHeader`).
+struct HistorySidebarHeader: View {
+    @Binding private var scope: HistoryScope
+    private let startFailure: String?
+
+    init(scope: Binding<HistoryScope>, startFailure: String?) {
+        _scope = scope
+        self.startFailure = startFailure
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let startFailure {
+                StartFailureLine(startFailure)
+                    .padding(.horizontal, KleothMetrics.spacingM)
+                    .padding(.top, KleothMetrics.spacingS)
+            }
+            HistoryScopePicker(scope: $scope)
+        }
+    }
+}
+
+/// Why a recording did not start, whole.
+struct StartFailureLine: View {
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        KleothStatusLabel(text, systemImage: "exclamationmark.triangle.fill", tone: .failure)
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -82,6 +120,9 @@ struct HistoryView: View {
     /// A context-menu cover batch waiting on its confirmation: OpenRouter bills
     /// each cover, so five or more ask first (§3.5). Nil = no dialog.
     @State private var pendingBatch: [RecentMeeting]?
+
+    /// The meetings Remove Transcription asks about. Nil = no dialog.
+    @State private var pendingRemoval: [RecentMeeting]?
 
     var body: some View {
         // The window-lifetime hooks live HERE, above the scope switch — not on
@@ -153,6 +194,19 @@ struct HistoryView: View {
         }
         // Full-text search, a beat after typing stops, off the main actor.
         .task(id: search) { await searchFullText(search) }
+        // Not on the list: the covers dialog is there, and one of two on the
+        // same view never opens.
+        .confirmationDialog(
+            SettingsText.removeTranscripts(pendingRemoval?.count ?? 1),
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingRemoval
+        ) { meetings in
+            Button("Remove", role: .destructive) { controller.removeTranscriptions(meetings) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(SettingsText.removeGoesToTrash)
+        }
         .task { HistoryFullTextSearch.warm(root: controller.settings.outputDir) }
         .onChange(of: controller.recentMeetings) { _, meetings in
             // Keep selection valid as the list reloads (e.g. after a delete or a
@@ -185,8 +239,7 @@ struct HistoryView: View {
                     ForEach(group.meetings) { meeting in
                         MeetingSidebarRow(
                             meeting: meeting,
-                            errorMessage: controller.meetingError(for: meeting.directory),
-                            isSummarizing: controller.isSummarizingMeeting(meeting.directory),
+                            condition: controller.condition(of: meeting),
                             showsCover: covers.showsCovers,
                             isDrawingCover: covers.isBusy(meeting.directory),
                             failedActions: afterMeeting.failedActions(at: meeting.directory),
@@ -242,9 +295,9 @@ struct HistoryView: View {
         .overlay {
             if controller.recentMeetings.isEmpty {
                 ContentUnavailableCompat(
-                    title: "No meetings yet",
+                    title: SettingsText.noMeetings,
                     systemImage: "waveform",
-                    message: "Record a call from the menu bar, or run `kleoth transcribe`. Meetings appear here automatically.",
+                    message: "Record a call from the menu bar.",
                     illustration: .noMeetings
                 )
             } else if filtered.isEmpty, isSearchingFullText {
@@ -258,7 +311,7 @@ struct HistoryView: View {
                 )
             }
         }
-        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistorySidebarHeader(scope: $scope, startFailure: controller.startFailure) }
     }
 
     /// Context-menu body for a right-clicked set of rows. Rename only offers
@@ -295,9 +348,7 @@ struct HistoryView: View {
             let revertible = ids.compactMap { meeting(for: $0) }
                 .filter { $0.isProcessed && !$0.isTranscribing }
             if !revertible.isEmpty {
-                Button("Remove Transcription") {
-                    controller.removeTranscriptions(revertible)
-                }
+                Button("Remove Transcription…") { pendingRemoval = revertible }
             }
             Divider()
             Button(role: .destructive) {
@@ -490,21 +541,17 @@ struct HistoryView: View {
 }
 
 /// One row in the history sidebar: a title with clear hierarchy over a secondary
-/// "time · duration" line and a color-coded tier badge (or an "Untranscribed"
-/// chip). While renaming, the title swaps to an inline plain TextField (Enter
+/// "time · duration" line, its state (`MeetingStateLabel`) and a color-coded
+/// tier badge. While renaming, the title swaps to an inline plain TextField (Enter
 /// commits, Esc cancels — wiring lives in the parent). With Covers on, a 56 pt
 /// cover tile sits at the trailing edge of a row that has a picture or a cover
 /// being drawn. Built from the shared Kleoth design system so it reads as one
 /// product with the rest of the app.
 /// No costs here — provider usage lives in Settings → Usage only.
-private struct MeetingSidebarRow: View {
+struct MeetingSidebarRow: View {
     let meeting: RecentMeeting
-    /// The last failed run's error for this meeting, if any — shows a "Failed"
-    /// chip so a reverted row explains itself (full text in the detail pane).
-    let errorMessage: String?
-    /// Whether the in-flight run is a summary alone (Summarize), so the busy
-    /// label says "Summarizing…" rather than "Transcribing…".
-    let isSummarizing: Bool
+    /// What the row says about the meeting (`RecordingController.condition(of:)`).
+    let condition: MeetingCondition
     /// Whether covers are shown (Covers ≠ Off, or a demo launch's own
     /// pictures: `CoverController.showsCovers`). Off shows no tile at all.
     let showsCover: Bool
@@ -554,8 +601,7 @@ private struct MeetingSidebarRow: View {
                     HistorySearchSnippet(hit: searchHit)
                 }
 
-                // Status / quality: an "Untranscribed" chip for audio-only folders,
-                // otherwise the transcription-tier badge (On-device / Cloud).
+                // The state, then the transcription-tier badge (On-device / Cloud).
                 statusBadge
                     .padding(.top, 1)
             }
@@ -581,26 +627,13 @@ private struct MeetingSidebarRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    @ViewBuilder
     private var statusBadge: some View {
-        if meeting.isTranscribing {
-            HStack(spacing: KleothMetrics.spacingXS) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(isSummarizing ? "Summarizing…" : "Transcribing…")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        } else {
-            HStack(spacing: KleothMetrics.spacingXS) {
+        HStack(spacing: KleothMetrics.spacingXS) {
+            MeetingStateLabel(condition)
+            if !condition.state.isWorking {
                 if meeting.isProcessed {
                     KleothTierBadge(isSOTA: TranscriptTier.isSOTA(meeting.transcriptTier))
-                } else {
-                    KleothPill("Untranscribed", systemImage: "waveform.badge.exclamationmark", tint: KleothPalette.pendingTint)
-                }
-                if let errorMessage {
-                    KleothPill("Failed", systemImage: "exclamationmark.triangle", tint: KleothPalette.failureTint)
-                        .help(errorMessage)
+                        .fixedSize()
                 }
                 if !failedActions.isEmpty {
                     Image(systemName: "exclamationmark.arrow.circlepath")

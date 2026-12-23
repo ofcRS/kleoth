@@ -14,6 +14,7 @@ import KleothCore
 /// the controller bumps *after* the store's `append` / `delete` has returned)
 /// is what re-reads the day files, so a reload always sees what's on disk.
 struct DictationsListView: View {
+    @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var dictation: DictationController
 
     /// The History window's scope, so this list can carry the same picker above
@@ -108,7 +109,7 @@ struct DictationsListView: View {
                 )
             }
         }
-        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistorySidebarHeader(scope: $scope, startFailure: controller.startFailure) }
     }
 
     @ViewBuilder

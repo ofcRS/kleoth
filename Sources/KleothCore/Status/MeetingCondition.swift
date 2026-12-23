@@ -3,6 +3,31 @@ import Foundation
 /// What Try Again does.
 public enum MeetingRetry: Sendable, Equatable { case summarize, transcribeOnDevice, transcribeInCloud }
 
+extension MeetingRetry {
+    /// What leaves this Mac when it is clicked, and to whom; nil when nothing
+    /// does. A new transcript is summarized too, so it goes to the AI as well.
+    /// `summaryAI`: the AI that would write the summary now, which on
+    /// Automatic can be another one than the one that failed.
+    public func sends(summaryAI: AIInUse, localServer: URL) -> String? {
+        let sound = self == .transcribeInCloud ? SettingsText.tryAgainCloud : nil
+        var receiver = summaryAI.name
+        switch summaryAI {
+        case .named(.appleOnDevice): receiver = nil
+        case .named(.localServer) where Self.isThisMac(localServer): receiver = nil
+        default: break
+        }
+        let parts = [sound, receiver.map { "The transcript goes to \($0)." }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private static func isThisMac(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        if ["localhost", "::1", "[::1]"].contains(host) { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
+    }
+}
+
 /// What the app is doing with a meeting now.
 public enum MeetingWork: Sendable, Equatable { case saving, waiting, transcribing, summarizing }
 

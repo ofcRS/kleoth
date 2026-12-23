@@ -14,6 +14,7 @@ import SwiftUI
 /// controller is the single writer of a sidecar, so every persistent change the
 /// viewer makes comes back out through `onSaveRecord`.
 struct RecordingsListView: View {
+    @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var screenRecording: ScreenRecordingController
 
     /// The History window's scope, so this list can carry the same picker above
@@ -89,25 +90,25 @@ struct RecordingsListView: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: "Search recordings")
-        .navigationTitle("Recordings")
+        .searchable(text: $search, placement: .sidebar, prompt: "Search screen recordings")
+        .navigationTitle("Screen recordings")
         .navigationSplitViewColumnWidth(min: 260, ideal: 300)
         .overlay {
             if screenRecording.recordings.isEmpty {
                 ContentUnavailableCompat(
                     title: "No screen recordings yet",
                     systemImage: "record.circle",
-                    message: "Record the screen from the menu-bar popover or the pill. Recordings land in your Kleoth folder and are transcribed on device."
+                    message: "Record the screen from the menu-bar popover or the pill. Screen recordings land in your Kleoth folder and are transcribed on device."
                 )
             } else if filtered.isEmpty {
                 ContentUnavailableCompat(
                     title: "No matches",
                     systemImage: "magnifyingglass",
-                    message: "No recordings match “\(search)”."
+                    message: "No screen recordings match “\(search)”."
                 )
             }
         }
-        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistorySidebarHeader(scope: $scope, startFailure: controller.startFailure) }
     }
 
     // MARK: - Detail
@@ -126,9 +127,9 @@ struct RecordingsListView: View {
             .id(item.id)
         } else {
             ContentUnavailableCompat(
-                title: "Select a recording",
+                title: "Select a screen recording",
                 systemImage: "play.rectangle",
-                message: "Choose a recording to watch it with its transcript beside it."
+                message: "Choose a screen recording to watch it with its transcript beside it."
             )
         }
     }
@@ -203,7 +204,7 @@ private struct RecordingSidebarRow: View {
         } else {
             switch item.transcriptState {
             case .untranscribed:
-                KleothPill("Untranscribed", systemImage: "text.badge.plus", tint: KleothPalette.pendingTint)
+                KleothPill("Not transcribed", systemImage: "text.badge.plus", tint: KleothPalette.pendingTint)
                     .padding(.top, 1)
             case .failed(let message):
                 KleothPill("Failed", systemImage: "exclamationmark.triangle", tint: KleothPalette.failureTint)

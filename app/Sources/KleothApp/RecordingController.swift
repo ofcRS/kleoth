@@ -1873,7 +1873,7 @@ public final class RecordingController: ObservableObject {
         // A Summarize or pipeline run on this folder rewrites the same files.
         guard !isProcessingMeeting(meetingDir) else {
             let title = loadMetadata(in: meetingDir).title
-            let work = isSummarizingMeeting(meetingDir) ? "summarizing" : "transcribing"
+            let work = meetingWork[meetingDir.standardizedFileURL.path] == .summarizing ? "summarizing" : "transcribing"
             statusMessage = "\"\(title)\" is still \(work) — rename its speakers when it finishes."
             return
         }
@@ -2089,11 +2089,6 @@ public final class RecordingController: ObservableObject {
         processingPaths.contains(dir.standardizedFileURL.path)
     }
 
-    /// Whether this meeting's summary is being written now.
-    func isSummarizingMeeting(_ dir: URL) -> Bool {
-        meetingWork[dir.standardizedFileURL.path] == .summarizing
-    }
-
     /// The meeting's one state and what else there is to say about it, from
     /// its row (disk) and what this launch knows.
     func condition(of meeting: RecentMeeting) -> MeetingCondition {
@@ -2152,20 +2147,6 @@ public final class RecordingController: ObservableObject {
         self.startFailure = startFailure
         self.providerStatus = providerStatus
         loadRecentMeetings()
-    }
-
-    /// The first note of the meeting, as one line.
-    public func meetingError(for dir: URL) -> String? {
-        firstNote(for: dir).map { note in note.detail.map { "\(note.title): \($0)" } ?? note.title }
-    }
-
-    /// Dismisses what `meetingError(for:)` says.
-    public func clearMeetingError(for dir: URL) {
-        if let note = firstNote(for: dir) { dismiss(note, in: dir) }
-    }
-
-    private func firstNote(for dir: URL) -> MeetingNote? {
-        recentMeetings.first { $0.directory == dir }.flatMap { condition(of: $0).notes.first }
     }
 
     /// What a meeting says when sides of it can never be read (lane →

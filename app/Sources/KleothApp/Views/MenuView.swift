@@ -112,26 +112,14 @@ struct MenuView: View {
     }
 
     private var calendarSuggestion: some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            Label("Name meetings from your calendar", systemImage: "calendar")
-                .font(.callout.weight(.medium))
-            Text("A meeting takes its event's title and people, and today's next calls show here, ready to record. macOS asks once.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: KleothMetrics.spacingS) {
-                Spacer(minLength: 0)
-                Button("Not now") { calendarSuggestionDismissed = true }
-                Button("Enable") {
-                    calendarSuggestionDismissed = true
-                    Task { await controller.requestCalendarAccess() }
-                }
-                .keyboardShortcut(.defaultAction)
+        CalendarSuggestionCard(
+            summaryAI: AIInUse(controller.providerStatus?.summary, pick: controller.settings.effectiveProviderSettings.pick, for: .summary),
+            notNow: { calendarSuggestionDismissed = true },
+            enable: {
+                calendarSuggestionDismissed = true
+                Task { await controller.requestCalendarAccess() }
             }
-            .controlSize(.small)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .kleothCard(padding: KleothMetrics.spacingM)
+        )
     }
 
     /// Today's next events (`RecordingController.upcomingEvents`): time, title
@@ -290,6 +278,8 @@ struct MenuView: View {
             // recording can start immediately.
             .disabled(!controller.consentAcknowledged)
 
+            if let failure = controller.startFailure { StartFailureLine(failure) }
+
             statusLine
 
             if let progress = controller.modelDownloadProgress {
@@ -416,7 +406,7 @@ struct MenuView: View {
     /// just the resting "Idle".
     @ViewBuilder
     private var statusLine: some View {
-        if !isIdleStatus {
+        if !isIdleStatus, controller.statusMessage != controller.startFailure {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                 HStack(spacing: KleothMetrics.spacingS) {
                     // Indeterminate spinner only when there's no determinate
@@ -463,12 +453,11 @@ struct MenuView: View {
     /// Only ever shown in the enabled-but-untrusted state (design §7).
     private var dictationAccessNotice: some View {
         Button { dictation.requestAccessibility() } label: {
-            Label("Dictation needs Accessibility access", systemImage: "exclamationmark.triangle")
+            KleothStatusLabel("Dictation needs Accessibility access", systemImage: "exclamationmark.triangle", tone: .pending)
                 .font(.caption)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.kleothRow)
-        .foregroundStyle(KleothPalette.pendingTint)
         .help("Grant Kleoth Accessibility access so the fn+shift dictation hotkey and paste can work")
     }
 
@@ -555,7 +544,7 @@ struct MenuView: View {
             KleothSectionHeader("Recent meetings", systemImage: "clock.arrow.circlepath")
 
             if controller.recentMeetings.isEmpty {
-                Text("No meetings yet. Record a call, or run `kleoth transcribe` — they show up here automatically.")
+                Text(SettingsText.noMeetings)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -566,10 +555,7 @@ struct MenuView: View {
                     let shown = Array(controller.recentMeetings.prefix(recentLimit))
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, meeting in
                         Button { openHistory(select: meeting.id) } label: {
-                            RecentMeetingRow(
-                                meeting: meeting,
-                                isSummarizing: controller.isSummarizingMeeting(meeting.directory)
-                            )
+                            RecentMeetingRow(meeting: meeting, condition: controller.condition(of: meeting))
                         }
                         .buttonStyle(.kleothRow)
 
@@ -714,27 +700,60 @@ struct MenuView: View {
     }
 }
 
+// MARK: - Calendar suggestion
+
+/// Offers calendar access, and says who gets what from it.
+struct CalendarSuggestionCard: View {
+    private let summaryAI: AIInUse
+    private let notNow: () -> Void
+    private let enable: () -> Void
+
+    init(summaryAI: AIInUse, notNow: @escaping () -> Void, enable: @escaping () -> Void) {
+        self.summaryAI = summaryAI
+        self.notNow = notNow
+        self.enable = enable
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            Label {
+                Text(SettingsText.calendarCard(summaryAI: summaryAI))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "calendar")
+            }
+            .font(.callout)
+            HStack(spacing: KleothMetrics.spacingS) {
+                Spacer(minLength: 0)
+                Button("Not now", action: notNow)
+                Button("Enable", action: enable)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kleothCard(padding: KleothMetrics.spacingM)
+    }
+}
+
 // MARK: - Recent meeting row
 
-/// One tappable row in the popover's recent list: a speaker-style status dot, the
-/// title, a secondary time · duration line, and a trailing tier badge (or an
-/// "Untranscribed" chip). Highlights on hover so it reads as actionable, and
-/// matches the History sidebar's badge language. No costs here — provider usage
-/// lives in Settings → Usage only.
-private struct RecentMeetingRow: View {
+/// One tappable row in the popover's recent list: a status dot, the title, a
+/// secondary time · duration line, the meeting's state (`MeetingStateLabel`),
+/// and a trailing "Cloud" badge. Highlights on hover so it reads as
+/// actionable. No costs here — provider usage lives in Settings → Usage only.
+struct RecentMeetingRow: View {
     let meeting: RecentMeeting
-    /// Whether the in-flight run is a summary alone (Summarize), so the busy
-    /// label says "Summarizing…" rather than "Transcribing…".
-    let isSummarizing: Bool
+    /// What the row says about the meeting (`RecordingController.condition(of:)`).
+    let condition: MeetingCondition
     @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: KleothMetrics.spacingM) {
-            // A small status dot: accent for processed meetings, orange for
-            // audio-only folders still awaiting transcription.
             Circle()
-                .fill(meeting.isProcessed ? Color.accentColor : KleothPalette.pendingTint)
+                .fill(dot)
                 .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(meeting.title)
@@ -746,11 +765,18 @@ private struct RecentMeetingRow: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                // Under the title, not beside it: a failure's reason needs the width.
+                MeetingStateLabel(condition)
+                    .padding(.top, 1)
             }
 
             Spacer(minLength: KleothMetrics.spacingS)
 
-            trailing
+            // On-device rows stay quiet: that's the default here.
+            if meeting.isProcessed, !condition.state.isWorking, TranscriptTier.isSOTA(meeting.transcriptTier) {
+                KleothTierBadge(isSOTA: true)
+                    .fixedSize()
+            }
         }
         .padding(.vertical, KleothMetrics.spacingS)
         .padding(.horizontal, KleothMetrics.spacingS)
@@ -761,6 +787,15 @@ private struct RecentMeetingRow: View {
                 .fill(Color.primary.opacity(isHovering ? 0.06 : 0))
         )
         .onHover { isHovering = $0 }
+    }
+
+    /// Orange for sound still to transcribe, red for a failure, else the accent.
+    private var dot: Color {
+        switch condition.state {
+        case .notTranscribed: KleothPalette.pendingTint
+        case .failed: KleothPalette.failureTint
+        default: .accentColor
+        }
     }
 
     /// "5:26 PM · 12m 03s" — falls back to the day when no clock time is known.
@@ -775,28 +810,6 @@ private struct RecentMeetingRow: View {
             parts.append(duration)
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// Trailing accessory: a live spinner while the meeting is queued/being
-    /// transcribed or summarized in the background, a "Cloud" badge for
-    /// cloud-transcribed meetings, or an "Untranscribed" chip for audio-only
-    /// folders. On-device rows stay quiet — that's the default, so it needs no
-    /// badge in this compact list.
-    @ViewBuilder
-    private var trailing: some View {
-        if meeting.isTranscribing {
-            HStack(spacing: KleothMetrics.spacingXS) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(isSummarizing ? "Summarizing…" : "Transcribing…")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        } else if !meeting.isProcessed {
-            KleothPill("Untranscribed", tint: KleothPalette.pendingTint)
-        } else if TranscriptTier.isSOTA(meeting.transcriptTier) {
-            KleothTierBadge(isSOTA: true)
-        }
     }
 }
 
