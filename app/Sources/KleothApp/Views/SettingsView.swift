@@ -294,6 +294,10 @@ struct SettingsView: View {
         return nil
     }
 
+    private func modelRow(_ task: AIProvider.Task) -> AIModelRow {
+        AIModelRow(controller.providerStatus, pick: controller.settings.effectiveProviderSettings.pick, for: task)
+    }
+
     /// The model ids the local server currently lists.
     private var serverModels: [String] {
         if case let .available(_, models)? = controller.providerStatus?.snapshot[.localServer] { return models }
@@ -356,7 +360,7 @@ struct SettingsView: View {
                 dictationModel: $dictationModel,
                 dictionaryText: $dictionaryText,
                 availableModels: availableModels,
-                provider: resolvedProvider(.dictation) ?? .openRouter,
+                modelRow: modelRow(.dictation),
                 providerModel: $dictationProviderModel,
                 serverModels: serverModels
             )
@@ -565,11 +569,10 @@ struct SettingsView: View {
     }
 
     private var summarizationSection: some View {
-        Section {
-            // OpenRouter is the only provider with a catalog to pick from; every
-            // other one gets the control its `modelChoice` asks for.
-            let provider = resolvedProvider(.summary) ?? .openRouter
-            if provider == .openRouter {
+        let row = modelRow(.summary)
+        return Section {
+            AIModelControl(title: "Model", row: row, task: .summary,
+                           model: $summaryProviderModel, serverModels: serverModels) {
                 Picker("Default model", selection: $selectedModel) {
                     ForEach(availableModels, id: \.self) { model in
                         Text(modelLabel(model)).tag(model)
@@ -579,29 +582,28 @@ struct SettingsView: View {
                     guard newValue != controller.settings.defaultModel else { return }
                     controller.updateDefaultModel(newValue)
                 }
-            } else {
-                ProviderModelField(title: "Model", provider: provider, task: .summary,
-                                   model: $summaryProviderModel, serverModels: serverModels)
             }
         } header: {
             HStack(spacing: KleothMetrics.spacingS) {
                 Text("Summarization")
-                if isRefreshingModels {
-                    ProgressView()
-                        .controlSize(.small)
+                if row == .model(.openRouter) {
+                    if isRefreshingModels {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Button {
+                        Task { await refreshModels() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .imageScale(.small)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Refresh the model list from OpenRouter")
+                    .accessibilityLabel("Refresh model list")
+                    .disabled(isRefreshingModels)
                 }
-                Button {
-                    Task { await refreshModels() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .imageScale(.small)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .help("Refresh the model list from OpenRouter")
-                .accessibilityLabel("Refresh model list")
-                .disabled(isRefreshingModels)
             }
         } footer: {
             captionFooter(SettingsText.summaryModel(controller.aiInUse(.summary)))

@@ -26,9 +26,8 @@ struct SettingsDictationSection: View {
     /// summary default and `dictationModel`, so neither can vanish.
     let availableModels: [String]
 
-    /// The provider dictation polish resolves to; `.openRouter` renders the
-    /// catalog picker below, anything else a `ProviderModelField`.
-    let provider: AIProvider
+    /// The AI dictation polish runs on, or its state.
+    let modelRow: AIModelRow
     @Binding var providerModel: String
     let serverModels: [String]
 
@@ -67,7 +66,8 @@ struct SettingsDictationSection: View {
                 globeKeyHint
             }
 
-            if provider == .openRouter {
+            AIModelControl(title: "Polish model", row: modelRow, task: .dictation,
+                           model: $providerModel, serverModels: serverModels) {
                 Picker("Polish model", selection: $dictationModel) {
                     ForEach(pickerModels, id: \.self) { model in
                         Text(modelLabel(model)).tag(model)
@@ -78,9 +78,6 @@ struct SettingsDictationSection: View {
                     guard newValue != dictation.dictationModel else { return }
                     dictation.setDictationModel(newValue)
                 }
-            } else {
-                ProviderModelField(title: "Polish model", provider: provider, task: .dictation,
-                                   model: $providerModel, serverModels: serverModels)
             }
 
             Toggle("Also clean up short dictations and chat messages", isOn: polishAlwaysBinding)
