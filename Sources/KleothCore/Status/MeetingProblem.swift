@@ -5,8 +5,7 @@ public enum MeetingProblem: Sendable, Equatable {
     case summaryFailed(String)
     /// `picked`: the user chose this AI (not Automatic). `asked`: the user clicked Summarize.
     case noSummaryAI(ProviderError, picked: Bool, asked: Bool)
-    /// `restored`: the old transcript is back.
-    case transcriptionFailed(String, MeetingEngine, restored: Bool)
+    case transcriptionFailed(String, MeetingEngine)
     case transcriptNotPutAway(String, MeetingEngine)
     case stopFailed(String)
     case soundFinishedAfterTranscript
@@ -42,8 +41,8 @@ public enum MeetingProblem: Sendable, Equatable {
             return asked ? .statusLine("No AI is set up.") : .nothing
         case .noSummaryAI(let error, let picked, let asked):
             return picked || asked ? .keep(.summary, AfterMeetingText.line(error.localizedDescription), nil) : .nothing
-        case .transcriptionFailed(let reason, let engine, let restored):
-            return .keep(.transcription, AfterMeetingText.line((restored ? "The earlier transcript is back. " : "") + reason), engine)
+        case .transcriptionFailed(let reason, let engine):
+            return .keep(.transcription, AfterMeetingText.line(reason), engine)
         case .transcriptNotPutAway(let reason, let engine):
             return .keep(.transcription, AfterMeetingText.line("Not started: the saved transcript can't be moved. " + reason), engine)
         case .stopFailed(let reason):

@@ -96,9 +96,9 @@ import Testing
         #expect(!message.contains("abc.def") && !message.contains("@") && !message.contains("first line"))
         try store.recordFailure(.summary, message: " \n ", at: at, in: dir)
         #expect(store.load(in: dir).failure?.message == "No reason given.")
-        try store.recordFailure(.summary, message: "The earlier transcript is back. " + String(repeating: "long ", count: 200), at: at, in: dir)
+        try store.recordFailure(.summary, message: "No credit left on the account. " + String(repeating: "long ", count: 200), at: at, in: dir)
         let long = try #require(store.load(in: dir).failure?.message)
-        #expect(long.count <= 300 && long.hasPrefix("The earlier transcript is back."))
+        #expect(long.count <= 300 && long.hasPrefix("No credit left on the account."))
     }
 
     @Test func aFailureCanBeKeptAfterARewrite() throws {

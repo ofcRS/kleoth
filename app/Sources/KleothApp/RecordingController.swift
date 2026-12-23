@@ -2428,7 +2428,7 @@ public final class RecordingController: ObservableObject {
             // A failed import leaves a folder with nothing in it, which no
             // list shows: the status line only.
             let isListed = hasListRow || existing != nil
-            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice, restored: false), in: isListed ? meetingDir : nil)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice), in: isListed ? meetingDir : nil)
         }
     }
 
@@ -2623,7 +2623,6 @@ public final class RecordingController: ObservableObject {
         } catch {
             // A failed rerun after the old set was archived would otherwise
             // demote the meeting to "Untranscribed" — restore the archive.
-            var restoredPrevious = false
             if let archivedTier,
                !fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path),
                fm.fileExists(
@@ -2632,11 +2631,11 @@ public final class RecordingController: ObservableObject {
                        .appendingPathComponent(archivedTier, isDirectory: true)
                        .appendingPathComponent("transcript.json").path
                ) {
-                restoredPrevious = (try? store.activateVariant(archivedTier, in: dir)) != nil
+                try? store.activateVariant(archivedTier, in: dir)
             }
             unmarkProcessing(dir)
             transcriptionProgress = nil
-            report(.transcriptionFailed(MeetingProblem.reason(for: error, engine: .cloud), .cloud, restored: restoredPrevious), in: dir)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error, engine: .cloud), .cloud), in: dir)
         }
     }
 
@@ -2797,7 +2796,6 @@ public final class RecordingController: ObservableObject {
         } catch {
             // A failed rerun after the old set was archived would otherwise
             // demote the meeting to "Untranscribed" — restore the archive.
-            var restoredPrevious = false
             if let archivedTier,
                !fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path),
                fm.fileExists(
@@ -2806,10 +2804,10 @@ public final class RecordingController: ObservableObject {
                        .appendingPathComponent(archivedTier, isDirectory: true)
                        .appendingPathComponent("transcript.json").path
                ) {
-                restoredPrevious = (try? store.activateVariant(archivedTier, in: dir)) != nil
+                try? store.activateVariant(archivedTier, in: dir)
             }
             unmarkProcessing(dir)
-            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice, restored: restoredPrevious), in: dir)
+            report(.transcriptionFailed(MeetingProblem.reason(for: error), .onDevice), in: dir)
         }
     }
 
