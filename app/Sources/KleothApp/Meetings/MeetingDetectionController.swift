@@ -206,6 +206,14 @@ final class MeetingDetectionController: ObservableObject {
 
     // MARK: - Settings
 
+    /// What Settings shows in a demo picture. Nothing is written or watched.
+    func showInDemo(isEnabled: Bool, ignored: [String: String] = [:], unavailableReason: String? = nil) {
+        guard DemoMode.isOn else { return }
+        self.isEnabled = isEnabled
+        self.ignored = ignored
+        self.unavailableReason = unavailableReason
+    }
+
     /// Refused (nothing changes) while the settings can't be read.
     func setEnabled(_ on: Bool) {
         guard on != isEnabled,

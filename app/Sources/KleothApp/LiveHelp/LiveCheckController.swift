@@ -158,7 +158,29 @@ final class LiveCheckController: ObservableObject {
     /// Off, ready, or on and missing what a press needs (Settings' hint, the
     /// Overview). The hotkey is held only when ready.
     var readiness: FeatureReadiness {
-        settings.readiness(hasScribeKey: !(AppConfig.credentials().elevenLabsKey ?? "").isEmpty)
+        settings.readiness(hasScribeKey: demoHasKey || !(AppConfig.credentials().elevenLabsKey ?? "").isEmpty)
+    }
+
+    /// A demo picture shows a key (a demo launch itself never has one).
+    private var demoHasKey = false
+
+    /// What Settings shows in a demo picture. Nothing is written, no hotkey is held.
+    func showInDemo(settings: LiveCheckSettings, hasKey: Bool, testResult: TestResult? = nil, shortcutCollides: Bool = false) {
+        guard DemoMode.isOn else { return }
+        demoHasKey = hasKey
+        self.settings = settings
+        self.testResult = testResult
+        self.shortcutCollides = shortcutCollides
+    }
+
+    /// The agent sheet's Save or Turn On: its changes, then the switch, so
+    /// Check that is never on before its values. A cleared field shows
+    /// config.json's value again. A write the Keychain refuses stops nothing:
+    /// memory holds it, and Try Again writes it.
+    func save(_ changes: [SettingsChange], turningOn: Bool) {
+        guard !DemoMode.isOn else { return }
+        for change in changes { _ = Keychain.set(change.value, change.key) }
+        if turningOn { setEnabled(true) } else { reload() }
     }
 
     /// Settings' switch turned on without a host or project: both, checked,
@@ -365,7 +387,7 @@ final class LiveCheckController: ObservableObject {
                 let key = AppConfig.credentials().elevenLabsKey ?? ""
                 result = .passed(
                     String(format: "Reached t3 on %@ and found the project in %.1f s.", settings.host, seconds)
-                        + (key.isEmpty ? " Add an ElevenLabs key (Settings → Accounts): Check that transcribes with Scribe." : "")
+                        + (key.isEmpty ? " Add an ElevenLabs key (Settings → AI and Keys): Check that transcribes with Scribe." : "")
                 )
             } catch is CancellationError {
                 return
@@ -429,7 +451,7 @@ final class LiveCheckController: ObservableObject {
             return "This meeting started before Check that was turned on. It works from the next meeting."
         }
         if (AppConfig.credentials().elevenLabsKey ?? "").isEmpty {
-            return "Check that needs an ElevenLabs API key (Settings → Accounts): it transcribes the call with ElevenLabs Scribe."
+            return "Check that needs an ElevenLabs API key (Settings → AI and Keys): it transcribes the call with ElevenLabs Scribe."
         }
         return nil
     }
@@ -592,7 +614,7 @@ final class LiveCheckController: ObservableObject {
             throw LiveCheckError("This meeting started before Check that was turned on.")
         }
         guard let transcriber = makeTranscriber() else {
-            throw LiveCheckError("Check that needs an ElevenLabs API key (Settings → Accounts).")
+            throw LiveCheckError("Check that needs an ElevenLabs API key (Settings → AI and Keys).")
         }
         return (session, press, .tail(tail, transcriber))
     }

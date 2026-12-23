@@ -39,6 +39,10 @@ final class DemoDirector {
         /// Settings, the welcome steps and the notices, light then dark. Drawn
         /// like `rating`, from what `make-pages-data.ts` writes.
         case pages
+        /// Every Settings page, whole, with everything off, on, lacking what it
+        /// needs, and with a local server here or elsewhere; then the states of
+        /// the window itself. Drawn like `rating` (`DemoSettingsPictures.swift`).
+        case settings
         /// The packaged-app smoke test (`app/smoke-test.sh`): History's three
         /// scopes with a meeting open, then Settings' six pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
@@ -84,7 +88,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, settings or smoke")
         }
         // The controllers History reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -145,7 +149,7 @@ final class DemoDirector {
         // A detail pane of about 700 pt, so the band is about 350 pt: inside
         // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
         case .cover: return CGSize(width: 1000, height: 680)
-        case .rating, .pages: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .rating, .pages, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -158,16 +162,16 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .pages ? 300 : 150))
+            try? await Task.sleep(for: .seconds(script == .settings ? 420 : script == .pages ? 300 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if script == .rating || script == .pages {
+            if [.rating, .pages, .settings].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
-                if script == .pages {
-                    await pagesScript(recording, dictation, screen)
-                } else {
-                    await ratingScript(recording)
+                switch script {
+                case .pages: await pagesScript(recording, dictation, screen)
+                case .settings: await settingsScript(recording, dictation, screen)
+                default: await ratingScript(recording)
                 }
                 return end(hold: 0)
             }
@@ -188,7 +192,7 @@ final class DemoDirector {
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
             case .cover: await coverScript(recording)
-            case .rating, .pages: break   // above, without a window
+            case .rating, .pages, .settings: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -418,15 +422,19 @@ final class DemoDirector {
     /// One picture of a view, drawn into an image in a window that is never
     /// ordered in: it only gives the view a window's appearance and scale.
     /// `wait` is how long the view needs until it looks the way it stays. With
-    /// `grows` a page taller than `size` is drawn at its whole height.
-    private func still<Content: View>(
+    /// `grows` a page taller than `size` is drawn at its whole height. A
+    /// `keyWindow` draws as the window in use, and still never is.
+    func still<Content: View>(
         _ content: Content, _ size: CGSize, _ caption: String, _ appearance: NSAppearance.Name,
-        wait: Double = 0.7, grows: ((CGFloat) -> Content)? = nil
+        wait: Double = 0.7, keyWindow: Bool = false, grows: ((CGFloat) -> Content)? = nil
     ) async {
         var size = size
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
+        let window = (keyWindow ? DemoWindow.self : NSWindow.self).init(
+            contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The view goes before the next picture's state comes: Settings saves
+        // what changed when it goes.
+        defer { window.contentView = nil }
         window.appearance = NSAppearance(named: appearance)
         func show(_ content: Content) -> NSView {
             let host = NSHostingView(rootView: content
@@ -455,7 +463,7 @@ final class DemoDirector {
     }
 
     /// Hands one picture to the writer. One flat colour is a view that drew nothing.
-    private func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String) {
+    func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String) {
         guard let image = rep.cgImage else { return failures.append("\(caption): not drawn") }
         if Self.isFlat(rep) { failures.append("\(caption): an empty picture") }
         writer.add(image, pointSize: size, caption: caption, time: Double(pictures))

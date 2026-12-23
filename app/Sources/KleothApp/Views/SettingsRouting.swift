@@ -29,6 +29,8 @@ final class SettingsRouting: ObservableObject {
     }
 
     @Published private(set) var request: Request?
+    /// A sheet with unsaved fields is open: requests wait until it closes.
+    @Published var sheetIsOpen = false
     private var serial = 0
     /// The last request followed: each is followed once, so a later page
     /// switch by hand (or the window reopened) never goes back to it.
@@ -41,9 +43,9 @@ final class SettingsRouting: ObservableObject {
         request = Request(page: page, anchor: anchor, serial: serial)
     }
 
-    /// The request not followed yet, if any.
+    /// The request not followed yet, if any; none while a sheet is open.
     var pending: Request? {
-        guard let request, request.serial > handled else { return nil }
+        guard !sheetIsOpen, let request, request.serial > handled else { return nil }
         return request
     }
 

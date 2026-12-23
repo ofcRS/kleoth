@@ -736,11 +736,7 @@ public final class RecordingController: ObservableObject {
     /// store, no prompt) — at launch, when the popover opens and after a
     /// request. Access can change in System Settings while Kleoth runs.
     public func refreshCalendarStatus() {
-        guard !DemoMode.isOn else {
-            calendarAuthorized = false
-            calendarAccessUndetermined = false
-            return
-        }
+        guard !DemoMode.isOn else { return }    // no access, or what `showInDemo` set
         let status = EKEventStore.authorizationStatus(for: .event)
         if calendarAuthorized != (status == .fullAccess) { calendarAuthorized = (status == .fullAccess) }
         if calendarAccessUndetermined != (status == .notDetermined) { calendarAccessUndetermined = (status == .notDetermined) }
@@ -749,7 +745,10 @@ public final class RecordingController: ObservableObject {
 
     /// Calendar access was asked for and refused (or is restricted): Settings
     /// offers System Settings instead of a request that can no longer prompt.
-    public var calendarAccessRefused: Bool { !DemoMode.isOn && !calendarAuthorized && !calendarAccessUndetermined }
+    public var calendarAccessRefused: Bool {
+        DemoMode.isOn ? demoCalendarRefused : !calendarAuthorized && !calendarAccessUndetermined
+    }
+    private var demoCalendarRefused = false
 
     /// Reloads `upcomingEvents` off the main actor (the rest of today, read
     /// from the app's one store on its queue). Empty without access.
@@ -1056,7 +1055,8 @@ public final class RecordingController: ObservableObject {
     /// state in the onboarding UI without triggering a prompt. `nonisolated` so a
     /// view can read it synchronously off the main actor.
     nonisolated public static func microphoneStatus() -> AVAuthorizationStatus {
-        AVCaptureDevice.authorizationStatus(for: .audio)
+        if let demoMicrophoneStatus { return demoMicrophoneStatus }
+        return AVCaptureDevice.authorizationStatus(for: .audio)
     }
 
     /// Triggers the one-time System Audio Recording permission prompt by creating
@@ -2129,6 +2129,26 @@ public final class RecordingController: ObservableObject {
         case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting, receiver: receiver)
         case .transcribeOnDevice: await transcribeSaved(meeting, receiver: receiver)
         }
+    }
+
+    /// Set only by `showInDemo`, on the main actor, before the pictures that show it.
+    nonisolated(unsafe) private static var demoMicrophoneStatus: AVAuthorizationStatus?
+
+    /// What Settings shows in a demo picture. `calendar`: allowed, refused or
+    /// (nil) never asked. Nothing is written, and nothing gets the invented
+    /// keys: what runs asks `AppConfig`, which has none on a demo launch.
+    func showInDemo(
+        settings: KleothCore.Settings?, credentials: Credentials?, providerStatus: ProviderStatus?,
+        calendar: Bool? = nil, microphone: AVAuthorizationStatus? = nil
+    ) {
+        guard DemoMode.isOn else { return }
+        if let settings { self.settings = settings }
+        if let credentials { self.credentials = credentials }
+        calendarAuthorized = calendar == true
+        demoCalendarRefused = calendar == false
+        Self.demoMicrophoneStatus = microphone
+        self.providerStatus = providerStatus
+        objectWillChange.send()
     }
 
     /// The states of a demo film's meetings (`work` and `messages` by standardized path).

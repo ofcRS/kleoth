@@ -190,8 +190,23 @@ final class ScreenRecordingController: ObservableObject {
 
     /// 1 Hz while the Settings pane is open, and on `didBecomeActive`.
     func refreshPermission() {
+        guard !DemoMode.isOn else { return }    // what `showInDemo` set
         let state = ScreenRecordingPermission.state(defaults: defaults)
         if permissionState != state { permissionState = state }
+    }
+
+    /// Permissions' button: macOS's question, asked once; afterwards macOS
+    /// answers with the stored choice. A new grant counts after a relaunch.
+    func requestPermission() {
+        guard !DemoMode.isOn else { return }
+        ScreenRecordingPermission.request(defaults: defaults)
+        refreshPermission()
+    }
+
+    /// What Settings shows in a demo picture.
+    func showInDemo(permission: ScreenRecordingPermission.State) {
+        guard DemoMode.isOn else { return }
+        permissionState = permission
     }
 
     // MARK: - Recordings library

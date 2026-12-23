@@ -47,6 +47,9 @@ import Testing
         var draft = loaded
         draft.text = "List the risks\n"; draft.name = " Risks"
         #expect(draft.changes(since: loaded).isEmpty)
+
+        let stored = PromptDraft(AfterMeetingSettings(promptText: "List the risks\n"))
+        #expect(stored.changes(since: stored).isEmpty)
     }
 
     /// What `load(config:)` reads back is what the sheet showed.

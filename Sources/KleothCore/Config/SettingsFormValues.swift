@@ -81,9 +81,9 @@ public struct SettingsFormValues: Equatable, Sendable {
     /// The fields to write when the window closes: those whose value differs
     /// from what was loaded, compared exactly (a cleared key differs, and is
     /// written as a clear), a model trimmed, as it is stored. A model filled
-    /// for another AI than the loaded one is no edit. None when nothing was loaded — the window never
-    /// showed the user's values (they could not be read), so it has nothing
-    /// of theirs to save.
+    /// for another AI than the loaded one is no edit. None when nothing was
+    /// loaded — the window never showed the user's values (they could not be
+    /// read), so it has nothing of theirs to save.
     public static func changedFields(loaded: SettingsFormValues?, current: SettingsFormValues) -> [Field] {
         guard let loaded else { return [] }
         return Field.allCases.filter { field in

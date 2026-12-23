@@ -310,6 +310,11 @@ import Foundation
         #expect(switched.write.isEmpty)
         now.summaryModel.text = "gpt-x"
         #expect(SettingsFormValues.commit(current: now, baseline: switched.baseline).write == [.summaryModel])
+
+        // The new AI's own model, filled in by the page, is no edit either.
+        let filled = SettingsFormValues.commit(current: now, baseline: opened)
+        #expect(filled.write.isEmpty)
+        #expect(filled.baseline?.summaryModel == now.summaryModel)
     }
 
     /// Saving another field leaves the model for the next commit, whoever it belongs to.

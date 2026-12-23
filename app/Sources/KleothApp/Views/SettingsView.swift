@@ -769,7 +769,8 @@ struct SettingsView: View {
             meetingDirs: controller.recentMeetings.map(\.directory),
             since: Date().addingTimeInterval(-30 * 86_400)
         )
-        guard hasUsageKeys else { return }
+        // A demo picture's key is invented: it never leaves the Mac.
+        guard hasUsageKeys, !DemoMode.isOn else { return }
         isLoadingUsage = true
         defer { isLoadingUsage = false }
         usageError = nil
