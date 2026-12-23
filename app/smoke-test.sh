@@ -12,7 +12,7 @@
 # crash, a failed check, or a hang, and prints why.
 #
 # Nothing of yours is read or written. The copy is KleothDemo.app (docs/plans/2026-09-24-demo-mode.md):
-# its own bundle id (dev.kleoth.demo: its own defaults, saved state and privacy grants, none of them
+# its own bundle id (branding-src/demo/demo-identity.sh: its own defaults, saved state and privacy grants, none of them
 # yours), no usage strings, ad hoc signed, over a copy of app/smoke/fixture. `-KleothDemo` gates the
 # Keychain, the hotkeys, the pill, the launch sweeps and the menu-bar item in code. Its windows sit
 # behind yours and never take focus. About 20 s. A failure shows macOS's crash dialog: that is the
@@ -20,6 +20,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"     # the app/ package directory
+source "$DIR/branding-src/demo/demo-identity.sh"
 SRC="${1:-$DIR/dist/Kleoth.app}"
 [ -x "$SRC/Contents/MacOS/Kleoth" ] || { echo "smoke: no app at $SRC (run make-app.sh release first)" >&2; exit 1; }
 SRC="$(cd "$SRC" && pwd)"
@@ -32,20 +33,13 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 HIDDEN=()   # build folders moved aside, restored by cleanup
 PID=""
 
-forget_demo_identity() {
-  defaults delete dev.kleoth.demo >/dev/null 2>&1 || true
-  tccutil reset All dev.kleoth.demo >/dev/null 2>&1 || true
-  rm -rf "$HOME/Library/Saved Application State/dev.kleoth.demo.savedState" \
-         "$(getconf DARWIN_USER_CACHE_DIR)dev.kleoth.demo" "$HOME/Library/Caches/dev.kleoth.demo"
-}
-
 cleanup() {
   [ -n "$PID" ] && kill -9 "$PID" 2>/dev/null || true
   for ROOT in "${HIDDEN[@]+"${HIDDEN[@]}"}"; do
     mv "$ROOT.smoke-aside" "$ROOT" && echo "smoke: restored $ROOT"
   done
+  forget_demo_identity "$DEMO_ID"    # tccutil knows the id only while the copy is registered
   [ -d "$APP" ] && "$LSREGISTER" -u "$APP" 2>/dev/null || true
-  forget_demo_identity
   if [ -n "${KLEOTH_SMOKE_FRAMES:-}" ] && [ -d "$FILM" ]; then
     mkdir -p "$KLEOTH_SMOKE_FRAMES"
     cp "$FILM"/frame-*.png "$KLEOTH_SMOKE_FRAMES"/ 2>/dev/null || true
@@ -55,11 +49,12 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+forget_dead_demo_runs
 
 # --- KleothDemo.app: the app as shipped, under another identity, with nothing it could ask for ---
 cp -R "$SRC" "$APP"
 PLIST="$APP/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string dev.kleoth.demo "$PLIST"
+plutil -replace CFBundleIdentifier -string "$DEMO_ID" "$PLIST"
 plutil -replace CFBundleName -string "Kleoth Demo" "$PLIST"
 for key in CFBundleURLTypes NSMicrophoneUsageDescription NSAudioCaptureUsageDescription \
            NSCalendarsUsageDescription NSCalendarsFullAccessUsageDescription NSRemindersFullAccessUsageDescription; do
@@ -68,7 +63,7 @@ done
 # Ad hoc, no entitlements: not the "Kleoth Self-Signed" identity your grants belong to.
 codesign --force --sign - "$APP" >/dev/null 2>&1
 cp -R "$DIR/smoke/fixture" "$WORK/data"   # a copy: whatever the app writes stays in $WORK
-forget_demo_identity                      # a fresh copy: no shortcut set, so the recorder shows its label
+forget_demo_identity "$DEMO_ID"           # a fresh copy: no shortcut set, so the recorder shows its label
 
 # --- "another Mac": every build folder the binary could fall back to, out of the way ---
 while IFS= read -r ROOT; do
@@ -113,7 +108,8 @@ grep -v '^demo:' "$LOG" | tail -20 >&2 || true
 REPORT=""
 if [ "$STATUS" -gt 128 ]; then
   for _ in $(seq 1 15); do
-    REPORT="$(find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'Kleoth*.ips' -newer "$WORK/started" 2>/dev/null | head -1)"
+    REPORT="$(find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'Kleoth*.ips' -newer "$WORK/started" \
+      -exec grep -lF "\"$DEMO_ID\"" {} + 2>/dev/null | head -1 || true)"
     [ -n "$REPORT" ] && break
     sleep 1
   done

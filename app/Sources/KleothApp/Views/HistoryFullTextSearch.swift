@@ -72,7 +72,7 @@ private final class IndexShelf: @unchecked Sendable {
         defer { lock.unlock() }
         if let index = indexes[root.path] { return index }
         let cache: URL? = DemoMode.isOn
-            ? FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-demo-search", isDirectory: true)
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "kleoth-demo").search", isDirectory: true)
             : nil
         let index = MeetingSearchIndex(library: MeetingLibrary(root: root), cacheDirectory: cache)
         indexes[root.path] = index

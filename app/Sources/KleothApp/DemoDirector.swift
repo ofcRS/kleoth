@@ -77,8 +77,8 @@ final class DemoDirector {
     static func start() {
         // The copy make-app-demos.sh assembles, with its own defaults, saved
         // state and privacy grants — never the installed app, never a bare binary.
-        guard Bundle.main.bundleIdentifier == "dev.kleoth.demo" else {
-            return quit("-KleothDemo runs only as dev.kleoth.demo — use app/branding-src/demo/make-app-demos.sh")
+        guard Bundle.main.bundleIdentifier?.hasPrefix("dev.kleoth.demo.") == true else {
+            return quit("-KleothDemo runs only as dev.kleoth.demo.<run> — use app/branding-src/demo/make-app-demos.sh")
         }
         guard let folder = DemoMode.folder,
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(folderMarker).path) else {

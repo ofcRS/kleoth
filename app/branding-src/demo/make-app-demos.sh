@@ -15,7 +15,7 @@
 # folder of fictional copies carrying the same marker, like the covers-hero fixtures; without
 # one it runs make-demo-data.ts into a temp folder first. Nothing of yours is read or written:
 # the films come from a temporary copy of the app, KleothDemo.app, with its own bundle id
-# (dev.kleoth.demo: its own defaults, saved state and privacy grants — none) started with
+# (demo-identity.sh: this run's own defaults, saved state and privacy grants — none) started with
 # -KleothDemo, which gates the Keychain, the hotkeys, the pill, the launch sweeps and the
 # menu-bar item in code. It runs in a sandbox (demo.sb) that kills it when it looks at ~/Documents, ~/Kleoth
 # or your settings. Its History window films itself from BEHIND your windows and never takes focus; its
@@ -33,6 +33,7 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
+source app/branding-src/demo/demo-identity.sh
 command -v ffmpeg >/dev/null || { echo "ffmpeg not found (brew install ffmpeg)" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
@@ -42,15 +43,13 @@ PID=""
 cleanup() {
   [ -n "$PID" ] && kill -9 "$PID" 2>/dev/null || true
   pkill -f "$APP/Contents/MacOS/" 2>/dev/null || true
+  forget_demo_identity "$DEMO_ID"    # tccutil knows the id only while the copy is registered
   [ -d "$APP" ] && "$LSREGISTER" -u "$APP" 2>/dev/null || true
-  defaults delete dev.kleoth.demo >/dev/null 2>&1 || true
-  tccutil reset All dev.kleoth.demo >/dev/null 2>&1 || true
-  rm -rf "$HOME/Library/Saved Application State/dev.kleoth.demo.savedState" \
-         "$(getconf DARWIN_USER_CACHE_DIR)dev.kleoth.demo" "$HOME/Library/Caches/dev.kleoth.demo"
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+forget_dead_demo_runs
 
 DATA="${1:-}"
 if [ -z "$DATA" ]; then
@@ -71,7 +70,7 @@ bash app/sdk-stamp.sh check app/.build/debug/KleothApp
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp app/bundle/Info.plist "$APP/Contents/Info.plist"
 PLIST="$APP/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string dev.kleoth.demo "$PLIST"
+plutil -replace CFBundleIdentifier -string "$DEMO_ID" "$PLIST"
 plutil -replace CFBundleName -string "Kleoth Demo" "$PLIST"
 plutil -replace CFBundleDisplayName -string "Kleoth Demo" "$PLIST"
 # No kleoth:// routing, and no usage strings: a missed gate that reached for the mic,

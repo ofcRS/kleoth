@@ -5,7 +5,7 @@ import Foundation
 /// touches nothing of the user's (design: `docs/plans/2026-09-24-demo-mode.md`).
 ///
 /// `app/branding-src/demo/make-app-demos.sh` runs it from a temporary copy
-/// of the app with its own bundle id (`dev.kleoth.demo`), so a demo run has
+/// of the app with its own bundle id (`dev.kleoth.demo.<run>`), so a demo run has
 /// its own defaults, saved state and privacy grants. This flag is the second
 /// layer, in code. When it is set:
 /// - `KleothMain` never starts `KleothApp`: no menu-bar item, no
