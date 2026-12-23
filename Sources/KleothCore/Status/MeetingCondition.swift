@@ -1,0 +1,150 @@
+import Foundation
+
+/// What Try Again does.
+public enum MeetingRetry: Sendable, Equatable { case summarize, transcribeOnDevice, transcribeInCloud }
+
+/// What the app is doing with a meeting now.
+public enum MeetingWork: Sendable, Equatable { case saving, waiting, transcribing, summarizing }
+
+/// The one state of a meeting (redesign §5.2), the same in the list, the page,
+/// the popover and VoiceOver.
+public enum MeetingState: Sendable, Equatable {
+    case recording, saving, waiting, transcribing, summarizing, failed(String), notTranscribed, noSummary, ready
+
+    /// Nil for ready.
+    public var words: String? {
+        switch self {
+        case .recording: return "Recording"
+        case .saving: return "Saving…"
+        case .waiting: return "Waiting"
+        case .transcribing: return "Transcribing…"
+        case .summarizing: return "Writing the summary…"
+        case .failed(let reason): return reason
+        case .notTranscribed: return "Not transcribed"
+        case .noSummary: return "No summary"
+        case .ready: return nil
+        }
+    }
+
+    public var isWorking: Bool {
+        switch self {
+        case .saving, .waiting, .transcribing, .summarizing: return true
+        case .recording, .failed, .notTranscribed, .noSummary, .ready: return false
+        }
+    }
+}
+
+/// Something to say about a meeting beside its state.
+public struct MeetingNote: Sendable, Equatable, Identifiable {
+    public enum Kind: String, Sendable { case message, failure, missingMicrophone, damagedLane }
+    public var kind: Kind
+    /// For a row, and the card's first line.
+    public var title: String
+    /// The card's second line.
+    public var detail: String?
+    /// Nil = no Try Again.
+    public var retry: MeetingRetry?
+
+    public init(kind: Kind, title: String, detail: String? = nil, retry: MeetingRetry? = nil) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.retry = retry
+    }
+
+    public var id: String { "\(kind.rawValue) \(title)" }
+}
+
+/// What is known about a meeting, from its folder and the app's memory.
+public struct MeetingFacts: Sendable {
+    var isRecording: Bool
+    var work: MeetingWork?
+    var hasTranscript: Bool
+    var hasSummary: Bool
+    var status: MeetingStatus
+    /// True only now, so kept in memory.
+    var message: String?
+    /// The sentence about a side that can't be read.
+    var damagedLanes: String?
+    /// Dismissed for this launch, when `status.json` could not take it.
+    var hidesFailure: Bool
+    var hidesLaneNotes: Bool
+
+    public init(isRecording: Bool = false, work: MeetingWork? = nil, hasTranscript: Bool, hasSummary: Bool,
+                status: MeetingStatus = .init(), message: String? = nil, damagedLanes: String? = nil,
+                hidesFailure: Bool = false, hidesLaneNotes: Bool = false) {
+        self.isRecording = isRecording
+        self.work = work
+        self.hasTranscript = hasTranscript
+        self.hasSummary = hasSummary
+        self.status = status
+        self.message = message
+        self.damagedLanes = damagedLanes
+        self.hidesFailure = hidesFailure
+        self.hidesLaneNotes = hidesLaneNotes
+    }
+}
+
+public struct MeetingCondition: Sendable, Equatable {
+    public var state: MeetingState
+    public var notes: [MeetingNote]
+
+    public init(_ facts: MeetingFacts) {
+        // A capture or a job hides the last failure and message; the notes about the sound stay.
+        let isBusy = facts.isRecording || facts.work != nil
+        var failure = facts.status.failure
+        if isBusy || facts.hidesFailure || failure?.dismissedAt != nil { failure = nil }
+
+        if facts.isRecording {
+            state = .recording
+        } else if let work = facts.work {
+            switch work {
+            case .saving: state = .saving
+            case .waiting: state = .waiting
+            case .transcribing: state = .transcribing
+            case .summarizing: state = .summarizing
+            }
+        } else if !facts.hasTranscript {
+            // A failed summary says nothing about a transcript that isn't there.
+            if let failure, failure.step != .summary { state = .failed(failure.message) } else { state = .notTranscribed }
+        } else if !facts.hasSummary {
+            if let failure, failure.step == .summary { state = .failed(failure.message) } else { state = .noSummary }
+        } else {
+            state = .ready
+        }
+
+        notes = []
+        if !isBusy, let message = facts.message {
+            notes.append(MeetingNote(kind: .message, title: message))
+        }
+        if let failure {
+            notes.append(MeetingNote(kind: .failure, title: failure.step.title, detail: failure.message,
+                                     retry: Self.retry(failure, hasTranscript: facts.hasTranscript)))
+        }
+        guard !facts.hidesLaneNotes else { return }
+        if facts.status.microphoneMissing {
+            notes.append(MeetingNote(kind: .missingMicrophone, title: "Your microphone was not recorded"))
+        }
+        if let damaged = facts.damagedLanes {
+            notes.append(MeetingNote(kind: .damagedLane, title: damaged))
+        }
+    }
+
+    private static func retry(_ failure: MeetingFailure, hasTranscript: Bool) -> MeetingRetry? {
+        switch (failure.step, failure.engine) {
+        case (.summary, _): return hasTranscript ? .summarize : nil
+        case (.transcription, .onDevice): return .transcribeOnDevice
+        case (.transcription, .cloud): return .transcribeInCloud
+        case (.transcription, nil), (.audio, _): return nil
+        }
+    }
+
+    /// The state's words, else the first note's title.
+    public var rowText: String? { state.words ?? notes.first?.title }
+
+    /// The state and every note, for VoiceOver.
+    public var spoken: String? {
+        let parts = ([state.words] + notes.map(\.title)).compactMap { $0 }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ". ")
+    }
+}

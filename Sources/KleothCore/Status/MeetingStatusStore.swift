@@ -1,0 +1,183 @@
+import Foundation
+
+/// The step of a meeting that failed.
+public enum MeetingFailureStep: String, Codable, Sendable, CaseIterable {
+    case summary, transcription, audio
+
+    public var title: String {
+        switch self {
+        case .summary: return "Summary failed"
+        case .transcription: return "Transcription failed"
+        case .audio: return "Problem with the sound"
+        }
+    }
+
+    /// The file the step makes: a newer one means the failure is over.
+    var product: String {
+        self == .summary ? "summary.json" : "transcript.json"
+    }
+}
+
+/// Which transcription failed, so Try Again repeats that one.
+public enum MeetingEngine: String, Codable, Sendable {
+    case onDevice = "on_device"
+    case cloud
+}
+
+public struct MeetingFailure: Codable, Sendable, Equatable {
+    public var step: MeetingFailureStep
+    public var message: String
+    public var engine: MeetingEngine?
+    /// Whole seconds on disk.
+    public var at: Date
+    public var dismissedAt: Date?
+
+    public init(step: MeetingFailureStep, message: String, engine: MeetingEngine? = nil, at: Date, dismissedAt: Date? = nil) {
+        self.step = step
+        self.message = message
+        self.engine = engine
+        self.at = at
+        self.dismissedAt = dismissedAt
+    }
+}
+
+/// A meeting's `status.json`, decoded.
+public struct MeetingStatus: Sendable, Equatable {
+    public var failure: MeetingFailure?
+    /// `"mic"` is in `missing_lanes`.
+    public var microphoneMissing: Bool
+
+    public init(failure: MeetingFailure? = nil, microphoneMissing: Bool = false) {
+        self.failure = failure
+        self.microphoneMissing = microphoneMissing
+    }
+}
+
+/// Reads and writes a meeting's `status.json` (redesign §5.2): its last
+/// failure and the microphone that was not recorded. The app records; the
+/// core and the CLI only remove a failure or keep it current. Every
+/// read-modify-write holds `.status.lock`, changes only its own keys, and
+/// never goes through a link or over a file it can't read.
+public struct MeetingStatusStore: Sendable {
+    public static let fileName = "status.json", lockName = ".status.lock", messageLimit = 300
+
+    public enum Failure: Error, Equatable {
+        /// Something is at `status.json` that is not a file with a JSON object.
+        case unreadable
+    }
+
+    private static let microphone = "mic"
+
+    public init() {}
+
+    /// What the folder says, without a failure its step's file has outdated.
+    public func load(in dir: URL) -> MeetingStatus {
+        guard let object = try? Self.object(in: dir) else { return MeetingStatus() }
+        var failure = Self.failure(in: object)
+        if let found = failure, let made = Self.productSecond(of: found.step, in: dir), made > found.at { failure = nil }
+        return MeetingStatus(failure: failure, microphoneMissing: Self.lanes(in: object).contains { $0 as? String == Self.microphone })
+    }
+
+    /// Replaces the failure there was.
+    public func recordFailure(_ step: MeetingFailureStep, message: String, engine: MeetingEngine? = nil,
+                              at: Date, in dir: URL) throws {
+        let message = AfterMeetingText.scrubbedLastLine(of: message, limit: Self.messageLimit) ?? "No reason given."
+        let failure = try Self.encoded(MeetingFailure(step: step, message: message, engine: engine, at: at))
+        try change(in: dir) { $0["failure"] = failure }
+    }
+
+    public func recordMissingMicrophone(in dir: URL) throws {
+        try change(in: dir) { object in
+            let lanes = Self.lanes(in: object)
+            guard !lanes.contains(where: { $0 as? String == Self.microphone }) else { return }
+            object["missing_lanes"] = lanes + [Self.microphone]
+        }
+    }
+
+    public func dismissFailure(at: Date, in dir: URL) throws {
+        try change(in: dir) { object in
+            guard var failure = Self.failure(in: object) else { return }
+            failure.dismissedAt = at
+            try Self.update(&object, with: failure)
+        }
+    }
+
+    /// Removes the failure when it is one of `steps`; a step this version
+    /// doesn't know stays. A folder without one gets no lock file.
+    public func clearFailure(_ steps: Set<MeetingFailureStep> = Set(MeetingFailureStep.allCases), in dir: URL) throws {
+        func applies(_ object: [String: Any]) -> Bool {
+            steps.contains { $0.rawValue == (object["failure"] as? [String: Any])?["step"] as? String }
+        }
+        guard let object = try? Self.object(in: dir), applies(object) else { return }
+        try change(in: dir) { if applies($0) { $0["failure"] = nil } }
+    }
+
+    /// After a rewrite that made nothing new: `failure` gets the date of its
+    /// step's file, so it still counts. Nothing when another one is stored now.
+    public func keepFailure(_ failure: MeetingFailure, in dir: URL) throws {
+        guard let made = Self.productSecond(of: failure.step, in: dir), made > failure.at else { return }
+        try change(in: dir) { object in
+            guard var stored = Self.failure(in: object), stored == failure else { return }
+            stored.at = made
+            try Self.update(&object, with: stored)
+        }
+    }
+
+    // MARK: - Private
+
+    /// The one write path: reads again under the lock and writes only what
+    /// `body` changed. An object with nothing left in it is no file.
+    private func change(in dir: URL, _ body: (inout [String: Any]) throws -> Void) throws {
+        let lock = AfterMeetingLock(dir.appendingPathComponent(Self.lockName), wait: true)
+        defer { lock?.release() }
+        let before = try Self.object(in: dir) ?? [:]
+        var object = before
+        try body(&object)
+        guard !NSDictionary(dictionary: object).isEqual(to: before) else { return }
+        let url = dir.appendingPathComponent(Self.fileName)
+        if object.keys.allSatisfy({ $0 == "version" }) {
+            try FileManager.default.removeItem(at: url)
+            return
+        }
+        if object["version"] == nil { object["version"] = 1 }
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            .write(to: url, options: .atomic)
+    }
+
+    /// The file's object, nil when nothing is there.
+    private static func object(in dir: URL) throws -> [String: Any]? {
+        let url = dir.appendingPathComponent(fileName)
+        var info = stat()
+        if lstat(url.path, &info) != 0, errno == ENOENT { return nil }
+        guard let data = MeetingFiles.read(url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.unreadable }
+        return object
+    }
+
+    private static func failure(in object: [String: Any]) -> MeetingFailure? {
+        guard let value = object["failure"] as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+        return try? AfterMeetingStore.decoder.decode(MeetingFailure.self, from: data)
+    }
+
+    private static func lanes(in object: [String: Any]) -> [Any] {
+        object["missing_lanes"] as? [Any] ?? []
+    }
+
+    private static func encoded(_ failure: MeetingFailure) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: AfterMeetingStore.encoder.encode(failure)) as? [String: Any] ?? [:]
+    }
+
+    /// The stored failure with new values; a key this version doesn't know stays.
+    private static func update(_ object: inout [String: Any], with failure: MeetingFailure) throws {
+        let stored = object["failure"] as? [String: Any] ?? [:]
+        object["failure"] = stored.merging(try encoded(failure)) { $1 }
+    }
+
+    /// The whole second the step's file was written in: `at` has no fractions,
+    /// and a failure in the same second still counts.
+    private static func productSecond(of step: MeetingFailureStep, in dir: URL) -> Date? {
+        MeetingFiles.regularFile(dir.appendingPathComponent(step.product))
+            .map { Date(timeIntervalSince1970: Double($0.modified.tv_sec)) }
+    }
+}
