@@ -169,6 +169,28 @@ import Testing
         #expect(!isTransient(AfterMeetingPrompt.outcome(for: AfterMeetingPrompt.PromptTooLong(budget: 10))))
     }
 
+    /// `actions.json` keeps this line: a server's raw answer can quote the meeting.
+    @Test func aFailureHoldsNoRawAnswer() async throws {
+        let quoted = "The lens is late"
+        let cases: [(any Error, String)] = [
+            (OpenRouterError.httpError(status: 400, bodySnippet: "bad request near: \(quoted)"), "The AI answered HTTP 400."),
+            (OpenRouterError.httpError(status: 503, bodySnippet: #"{"error":{"message":"Busy, try later","input":"The lens is late"}}"#),
+             "The AI answered HTTP 503. Busy, try later."),
+            (ProviderError.backend(#"claude failed: {"type":"error","error":{"message":"Overloaded"},"input":"The lens is late"}"#),
+             "claude failed: Overloaded"),
+        ]
+        for (error, line) in cases {
+            let library = try LibraryFixture()
+            defer { library.remove() }
+            let dir = try AfterMeetingFixture.folder(in: library)
+            let client = MockChatClient(results: [.failure(error)])
+            let engine = AfterMeetingEngine(settings: settings(), promptBackend: { self.backend(client) })
+            try engine.begin(.prompt, in: dir, trigger: .automatic)
+            #expect(await engine.attempt(.prompt, in: dir)?.lastError == line)
+            #expect(try !String(contentsOf: dir.appendingPathComponent("actions.json"), encoding: .utf8).contains(quoted))
+        }
+    }
+
     @Test func anEmptyAnswerIsTriedAgainAndNothingIsWritten() async throws {
         let library = try LibraryFixture()
         defer { library.remove() }

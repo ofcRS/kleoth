@@ -209,7 +209,9 @@ public enum AfterMeetingPrompt {
     /// A failure, sorted for the retry table: the network, a timeout, a busy
     /// or rate-limited provider and a CLI's own error are worth trying again;
     /// a refused key, a missing provider, a prompt or meeting too long are not.
+    /// The line is the meetings' own reason: never a server's raw answer.
     public static func outcome(for error: any Error) -> AfterMeetingOutcome {
+        let reason = MeetingProblem.reason(for: error)
         switch error {
         case let error as PromptTooLong:
             return .permanent(error.description)
@@ -218,26 +220,22 @@ public enum AfterMeetingPrompt {
         case let error as ProviderError:
             switch error {
             case .timedOut, .unreachable, .backend:
-                return .transient(error.localizedDescription)
+                return .transient(reason)
             case .noProvider, .notInstalled, .notSignedIn, .modelMissing, .inputTooLong, .unsupported:
-                return .permanent(error.localizedDescription)
+                return .permanent(reason)
             }
         case let error as OpenRouterError:
             switch error {
-            case .httpError(let status, let snippet):
-                // The local server's client reports through OpenRouterError too:
-                // name no provider here (the record's detail names the one used).
-                let line = AfterMeetingText.line(snippet, limit: 160)
-                let message = "The AI provider answered HTTP \(status)\(line.isEmpty ? "" : ": \(line)")"
+            case .httpError(let status, _):
                 return [408, 425, 429].contains(status) || (500..<600).contains(status)
-                    ? .transient(message) : .permanent(message)
+                    ? .transient(reason) : .permanent(reason)
             case .noContent:
-                return .transient(error.localizedDescription)
+                return .transient(reason)
             }
         case is URLError:
-            return .transient("Couldn't reach the AI provider: \(error.localizedDescription)")
+            return .transient("Couldn't reach the AI provider: \(reason)")
         default:
-            return .permanent(error.localizedDescription)
+            return .permanent(reason)
         }
     }
 
