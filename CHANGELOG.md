@@ -16,7 +16,6 @@
 - The meetings folder is chosen, not typed.
 - Turning on dictation without an ElevenLabs key asks for it.
 - A pasted key is saved when you leave the field.
-- The Overview names the AI that gets a dictation's text.
 
 ### Removed
 
