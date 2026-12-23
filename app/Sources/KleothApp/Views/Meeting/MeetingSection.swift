@@ -42,7 +42,7 @@ struct MeetingSection<Trailing: View, Content: View>: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: KleothMetrics.spacingS)
-                trailing
+                HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingL) { trailing }
             }
             content
         }

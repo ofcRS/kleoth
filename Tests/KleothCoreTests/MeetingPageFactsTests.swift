@@ -69,6 +69,34 @@ import Testing
         #expect(MeetingPageFacts.due("2026-12-24") == "2026-12-24")
     }
 
+    /// The page shows a plain ISO date short, on its own day wherever the Mac is; anything else as written.
+    @Test func shownDue() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-31T23:30:00Z"))
+        func shown(_ due: String?, _ zone: String = "UTC", _ locale: String = "en_GB") -> String? {
+            MeetingPageFacts.shownDue(due, now: now, locale: Locale(identifier: locale), timeZone: TimeZone(identifier: zone)!)
+        }
+        for zone in ["UTC", "Pacific/Honolulu"] {
+            #expect(shown("2026-12-28", zone) == "28 Dec")
+            #expect(shown(" 2026-01-01 ", zone) == "1 Jan")
+            #expect(shown("2027-01-04", zone) == "4 Jan 2027")
+        }
+        // There it is 2027 already.
+        #expect(shown("2026-12-28", "Pacific/Kiritimati") == "28 Dec 2026")
+        #expect(shown("2027-01-04", "Pacific/Kiritimati") == "4 Jan")
+        #expect(shown("2026-12-28", "UTC", "en_US") == "Dec 28")
+        #expect(shown("2026-12-28", "UTC", "ru_RU")?.hasPrefix("28 дек") == true)
+        for text in ["Friday", "до пятницы", "2026-02-30", "2026-13-01", "2026-12-28T10:00", "by 2026-12-28", "28.12.2026", "2026-1-4"] {
+            #expect(shown(text) == text)
+        }
+        for text in [nil, "", " ", "null"] { #expect(shown(text) == nil) }
+    }
+
+    /// What leaves the page keeps the date the summary wrote.
+    @Test func copiedTasksKeepTheDate() {
+        let item = ActionItem(owner: "Tomas", task: "Check the crane", due: "2026-12-28")
+        #expect(MeetingCopyText.tasks([item], userNames: [], isDone: { _ in false }).contains("2026-12-28"))
+    }
+
     @Test func overview() {
         let two = MeetingPageFacts.overview("The lamp is late.\nIt comes Friday.\n \n\nInes calls.\n\nTomas checks.\n")
         #expect(two?.first == "The lamp is late.\nIt comes Friday." && two?.rest == "Ines calls.\n\nTomas checks.")

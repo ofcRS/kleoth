@@ -229,7 +229,7 @@ private struct MeetingTaskRow: View {
     }
 
     private var task: String { item.task.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var due: String? { MeetingPageFacts.due(item.due) }
+    private var due: String? { MeetingPageFacts.shownDue(item.due) }
     private var ownerName: String {
         switch owner {
         case .you: MeetingText.you

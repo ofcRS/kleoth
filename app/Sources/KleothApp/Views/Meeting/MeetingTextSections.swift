@@ -1,3 +1,4 @@
+import AppKit
 import KleothCore
 import SwiftUI
 
@@ -46,11 +47,13 @@ struct MeetingOverviewSection: View {
     }
 }
 
-/// A name and beside it what that person said; under it when narrow.
+/// A name and beside it what that person said; under it when narrow, or when a word of a name is too wide for the column.
 struct MeetingSaidSection: View {
     private let people: [SpeakerHighlight]
     private let transcript: Transcript?
     private let isNarrow: Bool
+    private static let nameWidth: CGFloat = 110
+    private static let dotSpacing: CGFloat = 6
 
     init(highlights: [SpeakerHighlight], transcript: Transcript?, isNarrow: Bool) {
         people = MeetingPageFacts.said(highlights)
@@ -60,14 +63,15 @@ struct MeetingSaidSection: View {
 
     var body: some View {
         if !people.isEmpty {
+            let isStacked = isNarrow || !people.allSatisfy { fits(shownName($0.speaker)) }
             MeetingSection("What each person said") {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
                     ForEach(Array(people.enumerated()), id: \.offset) { _, person in
-                        let layout = isNarrow
+                        let layout = isStacked
                             ? AnyLayout(VStackLayout(alignment: .leading, spacing: KleothMetrics.spacingXS))
                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingM))
                         layout {
-                            name(person.speaker)
+                            name(person.speaker, isStacked: isStacked)
                             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                                 ForEach(Array(person.highlights.enumerated()), id: \.offset) { _, line in
                                     Text(line)
@@ -83,15 +87,27 @@ struct MeetingSaidSection: View {
     }
 
     /// The summary has the name; the colour goes by the speaker's id, and is grey until the transcript is there.
-    private func name(_ speaker: String) -> some View {
-        let id = SpeakerDisplay.id(named: speaker, in: transcript) ?? speaker
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+    private func name(_ speaker: String, isStacked: Bool) -> some View {
+        let id = id(speaker)
+        return HStack(alignment: .firstTextBaseline, spacing: Self.dotSpacing) {
             SpeakerDot(color: transcript == nil ? .secondary : KleothPalette.speakerColor(forSpeakerId: id, name: speaker))
-            Text(SpeakerDisplay.name(id: id, name: speaker))
+            Text(shownName(speaker))
                 .fontWeight(.semibold)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: isNarrow ? nil : 110, alignment: .leading)
+        .frame(width: isStacked ? nil : Self.nameWidth, alignment: .leading)
+    }
+
+    private func id(_ speaker: String) -> String { SpeakerDisplay.id(named: speaker, in: transcript) ?? speaker }
+    private func shownName(_ speaker: String) -> String { SpeakerDisplay.name(id: id(speaker), name: speaker) }
+
+    /// Every word on one line of the column; a hyphen doesn't end a word.
+    private func fits(_ name: String) -> Bool {
+        let font = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold)
+        let room = Self.nameWidth - 8 - Self.dotSpacing
+        return name.split(whereSeparator: \.isWhitespace).allSatisfy {
+            (String($0) as NSString).size(withAttributes: [.font: font]).width.rounded(.up) <= room
+        }
     }
 }
 

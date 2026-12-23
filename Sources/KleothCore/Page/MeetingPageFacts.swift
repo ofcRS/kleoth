@@ -62,6 +62,26 @@ public enum MeetingPageFacts {
         return text.isEmpty || text.lowercased() == "null" ? nil : text
     }
 
+    /// `due` for the page: a plain ISO date short, as this Mac writes dates, with
+    /// the year only when it isn't this one. Anything else as written.
+    public static func shownDue(_ due: String?, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
+        guard let text = self.due(due) else { return nil }
+        guard text.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { return text }
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        // Read and written in one zone, so the day can't shift.
+        let utc = TimeZone(secondsFromGMT: 0)!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let day = DateComponents(calendar: calendar, year: parts[0], month: parts[1], day: parts[2])
+        guard day.isValidDate, let date = day.date else { return text }
+        calendar.timeZone = timeZone
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = utc
+        formatter.setLocalizedDateFormatFromTemplate(calendar.component(.year, from: now) == parts[0] ? "dMMM" : "dMMMy")
+        return formatter.string(from: date)
+    }
+
     /// The first paragraph and the others.
     public static func overview(_ text: String?) -> (first: String, rest: String?)? {
         let lines = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
