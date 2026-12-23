@@ -47,6 +47,7 @@ struct MeetingPlayerBar: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: size))
+                .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }

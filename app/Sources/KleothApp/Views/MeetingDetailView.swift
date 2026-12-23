@@ -195,7 +195,9 @@ struct MeetingDetailView: View {
                 meeting: meeting, picture: picture, width: paneWidth, hasSummary: summary != nil,
                 previewURL: $previewURL
             )
-            coverRating(isWide: paneWidth > 640)
+            MeetingRating(meeting: meeting, isWide: paneWidth > 640)
+                .padding(.horizontal)
+                .padding(.top, KleothMetrics.spacingM)
         }
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
             Text(meeting.title)
@@ -217,30 +219,6 @@ struct MeetingDetailView: View {
         .padding(.horizontal)
         .padding(.top, KleothMetrics.spacingL)
         .padding(.bottom, KleothMetrics.spacingM)
-    }
-
-    /// The rating row right under the cover: a question for a new cover, the
-    /// stars for a rated one, nothing for any other (`CoverRatingState`).
-    @ViewBuilder
-    private func coverRating(isWide: Bool) -> some View {
-        switch covers.ratingState(for: meeting.directory) {
-        case .none, .dismissed:
-            EmptyView()
-        case .ask(let record):
-            ratingRow(record, nil, isWide: isWide)
-        case .rated(let record, let rating):
-            ratingRow(record, rating, isWide: isWide)
-        }
-    }
-
-    private func ratingRow(_ record: CoverRecord, _ rating: CoverRating?, isWide: Bool) -> some View {
-        CoverRatingRow(
-            directory: meeting.directory, record: record, rating: rating,
-            draft: covers.ratingDraft(for: record, in: meeting.directory), isWide: isWide
-        )
-        .id(record.createdAt)
-        .padding(.horizontal)
-        .padding(.top, KleothMetrics.spacingM)
     }
 
     /// The TL;DR, when the summary has one: the headline under the title.

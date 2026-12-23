@@ -116,6 +116,15 @@ import Testing
         #expect(MeetingText.coverDrawing(hasPicture: false) == "Drawing a cover…" && MeetingText.coverDrawing(hasPicture: true) == "Drawing a new cover…")
         #expect(MeetingText.coverFailed("Codex timed out.", hasPicture: false) == "No cover: Codex timed out.")
         #expect(MeetingText.coverFailed("Codex timed out.", hasPicture: true) == "No new cover: Codex timed out.")
+        // What `CoverController` keeps starts with words of its own.
+        #expect(MeetingText.coverFailed(CoverDrawing.message(for: CoverError.noImage, engine: .codex), hasPicture: false)
+            == "No cover: Codex didn't draw an image")
+    }
+
+    @Test func whyATitleStays() {
+        #expect(MeetingText.renameWhileBusy == "This meeting is being worked on. Rename it when that is done.")
+        #expect(MeetingText.notRenamed("The disk is full.") == "Not renamed: The disk is full.")
+        #expect(words(MeetingText.renameWhileBusy) <= 14)
     }
 
     @Test func whoWroteAndDrew() {

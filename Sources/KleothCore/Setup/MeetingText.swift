@@ -65,6 +65,12 @@ public enum MeetingText {
     public static let transcriptUnreadable = "The transcript can't be read."
     public static let noWords = "No words were heard."
 
+    // MARK: - Title
+
+    public static let renameWhileBusy = "This meeting is being worked on. Rename it when that is done."
+
+    public static func notRenamed(_ reason: String) -> String { "Not renamed: \(reason)" }
+
     // MARK: - Tasks
 
     public static let you = "You"
@@ -94,8 +100,10 @@ public enum MeetingText {
 
     public static func coverDrawing(hasPicture: Bool) -> String { hasPicture ? "Drawing a new cover…" : "Drawing a cover…" }
 
+    /// `reason`: with or without the words `CoverDrawing` puts before it.
     public static func coverFailed(_ reason: String, hasPicture: Bool) -> String {
-        "\(hasPicture ? "No new cover" : "No cover"): \(reason)"
+        let prefix = CoverDrawing.failurePrefix
+        return "\(hasPicture ? "No new cover" : "No cover"): \(reason.hasPrefix(prefix) ? String(reason.dropFirst(prefix.count)) : reason)"
     }
 
     /// A cover that was `skipped` as sensitive.

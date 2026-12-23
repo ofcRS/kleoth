@@ -70,7 +70,7 @@ final class CoverController: ObservableObject {
     /// What the rating row holds but hasn't saved, per standardized path. Not
     /// published: a keystroke redraws the row only, not History.
     private var ratingDrafts: [String: CoverRatingDraft] = [:]
-    /// Meetings whose rating question was asked back with Rate This Cover…
+    /// Meetings whose rating row was asked back with Rate This Cover…
     private var reopenedRatings: Set<String> = []
     /// What the rating row shows, per standardized path, read off the main
     /// actor once per cover (design §11; `CoverRatingCache`): the page asks on
@@ -214,6 +214,20 @@ final class CoverController: ObservableObject {
         failures[key(dir)]
     }
 
+    /// ✕ on the page's line about it.
+    func dismissFailure(in dir: URL) {
+        failures[key(dir)] = nil
+    }
+
+    /// The cover's lines in a demo picture, and the engine they need. Nothing
+    /// is drawn there: no job is queued.
+    func showInDemo(engine: CoverEngine?, drawing: [URL] = [], failures: [URL: String] = [:]) {
+        guard DemoMode.isOn else { return }
+        self.engine = engine
+        busyPaths = Set(drawing.map(key))
+        self.failures = Dictionary(uniqueKeysWithValues: failures.map { (key($0.key), $0.value) })
+    }
+
     /// A deleted meeting: drop its failure line and unsaved rating, and cancel a running job for
     /// it so a trashed meeting doesn't cost one more paid call. No generation
     /// bump: the job is still current, so `runJob` cleans up after it as
@@ -289,9 +303,22 @@ final class CoverController: ObservableObject {
         try await write(rating, in: dir, shows: .dismissed(record))
     }
 
-    /// Rate This Cover… after a Not now.
+    /// Rate This Cover… after a Not now, or for a rated cover: its row opens
+    /// with what was saved.
     func reopenRating(in dir: URL) {
         reopenedRatings.insert(key(dir))
+        revision &+= 1
+    }
+
+    /// Whether a rated cover's row was asked back.
+    func isRatingReopened(in dir: URL) -> Bool {
+        reopenedRatings.contains(key(dir))
+    }
+
+    /// Cancel in the row of a rated cover: nothing is written.
+    func closeRating(in dir: URL) {
+        ratingDrafts[key(dir)] = nil
+        reopenedRatings.remove(key(dir))
         revision &+= 1
     }
 

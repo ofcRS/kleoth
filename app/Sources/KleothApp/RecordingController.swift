@@ -2025,13 +2025,17 @@ public final class RecordingController: ObservableObject {
     /// the Markdown artifacts re-rendered (via `MeetingStore.renameMeeting`).
     /// A user-chosen title is durable: summarization only ever overwrites
     /// placeholder titles (`MeetingMetadata.isPlaceholderTitle`).
-    public func renameMeeting(_ meeting: RecentMeeting, to newTitle: String) {
+    ///
+    /// Returns why the title stays, for the meeting's page; nil when it is
+    /// saved or there was nothing to change.
+    @discardableResult
+    public func renameMeeting(_ meeting: RecentMeeting, to newTitle: String) -> String? {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != meeting.title else { return }
+        guard !trimmed.isEmpty, trimmed != meeting.title else { return nil }
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else {
             statusMessage = "\"\(meeting.title)\" is still transcribing — rename it when it finishes."
-            return
+            return MeetingText.renameWhileBusy
         }
         do {
             let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
@@ -2040,8 +2044,10 @@ public final class RecordingController: ObservableObject {
             loadRecentMeetings()
             contentRevision &+= 1
             statusMessage = "Renamed to \"\(trimmed)\"."
+            return nil
         } catch {
             statusMessage = "Could not rename: \(error.localizedDescription)"
+            return MeetingText.notRenamed(error.localizedDescription)
         }
     }
 
