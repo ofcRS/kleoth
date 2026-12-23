@@ -88,7 +88,7 @@ a word seeks, double-clicking corrects it. It is a beta — no trimming, sharing
 
 Kleoth doesn't sell you another AI subscription. Summaries and dictation clean-up need a language
 model, and Kleoth uses whatever you already have, in this order, unless you pick one in
-Settings → Accounts:
+Settings → AI and Keys:
 
 | Provider | What it needs | Summaries | Dictation |
 |---|---|---|---|
@@ -190,8 +190,8 @@ lyre).
   and click **Transcribe** (free, on device), or turn on automatic transcription in Settings →
   Meetings. If an AI provider is available, the summary follows. Everything is also on disk in
   `~/Kleoth/meeting-<timestamp>/`.
-- **Dictate.** Turn on dictation in Settings → Dictation, allow Accessibility, and add an
-  ElevenLabs key in Settings → Accounts. Then hold **fn+shift** in any app, speak, and let go.
+- **Dictate.** Turn on dictation in Settings → Dictation, allow Accessibility, and give it an
+  ElevenLabs key when it asks. Then hold **fn+shift** in any app, speak, and let go.
 - **Record your screen.** Click the lyre → **Record screen…**, drag a region or press Return for
   the whole display, and click **Stop** in the pill's toolbar. The recording is transcribed on
   device and opens from History → Recordings.
@@ -202,29 +202,30 @@ Meetings and screen recordings need no API key.
 
 Open **Settings** from the menu bar. Everything in it is optional:
 
-- **Meetings** — the on-device model, the transcription language (auto-detected, or pinned),
-  automatic transcription after recording, the summary model, naming meetings after your
-  calendar event, call detection (off by default) and the apps you've said never to offer for,
-  and [meeting covers](#meeting-covers) (off by default).
-- **Dictation** — hold-to-talk on or off, the clean-up model, whether short dictations and chat
-  messages are cleaned up too, **Use the text you're dictating into** (on by default; see
-  [Data & privacy](#data--privacy) for what is read and sent), your personal dictionary, and
-  resetting the pill's position. Without an AI provider, the raw transcript is pasted as-is.
-- **Screen Recording** — the Screen Recording permission, and ways to start a recording or open
-  your recordings.
-- **Microphone** — one input for meetings, dictation and screen recordings; Automatic follows the
-  system input.
-- **Accounts** — which AI provider runs summaries and clean-up (Automatic, or one you pick), a local
-  server's URL, your ElevenLabs and OpenRouter keys, and usage. The ElevenLabs key needs the
-  `speech_to_text` permission.
-- **General** — the output folder (`~/Kleoth`), the start/stop recording hotkey, updates (the
-  version, the daily check on or off, Check for Updates…), and the welcome window.
+- **Overview** — what is ready, and what still needs a key, an AI or a permission.
+- **General** — your name, one microphone for meetings, dictation and screen recordings, the folder
+  (`~/Kleoth`), the recording shortcut, updates and the welcome tour.
+- **Meetings** — call detection (off by default) and the apps never to offer for, naming meetings from
+  your calendar, Check that (off by default), automatic transcription, the language spoken and the
+  on-device model.
+- **Summaries** — the model that writes them, personal context (off by default), names and
+  spellings, and [meeting covers](#meeting-covers) (off by default).
+- **Dictation** — on or off, the clean-up model, whether short dictations and chat messages are
+  cleaned up too, **Use the text around the cursor** (on by default; see
+  [Data & privacy](#data--privacy) for what is read and sent), and the pill's position. Without an AI,
+  the text is pasted as heard.
+- **AI and Keys** — which AI writes summaries and cleans up dictations (Automatic, or one you pick), a
+  local server's URL, your ElevenLabs and OpenRouter keys, the AI apps that can read your meetings,
+  and usage. The ElevenLabs key needs the `speech_to_text` permission.
+- **Automations** — what runs [after each summary](docs/after-meeting.md): a note, Reminders, your
+  prompt, your agent, a webhook, a command. All off by default.
+- **Permissions** — what macOS allows Kleoth to do.
 
 Keys are stored in the macOS Keychain.
 
 ### Meeting covers
 
-Off by default. Turn covers on in Settings → Meetings → Covers and each summarized meeting gets a
+Off by default. Turn covers on in Settings → Summaries and each summarized meeting gets a
 picture across the top of its page that shows what it was about, and a thumbnail on its History row.
 Click the picture to see it full size. There are six looks — Free hand, One set, One set with words,
 One story, Film poster and Brand world — and each meeting gets one at random, never one of the last
@@ -296,7 +297,7 @@ your Mac, and it starts only when the AI app starts it. Its tools:
 | `get_transcript` | the transcript as `[hh:mm:ss] Speaker: words`, by window, time range or speaker |
 | `list_action_items` | action items across meetings, by date, participant or owner |
 
-**Connect in one click.** **Settings → AI Apps** lists Claude Code, Claude Desktop, Cursor and Codex,
+**Connect in one click.** **Settings → AI and Keys** lists Claude Code, Claude Desktop, Cursor and Codex,
 says which are installed and connected, and connects or disconnects each with one button (with the
 right path, and your meetings folder if you moved it). Claude Code and Codex are set up through their
 own `mcp add`/`mcp remove` commands; Claude Desktop's and Cursor's JSON files are edited in place, every
@@ -368,7 +369,7 @@ server — there isn't one. What does leave, and when:
   server running and the Claude Code or Codex CLI signed in, your transcripts go to Anthropic or
   OpenAI under your account.
   To keep them on your Mac, pick a local server (Ollama, LM Studio) or, for dictation, Apple's
-  on-device model in Settings → Accounts (see [Bring your own AI](#bring-your-own-ai)).
+  on-device model in Settings → AI and Keys (see [Bring your own AI](#bring-your-own-ai)).
 - **Meeting covers** (off by default): a scene written from the summary goes to the image engine you
   pick — to OpenAI through Codex, or to OpenRouter; a local server keeps it on your Mac. It can name the
   meeting's products, projects, customers, companies and brands; Kleoth checks each scene for the names of
@@ -422,7 +423,7 @@ transcribed. Only a dictation whose transcription failed or was stopped keeps it
 `~/Kleoth/dictations/audio/`, until it is transcribed or deleted. The personal dictionary is a
 plain JSON array at `~/.config/kleoth/dictionary.json`.
 
-**Dictating into text that's already there.** While **Use the text you're dictating into** is on
+**Dictating into text that's already there.** While **Use the text around the cursor** is on
 (Settings → Dictation, on by default), Kleoth reads the one field you dictate into, so the cleanup
 can fit it:
 

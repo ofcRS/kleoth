@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1536 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1597 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -51,6 +51,7 @@ bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-co
 bash app/branding-src/demo/make-demos.sh                          # README demo GIFs from the real pill → docs/assets/demo-*.gif
 bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + viewer GIFs, screenshot-detail.png: a KleothDemo.app copy (-KleothDemo) films its own window
 bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
+KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
 bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public pitch: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
@@ -94,8 +95,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   one attempt recorded, `AfterMeetingMeeting` + `AfterMeetingLink` (`kleoth://meeting/<id>`), `AfterMeetingSample`,
   `AfterMeetingScan`, `AfterMeetingSetup` = readiness (`readyActions`, legacy "not set" failures), `AfterMeetingQuoted`
   = the meeting as fenced blocks, `AfterMeetingPrompt` + `AfterMeetingPromptPreset`, `AfterMeetingAgent` +
-  `AfterMeetingAgentLink`), `Setup/` (`FeatureReadiness`, `SetupOverview` = the Overview's rows, `SettingsText` = the short texts of Settings,
-  welcome and notices), `Connect/`
+  `AfterMeetingAgentLink`), `Setup/` (`FeatureReadiness`, `SettingsPage` + anchors, `SettingsOverview` = the Overview's rows, `Permission`, `SettingsText` = the lines of
+  Settings, welcome and notices, `SettingsHelp` = the "How this works" texts, `SettingsDrafts` + `SettingsSheetState` = what a sheet edits and writes), `Connect/`
   (`AIAppConnector` = status/connect/disconnect per AI app, `MCPJSONConfig`, `AIAppEnvironment` = injected paths).
 - `kleoth` CLI: `transcribe`, `summarize` (`--no-context`), `rename`, `render`, `illustrate`, `list`, `show`, `search`, `mcp`,
   `context preview|people`, `actions status|run|test`. `KleothCoreTests`; `KleothCLITests`
@@ -119,15 +120,15 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   in front of the pill: dictation, screen recording, meetings), `Meetings/` (`MeetingCaptureTypes`,
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
-  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection` =
-  Settings → AI Apps), `Views/SettingsOverviewSection` + `SettingsRouting` (page + anchor), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay),
+  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection`),
+  `Views/SettingsRouting` (page + anchor, and the one sheet), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay),
   `Keychain` (the `SecItem*` adapter under `SettingsStore`, writes on a serial queue), `SettingsAccess` (the item's read off
   main, installed in `finish`, retries, `whenAvailable`) + `SettingsReload` (the one reload path), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
-  `CalendarStore` idiom, `SettingsAfterMeetingSection`, `PromptTurnOnSheet`, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
+  `CalendarStore` idiom, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
-  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar over
-  `SettingsPage`, `SettingsCoversSection`, `SettingsPersonalContextSection`, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
+  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, SettingsView = flat `HStack` sidebar and
+  every field's state, `Settings/` = a file per page, their rows and the sheets, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
 - Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`, `livecheck`.
 
@@ -226,7 +227,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   never set in the app. Your prompt writes `prompt-answer.md` (front matter + answer) and `prompt-answer.json`
   (prompt name, provider, model, `written_at`, `cost`, `transcript_cut`, `cut_off`, `costs` = every paid answer's
   `{at, amount}` carried over each rewrite; no text; Usage sums `costs`, else `cost` for an older record).
-- AI apps (Settings → AI Apps): Claude Code via `claude mcp add|remove --scope user kleoth` (state read from
+- AI apps (Settings → AI and Keys): Claude Code via `claude mcp add|remove --scope user kleoth` (state read from
   `~/.claude.json` `mcpServers.kleoth`), Codex via `codex mcp add|get --json|remove kleoth` (`CODEX_HOME` passed),
   Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json` and Cursor `~/.cursor/mcp.json`
   edited in place (first version kept once as `<file>.kleoth-backup`, 0600; non-JSON refused untouched).
@@ -310,11 +311,20 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   H.264 ≤ 1920 px, 30 fps, fMP4 10 s fragments (player compatibility unverified — `fragmentInterval`
   nil is the retreat). Whole-app SCK exclusion keeps Kleoth's windows out of frame. Recordings are not
   meetings; they auto-transcribe on device with word timestamps after save.
-- **UI wording:** tier badges say "On-device" / "Cloud". Money appears only in Settings → Usage.
+- **UI wording:** tier badges say "On-device" / "Cloud". Money appears only in Settings → AI and Keys, Usage.
   History deletes go to Trash without confirmation (Finder norm); Remove Transcription asks (every version goes). No
   illustration in Settings or forms. "Tasks", "Not transcribed", "Screen recording" on screen; stored keys, CLI, MCP, prompts
-  and Markdown keep "action items". A caption is ≤ 14 words, ≤ 30 when something is sent, naming what and to whom: new ones go
-  into `SettingsText` and its test.
+  and Markdown keep "action items". A caption is ≤ 14 words, ≤ 30 when something is sent, naming what and to whom; more goes
+  behind "How this works" (≤ 90). New ones go into `SettingsText`/`SettingsHelp` and their tests, never into a view.
+- **Settings (2026-12-23, `feature/redesign-3-settings`, design `docs/plans/2026-12-23-redesign.md` §6.2):** eight pages (Overview,
+  General, Meetings, Summaries, Dictation, AI and Keys, Automations, Permissions); `SettingsPage(stored:)` leads an old saved page
+  to its new one. `SettingsView` holds every field: written on Return, on losing the focus, before the page changes (SwiftUI
+  reports no lost focus then) and on closing, only if edited (`SettingsFormValues.commit`; a model belongs to the AI it was typed
+  for). Agent, webhook, command, prompt and the word list are sheets, opened ONLY by `SettingsRouting.shared.open(_:)`, never
+  `.sheet` (macOS 26 crashes when the opener goes away); Cancel writes nothing, a page request waits while `sheetIsOpen`.
+  780 wide, 560–900 high by the user (`windowResizeBehavior`, macOS 15; 720 on 14). A permission is one `SettingsPermissionRow`
+  everywhere; Reminders access can also be asked there; call audio is never "Allowed" (macOS doesn't say). What the
+  `settings` script checks first: a store as 0.10.0 left it shows the same values and looking writes nothing.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
   `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
   status line). The transcript is saved BEFORE the summary is asked for; a title or names given meanwhile are kept. Try Again
@@ -350,7 +360,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   name: the next item). Sensitive → `skipped`, no image call. One retry 2 s after a transient
   failure (HTTP engines only); budgets: scene 120 s (asked again only for a name), image local 300 / Codex 240 / OpenRouter
   90 s. Cloud jobs run on `CoverController`'s own serial tail, local ones via `enqueuePipelineJob`; a cover
-  never marks a meeting processing. Money only in Settings → Usage (the covers row sums `cover.json` `cost`).
+  never marks a meeting processing. Money only in Settings → AI and Keys, Usage (the covers row sums `cover.json` `cost`).
   Presentation (2026-09-25): the meeting page is one scroll (player included) that opens with the cover full width
   (`CoverHeroGeometry`: width ÷ 2 clamped 200–400 pt, parallax 0.35 with 80 pt of hidden reveal, overscroll
   stretch, none under Reduce Motion; `visualEffect` + `.scrollView`, macOS 14), title + TL;DR under it, Quick Look
@@ -486,7 +496,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
   2025-03-26/2024-11-05 sessions; one text block, no `structuredContent`; the cap counts escapes; lines ≤ 8 MB;
   duration from the audio file; cache format 2 (second base forms, `ё` tries); the app unquarantines its own helper
-  at launch (`BundledTool`); Settings → AI Apps connects it (2026-12-08). Personal context stays local:
+  at launch (`BundledTool`); Settings → AI and Keys connects it (2026-12-08). Personal context stays local:
   `get_meeting`'s `meta` keeps only `calendar_title`/`_start`/`_end`/`_other_attendees` of the `calendar_*` keys (no
   ids, attendees with addresses, organizer, calendar name or notes), and `context/` and `context.json` are never read.
   Design: `docs/plans/2026-12-06-meetings-mcp.md`.
@@ -545,7 +555,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   turning on a switch that needs a value asks for it (Cancel / an invalid value = stays off); an action on without its
   value is OFF everywhere (`AfterMeetingSetup.readyActions`: no entry, no failure, no mark, Settings' "Needs X — off
   until then"); Check that's hotkey only when `readiness` is ready; ≤ 0.7.2 "not set" failures (stem list) show as
-  never run, the file untouched. Settings → Overview first (`SetupOverview`, pure). AI APPS: the server is always the
+  never run, the file untouched. Settings → Overview first (`SettingsOverview`, pure). AI APPS: the server is always the
   RUNNING bundle's helper (+ `--dir` only when needed); Claude Code/Codex through their own CLIs, JSON apps edited
   in place (other keys kept, sorted; one backup; non-JSON refused); never touch the owner's real configs in tests
   (scratch home + stub runners). YOUR PROMPT (`prompt`): the summary provider, meeting = `AfterMeetingQuoted` blocks
@@ -590,7 +600,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   onboarding and Settings' close wrote defaults over the user's keys. Never add a Keychain read that bypasses
   `Keychain.isAvailable`, and never read it on main. Probe only with a throwaway service, never `dev.kleoth`.
 - A demo launch (`make-app-demos.sh`, `smoke-test.sh`) runs under `app/branding-src/demo/demo.sb`: touching ~/Documents, Desktop,
-  Downloads, ~/Kleoth, ~/.config/kleoth or any `.env` kills it. New code must not read them in demo mode
+  Downloads, ~/Kleoth, ~/.config/kleoth, an AI app's settings (`~/.claude*`, `~/.codex`, `~/.cursor`, Claude Desktop) or any `.env`
+  kills it; the network is refused. New code must not read them in demo mode
   (`DemoMode.isOn`, `AppConfig.fileSettings()`, `LocalTranscriber.staysOutOfDocuments`). A crash, a hang or a missing picture
   fails the script.
 - `AppDelegate` → `@MainActor` controllers: use `MainActor.assumeIsolated`, never a `Task` hop
@@ -819,7 +830,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Not yet: the hotkey, card and Settings by eye, a real meeting, Zoom/Meet sharing (design §7).
   First real use (same day): the seed made the agent refuse the lookups; rewritten in v0.5.12 (design
   §10); one live probe with the same question then answered from production and the project threads in 75 s.
-- Unreleased (`feature/live-check-prepare`, 2026-12-04): Check that prepares the thread at the start and sends the
+- v0.5.14 (`feature/live-check-prepare`, 2026-12-04): Check that prepares the thread at the start and sends the
   whole meeting (design §11). Measured on invented audio: Scribe 150 s chunk 4.7–5.8 s, a 40–62 s remainder 1.9–3.6 s
   vs 10.6–11.9 s for the old 300 s window; one live throwaway thread: preparation 20.9 s, first press 12.3 s end to
   end. Review round (design §11.7): both switches opt-in, the press gate, ring-bound presses with gap causes, the
@@ -827,7 +838,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   seven chunks, no gap, 2,850 vs 2,853 words against one pass, no word lost or repeated at a cut; four failed chunks =
   a 245 s gap named as failed. Not yet: the app by eye, a real meeting with both on, ElevenLabs' billing of a
   cancelled call.
-- Unreleased (`feature/personal-context`, 2026-12-06): "Kleoth knows you" step 1 = the calendar deeper (event facts in
+- v0.6.0 (`feature/personal-context`, 2026-12-06): "Kleoth knows you" step 1 = the calendar deeper (event facts in
   `meta.json`, in-progress/pinned matching, Up next, the access card) + opt-in personal context in summaries. Verified:
   core + CLI + capture tests (matcher and prompt builder red first), both builds, the release build's smoke test, the
   CLI on invented folders. Not yet: anything by eye (popover card, Up next, onboarding row, Settings sections,
@@ -835,13 +846,13 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   real summary with a block (design §6 checklist 1–15). Review round (design §7, same day): earlier meetings only when
   everyone here was in them, scrubbing, whole-line markers, hashed people files, pin limit, shared-calendar events stripped, one
   `EKEventStore` off main; items 1–6 red first.
-- Unreleased (`feature/meetings-mcp`, 2026-12-06): `kleoth list/show/search/mcp`, History full-text search, the tool in
+- v0.6.0 (`feature/meetings-mcp`, 2026-12-06): `kleoth list/show/search/mcp`, History full-text search, the tool in
   the bundle + Settings → Meetings → Use in AI apps. Verified: tests, a scripted stdio client (both eras, every tool and
   error), counts/timings on the real library (190 meetings: cold 2.2 s, warm ≤ 0.12 s), `make-app.sh release` + smoke.
   Review round fixed the same day (design §10; cold build at 1,000: 1.38 → 0.29 GB resident); main (personal context)
   merged in.
   Not yet: a real AI app (Claude Code/Desktop, Cursor), a quarantined DMG install, History search by eye (design §9).
-- Unreleased (`feature/after-meeting`, 2026-12-06, from `feature/meetings-mcp`): After a meeting (notes, Reminders,
+- v0.7.0 (`feature/after-meeting`, 2026-12-06, from `feature/meetings-mcp`): After a meeting (notes, Reminders,
   webhook, command) + `kleoth actions` + `kleoth://meeting/<id>`. Verified: core + CLI + capture tests (retry table,
   once-per-meeting, note overwrite, reminder idempotency, env, http-to-remote red by mutation), both builds, the release
   build's smoke test, the CLI headless on invented folders (exit 75 then done, env exact, note, a local webhook
@@ -853,7 +864,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   undecodable = run, protected folders, Reminders fallback + adoption, deadlines, evicted notes. Verified by tests
   (red first, then every fix undone at once → red) and both builds; not yet: ReminderStore against EventKit, the quit
   path in the running app, the new surfaces by eye (design §12 items 9–11).
-- Unreleased (`fix/quit-during-meeting`, 2026-12-07): a quit while a meeting records stops and saves it (lanes +
+- v0.7.1 (`fix/quit-during-meeting`, 2026-12-07): a quit while a meeting records stops and saves it (lanes +
   `meta.json` at once, finish + combine within 5 s, both captures joined); lanes record as ADTS and a launch pass
   finishes quit/crash/kill leftovers (auto-transcribe then queues them). Verified: tests (core, CLI, capture: finished
   lane == direct write, cut ADTS vs cut `.m4a`, recovery plans), both builds, kill probes on synthetic lanes. Not
@@ -863,19 +874,19 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   left to the launch, quit waits for a stop in flight, empty leftovers removed, Transcribe finishes a leftover, the
   0.7.0 message, explicit close + F_FULLFSYNC at stop (no periodic fsync). Red first by mutation (core 7, capture 6);
   the `RecordingController` parts by build and code read only (no app test target).
-- Unreleased (`fix/lane-finish-silent-start`, 2026-12-07, after 0.7.1): lanes that open with silence finish (format +
+- v0.7.2 (`fix/lane-finish-silent-start`, 2026-12-07, after 0.7.1): lanes that open with silence finish (format +
   cookie from the ADTS header); no transcript from one side while the other is unfinished; the both-files rule
   (design §10). Verified: red-first lane tests, parser equivalence, the three real failing lanes finished on copies
   (macOS 26: the bug reproduced here too), all tests, both builds. Not yet: the second Mac's left meetings at its next
   launch, a listening check, the messages by eye.
-- Unreleased (`feature/connect-ai`, 2026-12-08): no half-on switches + Overview, Settings → AI Apps, Your prompt, Your
+- v0.8.0 (`feature/connect-ai`, 2026-12-08): no half-on switches + Overview, Settings → AI Apps, Your prompt, Your
   agent (design §2–6). Verified: tests (core 1,289 / CLI 23; mutations red), a scratch-`CODEX_HOME` Codex probe, CLI
   `--action prompt` against a stub local server (done / 503 → exit 75 / none), both builds, the release smoke test.
   Review round (design §14, 8 defects + footer wording) fixed the same day, red first by test and mutation.
   Not yet: anything by eye, a real `claude mcp add`, real Claude Desktop/Cursor configs, a real provider answer,
   `t3 thread start|send` without `--wait` on a real host. The owner's launchd send script still runs: switch-over
   steps in design §11 (the owner's to do).
-- 0.8.1 (`fix/settings-unavailable`, 2026-12-09): an unreadable settings item is unavailable, never empty; writes
+- v0.8.1 (`fix/settings-unavailable`, 2026-12-09): an unreadable settings item is unavailable, never empty; writes
   refused until read; the read off main; Settings/popover say so with Allow Access; one reload path. Verified: core
   tests red first (31 tests, 42 issues on the old behaviour), both builds, capture tests, a throwaway-item probe
   (-25293). Review round (design §9, same day): `SettingsStore` in core (red first: 19 of 38 tests, 51 issues),
@@ -883,7 +894,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   meetings moved home, no retry after Deny or for -26275; re-review: a refused write is never counted as written,
   says "Your last change wasn't saved" with Try Again, and gets one more try at quit. Not yet: anything by eye, a real Deny then Allow after an
   update, a meeting moved home in the app (design §6, §8).
-- Unreleased (`feature/cover-looks`, 2026-12-16): six content-driven looks picked at random + the rating row (design
+- v0.9.0 (`feature/cover-looks`, 2026-12-16): six content-driven looks picked at random + the rating row (design
   2026-12-16). Verified: tests (core 1419 / CLI 23 / capture 120; picker, name check, feedback store and
   prompts red by mutation), the release build's smoke test, thirteen Codex covers on copies of real meetings (every look;
   a "too dark, I like animals" comment moved the next scenes), the rating row and Settings → Covers as images
@@ -904,8 +915,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (§11.2): a list named after a product is a list (any service word), lettering never becomes "someone". Verified: core
   1455, red first, 17 more mutations all red, all three probe files (but the one), the owner's 225 attendee entries
   read as before. Not yet: the cached rating row by eye.
-- Unreleased (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1536 / CLI 24 /
+- v0.10.0 (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1536 / CLI 24 /
   capture 123, both builds, the release smoke test, every state and Settings page as pictures. Not yet: a real failure after
   a restart, clicks on Try Again/✕/Remove, a failed start by shortcut, VoiceOver, the open panels.
+- Unreleased (`feature/redesign-3-settings`, 2026-12-23): redesign stage 3, the new Settings. Verified: core 1597 / CLI 24 / capture 123,
+  both builds, the release smoke test, the `settings` script (checks red first by undoing each), every page and sheet as
+  pictures. Not yet: the running app by eye, a real permission click, VoiceOver, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

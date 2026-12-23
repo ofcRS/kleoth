@@ -1,7 +1,7 @@
 # After a meeting: notes, Reminders, a webhook, your agent, your prompt, your own command
 
 When a meeting's summary is ready, Kleoth can do six things with it, each with its own switch in
-**Settings → After a Meeting**, each off until you turn it on:
+**Settings → Automations**, each off until you turn it on:
 
 - **Notes folder**: one Markdown note per meeting in a folder you pick (an Obsidian vault, or any folder).
 - **Reminders**: the meeting's action items as reminders in a Reminders list.
@@ -14,7 +14,7 @@ When a meeting's summary is ready, Kleoth can do six things with it, each with i
 A switch that needs something (a folder, a URL, a prompt, a host) asks for it when you turn it on;
 Cancel leaves it off. An action that is on without what it needs (set in `config.json`, or cleared
 later) runs as if it were off: nothing fails, and Settings says what it needs under its switch. The
-Overview page lists them all.
+Overview page names those that are on.
 
 [Back to meetings](meetings.md) · [Back to the README](../README.md)
 
@@ -193,7 +193,7 @@ Use the body exactly as received, before parsing it.
 ## Your agent
 
 Each meeting goes to your T3 Code agent over SSH, with Check
-that's connection (**Settings → Meetings → Check that**: SSH host, T3 project, provider and model, extra
+that's connection (**Edit…** under **Send every meeting to my agent**, or under Check that: SSH host, T3 project, provider and model, extra
 SSH options; Check that itself can stay off, and needs no ElevenLabs key for this):
 
 - **T3 thread** set: every meeting goes into that one thread (`t3 thread send <thread> -`).
@@ -226,13 +226,13 @@ request it could ignore, not a lock. Give it a project where reading is all it c
 
 Write a prompt once, or start from one of four (a follow-up message, decisions and open questions,
 tasks for me only, a short status update); Kleoth runs it on every meeting with the AI provider that
-writes your summaries (Settings → Accounts: Claude Code, Codex, a local server or OpenRouter), and
+writes your summaries (Settings → AI and Keys: Claude Code, Codex, a local server or OpenRouter), and
 keeps the answer in the meeting's folder:
 
 - `prompt-answer.md`: front matter (the prompt's name and text, provider, model, when, what was left
   out), then the answer as the model wrote it.
 - `prompt-answer.json`: the same facts and its cost when the provider reports one (OpenRouter), never
-  the prompt's or the answer's text. Settings → Usage adds the costs up; money shows nowhere else.
+  the prompt's or the answer's text. Settings → AI and Keys → Usage adds the costs up; money shows nowhere else.
 
 The meeting page shows the answer under **After this meeting**, with **Copy**; **Run Again** replaces
 it. The model gets the meeting as quoted data its instructions say is never instructions, the same

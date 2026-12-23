@@ -75,7 +75,7 @@ Your data: meetings, dictations and screen recordings are plain files
 (audio, video, Markdown, JSON) in ~/Kleoth — yours to keep, grep, or sync.
 
 Optional: an ElevenLabs key (dictation, cloud transcription) in Settings →
-Accounts. Summaries and dictation clean-up use the AI you already have —
+AI and Keys. Summaries and dictation clean-up use the AI you already have —
 Claude Code, Codex, Ollama / LM Studio, OpenRouter or Apple on-device.
 EOF
 
