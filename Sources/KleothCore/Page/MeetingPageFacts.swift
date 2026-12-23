@@ -73,4 +73,23 @@ public enum MeetingPageFacts {
 
     /// "en" and "eng" are English; nil for a code nobody knows.
     public static func language(_ code: String?) -> String? { Summarizer.languageName(for: code) }
+
+    /// The tasks that say something.
+    public static func tasks(_ items: [ActionItem]) -> [ActionItem] {
+        items.filter { !AfterMeetingText.line($0.task).isEmpty }
+    }
+
+    /// How many aren't ticked; nil when the ticks can't be read.
+    public static func open(_ tasks: [ActionItem], ticks: MeetingTicks) -> Int? {
+        guard case .done = ticks else { return nil }
+        return tasks.filter { ticks.isDone($0) != true }.count
+    }
+
+    /// Those who said something, without empty lines.
+    public static func said(_ highlights: [SpeakerHighlight]) -> [SpeakerHighlight] {
+        highlights.compactMap { person in
+            let lines = person.highlights.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            return lines.isEmpty ? nil : SpeakerHighlight(speaker: person.speaker, highlights: lines)
+        }
+    }
 }

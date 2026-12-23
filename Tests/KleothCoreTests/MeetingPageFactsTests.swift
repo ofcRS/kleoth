@@ -83,4 +83,21 @@ import Testing
         for code in ["en", "eng"] { #expect(MeetingPageFacts.language(code) == "English") }
         for code in [nil, "", "xx-invented"] { #expect(MeetingPageFacts.language(code) == nil) }
     }
+
+    @Test func tasksWithText() {
+        let items = [ActionItem(owner: "Wren", task: "Send the draft"), ActionItem(owner: "Ines", task: " \n"), ActionItem(owner: "", task: "Order the lamp glass")]
+        let tasks = MeetingPageFacts.tasks(items)
+        #expect(tasks.map(\.task) == ["Send the draft", "Order the lamp glass"])
+        #expect(MeetingPageFacts.open(tasks, ticks: .done([AfterMeetingReminders.itemKey(items[0])])) == 1)
+        #expect(MeetingPageFacts.open(tasks, ticks: .done([])) == 2)
+        #expect(MeetingPageFacts.open(tasks, ticks: .unreadable) == nil)
+    }
+
+    @Test func whatEachPersonSaid() {
+        let said = MeetingPageFacts.said([
+            SpeakerHighlight(speaker: "Ines", highlights: [" The glass comes on Friday. ", "", "  "]),
+            SpeakerHighlight(speaker: "Tomas", highlights: [" "]), SpeakerHighlight(speaker: "Bram", highlights: []),
+        ])
+        #expect(said.map(\.speaker) == ["Ines"] && said.map(\.highlights) == [["The glass comes on Friday."]])
+    }
 }
