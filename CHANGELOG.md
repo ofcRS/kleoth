@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-23
+
 ### Changed
 
 - Windows and controls use the current macOS look on macOS 26 and 27.
