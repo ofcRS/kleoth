@@ -550,6 +550,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   again). Settings writes only changed fields (a submitted field is its own baseline); model maps merge.
 - **Releases need no asking (the user, 2026-11-16):** once a fix or feature is merged with CI green, cut the
   release (`docs/RELEASING.md`) and install it, the second Mac included, without stopping to ask.
+- **Write short and plain (the owner, 2026-12-23):** changelogs, release notes, PRs, docs, commit messages, app text
+  and messages: one line per change; no selling, no bold headlines, no backstory. Data leaving the Mac and manual
+  steps are always said, in one line.
 
 ## Gotchas
 - macOS draws the 26/27 controls only for a binary whose `LC_BUILD_VERSION` `sdk` is 26 or newer, and SwiftPM stamps the
