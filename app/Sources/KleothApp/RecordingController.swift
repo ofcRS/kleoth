@@ -2462,7 +2462,7 @@ public final class RecordingController: ObservableObject {
         await Self.rebuildCombinedAudioIfMissing(in: dir)
         guard let audio = Self.meetingAudioURL(in: dir) else {
             unmarkProcessing(dir)
-            statusMessage = "No audio found for \"\(meeting.title)\" to transcribe."
+            report(.passing("No audio found for \"\(meeting.title)\" to transcribe."), in: dir)
             return
         }
 
@@ -2668,7 +2668,7 @@ public final class RecordingController: ObservableObject {
         await Self.rebuildCombinedAudioIfMissing(in: dir)
         guard let audio = Self.meetingAudioURL(in: dir) else {
             unmarkProcessing(dir)
-            statusMessage = "No audio found for \"\(meeting.title)\" to transcribe."
+            report(.passing("No audio found for \"\(meeting.title)\" to transcribe."), in: dir)
             return
         }
 
