@@ -2248,7 +2248,10 @@ public final class RecordingController: ObservableObject {
     /// `MeetingPipeline.run`'s `onPhase` for the folder.
     private func phaseReporter(for dir: URL?) -> (@Sendable (MeetingPipeline.Phase) -> Void)? {
         guard let dir else { return nil }
+        let records = !DemoMode.isOn
         return { [weak self] phase in
+            // At once, not on the main actor: a quit may come next.
+            if records, phase == .summarizing { try? MeetingStatusStore().recordSummaryStart(at: Date(), in: dir) }
             Task { @MainActor in self?.setWork(phase == .summarizing ? .summarizing : .transcribing, on: dir) }
         }
     }

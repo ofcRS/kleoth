@@ -86,6 +86,24 @@ public struct MeetingStatusStore: Sendable {
         try change(in: dir) { $0["failure"] = failure }
     }
 
+    /// A new transcript is saved and its summary starts: what stays when the
+    /// app quits before the end. The saved summary removes it (`MeetingStore.save`).
+    public func recordSummaryStart(at: Date, in dir: URL) throws {
+        let old = MeetingFiles.regularFile(dir.appendingPathComponent(MeetingFailureStep.summary.product)) != nil
+        try recordFailure(.summary, message: "Stopped before the \(old ? "new " : "")summary was written.", at: at, in: dir)
+    }
+
+    /// The new transcript got no summary, so the old one beside it is of
+    /// other words. Dates alone don't say so: relabelling a transcript makes
+    /// it newer too.
+    public func summaryIsOutdated(in dir: URL) -> Bool {
+        guard load(in: dir).failure?.step == .summary,
+              let summary = MeetingFiles.regularFile(dir.appendingPathComponent("summary.json"))?.modified,
+              let transcript = MeetingFiles.regularFile(dir.appendingPathComponent("transcript.json"))?.modified
+        else { return false }
+        return (transcript.tv_sec, transcript.tv_nsec) > (summary.tv_sec, summary.tv_nsec)
+    }
+
     public func recordMissingMicrophone(in dir: URL) throws {
         try change(in: dir) { object in
             let lanes = Self.lanes(in: object)

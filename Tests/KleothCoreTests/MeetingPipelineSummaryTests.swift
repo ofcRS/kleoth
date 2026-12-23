@@ -208,6 +208,43 @@ import Foundation
         #expect(run.meta.model == nil && run.meta.title == Self.placeholderTitle)
     }
 
+    /// What the app records as the summary starts, and what a run leaves of it.
+    /// On a rerun over the same kind of transcript the old summary is still there.
+    @Test func aRunStoppedInTheSummarySaysSo() async throws {
+        let status = MeetingStatusStore()
+        for (hadSummary, message) in [
+            (false, "Stopped before the summary was written."), (true, "Stopped before the new summary was written."),
+        ] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let record: @Sendable (MeetingPipeline.Phase) -> Void = { phase in
+                if phase == .summarizing { try? status.recordSummaryStart(at: Date(), in: dir) }
+            }
+            func cutOff() -> WatchingClient {
+                WatchingClient(answer: Self.completeAnswer) {
+                    let failure = status.load(in: dir).failure
+                    #expect(failure?.step == .summary && failure?.message == message)
+                }
+            }
+            if hadSummary { _ = try await Self.run(summarizer: Self.answering(Self.completeAnswer), meetingDir: dir, in: baseDir) }
+
+            // A saved summary leaves nothing of it.
+            let client = cutOff()
+            _ = try await Self.run(summarizer: Summarizer(client: client), meetingDir: dir, onPhase: record, in: baseDir)
+            #expect(client.asked == 1)
+            #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("status.json").path))
+        }
+        // No AI set up: the summary never starts, so nothing is recorded.
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let run = try await Self.run(summarizer: nil, onPhase: { phase in
+            if phase == .summarizing { Issue.record("no summary was to be written") }
+        }, in: baseDir)
+        #expect(!run.hasFile("status.json"))
+    }
+
     // MARK: - The model's title (2026-11-26)
 
     static func answering(_ answers: String...) -> Summarizer {

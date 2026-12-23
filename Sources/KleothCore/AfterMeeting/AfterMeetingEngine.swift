@@ -168,7 +168,16 @@ public struct AfterMeetingEngine: Sendable {
         let outcome: AfterMeetingOutcome
         do {
             let meeting = try AfterMeetingMeeting.load(from: dir)
-            outcome = await perform(action, on: meeting, entry: &entry, dir: dir, interrupted: interrupted)
+            if MeetingStatusStore().summaryIsOutdated(in: dir) {
+                // Later the new summary may be there. After an attempt that may
+                // have arrived there is no "later": it could arrive twice.
+                let reason = "the summary is older than the transcript."
+                outcome = interrupted
+                    ? .permanent("Not sent again: the last attempt may have arrived, and " + reason)
+                    : .transient("Not sent: " + reason)
+            } else {
+                outcome = await perform(action, on: meeting, entry: &entry, dir: dir, interrupted: interrupted)
+            }
         } catch AfterMeetingMeeting.LoadError.missing {
             return .nothingPending
         } catch {
