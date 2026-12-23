@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+@testable import KleothCore
+
+/// The short texts of Settings and the welcome window: their length, and that
+/// each names who gets something and nobody else.
+@Suite struct SettingsTextTests {
+    static let summaryAIs: [AIInUse] = [
+        .unnamed, .notSetUp, .named(.openRouter), .named(.localServer), .named(.claudeCode), .named(.codex),
+    ]
+
+    func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+
+    /// Every text that sends nothing. A text missing here is a text without a test.
+    static var captions: [String] {
+        [SettingsText.dictationShortcut, SettingsText.shortDictations, SettingsText.accessibility, SettingsText.shortcutSilent,
+         SettingsText.fnKey, SettingsText.keptSound, SettingsText.shortcutTaken, SettingsText.agentMachine,
+         SettingsText.agentMachineShared, SettingsText.worksOffline, SettingsText.waiting, SettingsText.cloudKeyMissing,
+         SettingsText.webhookAddress, SettingsText.webhookSecret, SettingsText.promptTurnOn, SettingsText.noteFolder,
+         SettingsText.commandFile, SettingsText.onDeviceModel, SettingsText.language, SettingsText.coversOff,
+         SettingsText.randomLook, SettingsText.peopleFiles, SettingsText.previewEmpty, SettingsText.previewSample,
+         SettingsText.keys, SettingsText.usage, SettingsText.usageWithoutKey, SettingsText.outputFolder,
+         SettingsText.microphone, SettingsText.updates, SettingsText.screenRecording, SettingsText.screenRecordingNotAllowed,
+         SettingsText.temporaryCopy, SettingsText.noTool, SettingsText.askInNewSession, SettingsText.pasteJSON,
+         SettingsText.noMeetings]
+            + CoverEngine.allCases.map(SettingsText.coverEngine)
+    }
+
+    static let messages: [String] = [
+        SettingsText.settingsBroken, SettingsText.settingsUnreadableNow, SettingsText.changeNotSaved,
+        SettingsText.removeTranscript, SettingsText.removeTranscripts(3), SettingsText.removeGoesToTrash,
+        SettingsText.noAI, SettingsText.filesIn(folder: "~/Kleoth"), SettingsText.welcomeDone(folder: "~/Kleoth"),
+    ]
+
+    @Test func captionsHaveAtMostFourteenWords() {
+        for text in Self.captions { #expect(words(text) <= 14, "\(text)") }
+    }
+
+    @Test func textsThatSendHaveAtMostThirtyWords() {
+        for (text, _) in Self.sending { #expect(words(text) <= 30, "\(text)") }
+    }
+
+    @Test func messagesHaveAtMostThirtyWords() {
+        for text in Self.messages { #expect(words(text) <= 30, "\(text)") }
+    }
+
+    // MARK: - Who gets it
+
+    static let receivers = ["ElevenLabs", "OpenRouter", "Claude Code", "Codex", "local server", "Apple's on-device AI",
+                            "your AI", "your agent", "your URL", "iCloud"]
+
+    /// What a text must call `ai`; nil when there is none to name.
+    static func receiver(_ ai: AIInUse) -> String? {
+        switch ai {
+        case .unnamed: "your AI"
+        case .notSetUp: nil
+        case .named(.openRouter): "OpenRouter"
+        case .named(.localServer): "local server"
+        case .named(.claudeCode): "Claude Code"
+        case .named(.codex): "Codex"
+        case .named(.appleOnDevice): "Apple's on-device AI"
+        }
+    }
+
+    static func receiver(_ engine: CoverEngine) -> String {
+        switch engine {
+        case .localServer: "local server"
+        case .codex: "Codex"
+        case .openRouter: "OpenRouter"
+        }
+    }
+
+    /// Each sending text with exactly the receivers it must name, for every
+    /// combination of the settings it follows.
+    static let sending: [(String, Set<String>)] = everyCombination()
+
+    static func everyCombination() -> [(String, Set<String>)] {
+        var rows: [(String, Set<String>)] = [
+            (SettingsText.backgroundTranscription, ["ElevenLabs"]),
+            (SettingsText.welcome, ["your AI"]),
+            (SettingsText.tryAgainCloud, ["ElevenLabs"]),
+        ]
+        let spellings: [[AIInUse]] = [[]] + summaryAIs.map { [$0] } + [
+            [.named(.openRouter), .named(.appleOnDevice)], [.named(.claudeCode), .named(.openRouter)],
+            [.named(.codex), .named(.codex)], [.notSetUp, .named(.appleOnDevice)],
+        ]
+        for ais in spellings {
+            rows.append((SettingsText.namesAndSpellings(ais), Set(["ElevenLabs"] + ais.compactMap(receiver))))
+        }
+        for on in [false, true] {
+            rows.append((SettingsText.prepareAtStart(contextFile: on), ["your agent"]))
+            rows.append((SettingsText.reminders(everyone: on), ["iCloud"]))
+            rows.append((SettingsText.webhook(transcript: on), ["your URL"]))
+        }
+        for ai in summaryAIs {
+            let one = Set([receiver(ai)].compactMap { $0 })
+            rows.append((SettingsText.summaryModel(ai), one))
+            rows.append((SettingsText.coverRating(summaryAI: ai), one))
+            rows.append((SettingsText.calendarCard(summaryAI: ai), one))
+            for engine in CoverEngine.allCases {
+                rows.append((SettingsText.covers(engine: engine, summaryAI: ai),
+                             ai == .notSetUp ? [] : one.union([receiver(engine)])))
+            }
+        }
+        return rows
+    }
+
+    @Test func everyReceiverIsNamedAndNoOther() {
+        for (text, expected) in Self.sending {
+            #expect(Set(Self.receivers.filter { text.localizedCaseInsensitiveContains($0) }) == expected, "\(text)")
+        }
+    }
+
+    @Test func theSameReceiverIsNamedOnce() {
+        let codex = AIInUse.named(.codex)
+        for text in [SettingsText.namesAndSpellings([codex, codex]), SettingsText.covers(engine: .codex, summaryAI: codex)] {
+            #expect(text.components(separatedBy: "Codex").count == 2, "\(text)")
+        }
+    }
+
+    /// A line follows its switch: it says what goes now, no more and no less.
+    @Test func aLineFollowsItsSwitch() {
+        #expect(SettingsText.prepareAtStart(contextFile: true).contains("context file"))
+        #expect(!SettingsText.prepareAtStart(contextFile: false).contains("context file"))
+        #expect(SettingsText.webhook(transcript: true).contains("full transcript"))
+        #expect(!SettingsText.webhook(transcript: false).contains("transcript"))
+        #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks"))
+        #expect(SettingsText.reminders(everyone: false).contains("your tasks and those without an owner"))
+    }
+
+    @Test func removingSaysHowManyMeetings() {
+        #expect(SettingsText.removeTranscripts(1) == SettingsText.removeTranscript)
+        #expect(SettingsText.removeTranscripts(3) == "Remove the transcripts and summaries of 3 meetings? The audio stays.")
+    }
+
+    @Test func whichAIIsInUse() {
+        let codex = ProviderFactory.Selection(provider: .codex, model: "m", fellThroughFrom: nil)
+        #expect(AIInUse(nil, pick: nil, for: .summary) == .unnamed)
+        #expect(AIInUse(nil, pick: .codex, for: .dictation) == .unnamed)
+        #expect(AIInUse(.success(codex), pick: .appleOnDevice, for: .summary) == .named(.codex))
+        #expect(AIInUse(.failure(.noProvider), pick: nil, for: .summary) == .notSetUp)
+        #expect(AIInUse(.failure(.noProvider), pick: .openRouter, for: .summary) == .named(.openRouter))   // no key yet
+        #expect(AIInUse(.failure(.noProvider), pick: .appleOnDevice, for: .summary) == .notSetUp)          // can't summarize
+        #expect(AIInUse(.failure(.noProvider), pick: .codex, for: .dictation) == .notSetUp)                // can't do dictation
+        #expect(AIInUse(.failure(.backend("no models")), pick: .appleOnDevice, for: .summary) == .unnamed)
+        #expect(AIInUse(.failure(.timedOut), pick: nil, for: .summary) == .unnamed)
+        #expect(AIInUse(.failure(.timedOut), pick: .localServer, for: .summary) == .named(.localServer))
+    }
+}
