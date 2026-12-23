@@ -2789,6 +2789,11 @@ public final class RecordingController: ObservableObject {
         do {
             let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
             try store.activateVariant(tier, in: dir)
+            // What this launch closed or said was the other version's.
+            let key = dir.standardizedFileURL.path
+            meetingErrors.removeValue(forKey: key)
+            hiddenFailures.remove(key)
+            hiddenOutdatedSummaries.remove(key)
             invalidateFolderSize(dir)
             loadRecentMeetings()  // the row badge reads metadata.transcriptTier
             contentRevision &+= 1

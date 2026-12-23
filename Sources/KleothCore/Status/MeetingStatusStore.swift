@@ -135,6 +135,16 @@ public struct MeetingStatusStore: Sendable {
         try change(in: dir) { if applies($0) { $0["failure"] = nil } }
     }
 
+    /// A version's own summary failure comes back with it, instead of the
+    /// summary failure there was. A failure of the transcription or the sound
+    /// is the whole meeting's: it stays, and there is room for one.
+    public func replaceSummaryFailure(_ failure: MeetingFailure?, in dir: URL) throws {
+        try clearFailure([.summary], in: dir)
+        guard let failure else { return }
+        let value = try Self.encoded(failure)
+        try change(in: dir) { if $0["failure"] == nil { $0["failure"] = value } }
+    }
+
     /// After a rewrite that made nothing new: `failure` gets the date of its
     /// step's file, so it still counts. Nothing when another one is stored now.
     public func keepFailure(_ failure: MeetingFailure, in dir: URL) throws {

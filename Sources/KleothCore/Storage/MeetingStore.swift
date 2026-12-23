@@ -275,6 +275,8 @@ public struct MeetingStore {
             return
         }
         let metadata = try? loadMetadata(in: dir)
+        // Before the files move: a failure older than its file is none.
+        let status = MeetingStatusStore().load(in: dir)
         let tier = metadata?.transcriptTier ?? TranscriptTier.local
         let target = variantDir(for: tier, in: dir)
         if fm.fileExists(atPath: target.path) {
@@ -292,10 +294,11 @@ public struct MeetingStore {
             model: metadata?.model,
             languageCode: metadata?.languageCode,
             cost: metadata?.cost,
-            outdatedSummary: MeetingStatusStore().load(in: dir).outdatedSummary ? true : nil
+            outdatedSummary: status.outdatedSummary ? true : nil,
+            summaryFailure: status.failure?.step == .summary ? status.failure : nil
         )
-        let data = try Self.makeEncoder().encode(info)
-        try data.write(to: target.appendingPathComponent("variant.json"), options: .atomic)
+        try info.write(to: target.appendingPathComponent("variant.json"))
+        try? MeetingStatusStore().clearFailure([.summary], in: dir)
     }
 
     /// Every transcript tier available for this meeting: the active (root) one
@@ -357,8 +360,7 @@ public struct MeetingStore {
         let rawData = try Data(contentsOf: source.appendingPathComponent("transcript.json"))
         let raw = try Self.makeDecoder().decode(ScribeResponse.self, from: rawData)
         let info: TranscriptVariantInfo
-        if let data = try? Data(contentsOf: source.appendingPathComponent("variant.json")),
-           let decoded = try? Self.makeDecoder().decode(TranscriptVariantInfo.self, from: data) {
+        if let decoded = try? TranscriptVariantInfo(contentsOf: source.appendingPathComponent("variant.json")) {
             info = decoded
         } else {
             info = TranscriptVariantInfo(transcriptTier: tier)
@@ -371,6 +373,7 @@ public struct MeetingStore {
 
         // Before the files: who reads the pair finds the mark.
         try? MeetingStatusStore().setOutdatedSummary(variantHasSummary && info.outdatedSummary == true, in: dir)
+        try? MeetingStatusStore().replaceSummaryFailure(info.summaryFailure, in: dir)
 
         // 3. Promote the variant's JSON to root. The archived `.md` files are
         //    deliberately left behind (and removed with the emptied dir below):
@@ -574,17 +577,16 @@ public struct MeetingStore {
             }
         }
         for url in costFiles(in: dir) {
-            let data = try Data(contentsOf: url)
             if url.lastPathComponent == "meta.json" {
-                var metadata = try Self.makeDecoder().decode(MeetingMetadata.self, from: data)
+                var metadata = try Self.makeDecoder().decode(MeetingMetadata.self, from: Data(contentsOf: url))
                 guard let cost = metadata.cost, let fixed = lanes.corrected(cost) else { continue }
                 metadata.cost = fixed
                 try Self.makeEncoder().encode(metadata).write(to: url, options: .atomic)
             } else {
-                var info = try Self.makeDecoder().decode(TranscriptVariantInfo.self, from: data)
+                var info = try TranscriptVariantInfo(contentsOf: url)
                 guard let cost = info.cost, let fixed = lanes.corrected(cost) else { continue }
                 info.cost = fixed
-                try Self.makeEncoder().encode(info).write(to: url, options: .atomic)
+                try info.write(to: url)
             }
             rewritten.append(url)
         }
@@ -609,11 +611,11 @@ public struct MeetingStore {
 
     /// The `cost` stored in a `meta.json` or a `variant.json`, if it decodes.
     private static func storedCost(at url: URL) -> CostBreakdown? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
         if url.lastPathComponent == "meta.json" {
+            guard let data = try? Data(contentsOf: url) else { return nil }
             return (try? makeDecoder().decode(MeetingMetadata.self, from: data))?.cost
         }
-        return (try? makeDecoder().decode(TranscriptVariantInfo.self, from: data))?.cost
+        return (try? TranscriptVariantInfo(contentsOf: url))?.cost
     }
 
     // MARK: - Helpers
@@ -679,19 +681,36 @@ public struct TranscriptVariantInfo: Codable, Sendable {
     public var cost: CostBreakdown?
     /// `MeetingStatus.outdatedSummary` of this transcript and summary.
     public var outdatedSummary: Bool?
+    /// The last try at this version's summary failed (`MeetingStatus.failure`).
+    public var summaryFailure: MeetingFailure?
 
     public init(
         transcriptTier: String?,
         model: String? = nil,
         languageCode: String? = nil,
         cost: CostBreakdown? = nil,
-        outdatedSummary: Bool? = nil
+        outdatedSummary: Bool? = nil,
+        summaryFailure: MeetingFailure? = nil
     ) {
         self.transcriptTier = transcriptTier
         self.model = model
         self.languageCode = languageCode
         self.cost = cost
         self.outdatedSummary = outdatedSummary
+        self.summaryFailure = summaryFailure
+    }
+
+    /// Dates as in `status.json`, for `summaryFailure`.
+    init(contentsOf url: URL) throws {
+        let decoder = MeetingStore.makeDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self = try decoder.decode(Self.self, from: Data(contentsOf: url))
+    }
+
+    func write(to url: URL) throws {
+        let encoder = MeetingStore.makeEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(self).write(to: url, options: .atomic)
     }
 }
 

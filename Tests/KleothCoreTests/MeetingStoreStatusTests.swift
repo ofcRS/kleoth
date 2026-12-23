@@ -83,7 +83,8 @@ import Testing
             try meeting(failing: step)
             let before = status.load(in: dir)
             try store.archiveActiveVariant(in: dir)
-            #expect(status.load(in: dir) == before)
+            // A summary failure is the version's own: put away with it, back with it.
+            #expect(status.load(in: dir) == (step == .summary ? MeetingStatus() : before))
             try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
             #expect(status.load(in: dir) == before)
         }
@@ -215,6 +216,31 @@ import Testing
         try FileManager.default.createDirectory(at: url("transcript.json/x"), withIntermediateDirectories: true)
         #expect(throws: (any Error).self) { try save(raw: raw("New words"), summary: nil) }
         #expect(!outdated)
+    }
+
+    /// A failed summary of one version says nothing over the other's summary.
+    @Test func aSummaryFailureFollowsItsVersion() throws {
+        try save(raw: raw("Local"), summary: summary, tier: TranscriptTier.local)
+        try age()
+        try store.archiveActiveVariant(in: dir)
+        try save(raw: raw(), summary: nil)
+        try status.recordFailure(.summary, message: "No credit left", at: at, in: dir)
+        try status.dismissFailure(at: at.addingTimeInterval(5), in: dir)
+        let failed = status.load(in: dir)
+
+        try store.activateVariant(TranscriptTier.local, in: dir)
+        #expect(status.load(in: dir) == MeetingStatus() && exists("summary.json"))
+        // Its own failure of a later try, on top of its summary.
+        try status.recordFailure(.summary, message: "Busy", at: at, in: dir)
+
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(status.load(in: dir) == failed && !exists("summary.json"))
+        try store.activateVariant(TranscriptTier.local, in: dir)
+        #expect(status.load(in: dir).failure?.message == "Busy")
+        // What failed for the whole meeting stays, whichever version is shown.
+        try status.recordFailure(.transcription, message: "Offline", at: Date(), in: dir)
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(status.load(in: dir).failure?.message == "Offline")
     }
 
     /// The mark belongs to the transcript and summary it was set on.
