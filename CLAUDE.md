@@ -149,7 +149,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
   `transcript.{json,md}`, `summary.{json,md}`, `speakers.json`, `meta.json`; optional
-  `variants/<tier>/` archives the non-active transcript tier. Every meeting has `meta.json` from stop (title,
+  `variants/<tier>/` archives the non-active transcript tier. Only `MeetingStore.save` writes a new
+  `transcript.json`, and first copies the one on disk, with its summary, to `variants/<its tier>/`; if that fails it writes
+  nothing (`relabel` keeps its own copy). Every meeting has `meta.json` from stop (title,
   participants, consent, `context` = app/service/origin/mic seconds/calendar event/a window title that named a
   meeting; since `feature/personal-context` also `calendar_event_id`/`calendar_series_key`/`calendar_name`/
   `calendar_attendees`/`calendar_organizer` (`{name, email, is_user, status}`)/`calendar_notes` ≤ 4,000); no

@@ -24,8 +24,7 @@
 ### Fixed
 
 - A transcript could be replaced without a copy after a failed new transcription.
-- A typed title could be lost when a job started.
-- Playback could stop for good after headphones were changed.
+- After a switch to another transcript version, `kleoth show --meta` and connected AI apps could name the wrong AI for its summary.
 - A summary that can't be read no longer hides the transcript.
 - A failed search in Reminders could add a task twice.
 - Nothing more is added to Reminders after the time limit.
