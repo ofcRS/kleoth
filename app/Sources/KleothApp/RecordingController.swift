@@ -49,6 +49,8 @@ public struct RecentMeeting: Identifiable, Sendable, Hashable {
     /// this is the field that changes the value — and with it
     /// `onChange(of: recentMeetings)` and the thumbnail cache key.
     public var coverModifiedAt: Date?
+    /// Its `status.json`: the last failure, a microphone that was not recorded.
+    public var status: MeetingStatus
 
     public init(
         title: String,
@@ -63,7 +65,8 @@ public struct RecentMeeting: Identifiable, Sendable, Hashable {
         isTranscribing: Bool = false,
         hasSummary: Bool = false,
         coverImageURL: URL? = nil,
-        coverModifiedAt: Date? = nil
+        coverModifiedAt: Date? = nil,
+        status: MeetingStatus = .init()
     ) {
         self.title = title
         self.date = date
@@ -78,7 +81,10 @@ public struct RecentMeeting: Identifiable, Sendable, Hashable {
         self.hasSummary = hasSummary
         self.coverImageURL = coverImageURL
         self.coverModifiedAt = coverModifiedAt
+        self.status = status
     }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(directory) }
 }
 
 /// Owns the `Recorder` and the meeting pipeline, exposing observable
@@ -151,24 +157,18 @@ public final class RecordingController: ObservableObject {
     /// folder simply resurfaces as "Untranscribed" on next launch.
     @Published public private(set) var processingPaths: Set<String> = []
 
-    /// The subset of `processingPaths` whose run is `summarize(_:)` alone, by
-    /// standardized path; views read it through `isSummarizingMeeting(_:)`.
-    /// It exists so the detail pane's progress banner never echoes another
-    /// meeting's status line: Summarize runs outside the pipeline queue, so a
-    /// pipeline job on another meeting may own `statusMessage` (and the upload
-    /// bar's `transcriptionProgress`) meanwhile. The banner — and the list
-    /// rows' busy label — say "Summarizing…" for these instead.
-    @Published private var summarizingPaths: Set<String> = []
+    /// What is being done with each of `processingPaths`, by standardized
+    /// path: saved, waiting in the queue, transcribed or summarized. A meeting
+    /// says its own work, never another meeting's status line.
+    @Published private(set) var meetingWork: [String: MeetingWork] = [:]
 
-    /// The most recent processing failure per meeting folder, keyed by
-    /// standardized path. `statusMessage` lives only in the popover header, so
-    /// without this a failed background run just flips its row back to
-    /// "Untranscribed" with no visible explanation anywhere the user is
-    /// actually looking (History window / detail pane). Written by every
-    /// transcription/summarization failure path via `reportMeetingError` or
-    /// `reportSummaryFailure`; cleared when a new attempt on that folder
-    /// starts, on explicit dismiss, and when the folder is trashed. In-memory
-    /// only, like `processingPaths`.
+    /// Why the last recording did not start; nil again when a start is tried.
+    @Published public private(set) var startFailure: String?
+
+    /// What is true of a meeting only now, by standardized path, and a failure
+    /// that `status.json` could not take (`report(_:in:busy:)`). Every other
+    /// failure is in `status.json`. Cleared when a new attempt on that folder
+    /// starts, on dismiss, and when the folder is trashed.
     @Published public private(set) var meetingErrors: [String: String] = [:]
 
     /// A side of the meeting that can never be read (its lane kept as
@@ -179,7 +179,17 @@ public final class RecordingController: ObservableObject {
     /// (`UnfinishedMeetingRecovery.unusableLanes`); a dismiss hides it for
     /// this launch.
     @Published private var laneNotes: [String: String] = [:]
-    private var dismissedLaneNotes: Set<String> = []
+    @Published private var dismissedLaneNotes: Set<String> = []
+
+    /// Meetings, by standardized path, for this launch only: a failure
+    /// dismissed while `status.json` could not be written; a microphone with
+    /// failed writes that still left some sound; a lost microphone that
+    /// `status.json` could not take.
+    @Published private var hiddenFailures: Set<String> = []
+    @Published private var microphonePartlyLost: Set<String> = []
+    @Published private var microphoneLostInMemory: Set<String> = []
+
+    private let statusStore = MeetingStatusStore()
 
     /// Whether Kleoth has full calendar access, enabling meetings to be named
     /// from the overlapping calendar event. Opt-in (see `requestCalendarAccess`).
@@ -642,7 +652,12 @@ public final class RecordingController: ObservableObject {
     private func rekeyMeetingNotes(from old: String, to new: String) {
         if let error = meetingErrors.removeValue(forKey: old) { meetingErrors[new] = error }
         if let note = laneNotes.removeValue(forKey: old) { laneNotes[new] = note }
+        for set in Self.noteSets where self[keyPath: set].remove(old) != nil { self[keyPath: set].insert(new) }
     }
+
+    private static let noteSets: [ReferenceWritableKeyPath<RecordingController, Set<String>>] = [
+        \.dismissedLaneNotes, \.hiddenFailures, \.microphonePartlyLost, \.microphoneLostInMemory,
+    ]
 
     /// A meeting recorded while unreadable, now in the meetings folder: a
     /// quit's or crash's leftover goes through the recovery pass (which
@@ -672,7 +687,7 @@ public final class RecordingController: ObservableObject {
     /// only, cleared by the next attempt), and nothing is written.
     private func refusedUntilSettingsReadable(_ dir: URL?) -> Bool {
         guard !Keychain.isAvailable else { return false }
-        reportMeetingError(Self.settingsUnreadableMessage, in: dir)
+        report(.passing(Self.settingsUnreadableMessage), in: dir)
         return true
     }
 
@@ -913,11 +928,10 @@ public final class RecordingController: ObservableObject {
     /// Success saves `summary.json` / `summary.md` and adopts the model's title
     /// for a placeholder title; the previous failure card was already cleared
     /// by `markProcessing`. Any failure — a provider that can't be resolved
-    /// included — writes nothing (a summary already on disk stays) and pins
-    /// "Summary failed: …" on the meeting (the error card and the History
-    /// row's "Failed" chip), not only in the popover — unless another run owns
-    /// the folder by then (it claimed it while the provider resolved), which
-    /// leaves the failure to the popover.
+    /// included — leaves a summary already on disk and is kept in the
+    /// meeting's `status.json` (`report`), unless no AI is set up, or another
+    /// run owns the folder by then (it claimed it while the provider
+    /// resolved): those are said in the popover only.
     public func summarize(_ meeting: RecentMeeting) async {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
@@ -929,15 +943,9 @@ public final class RecordingController: ObservableObject {
             (summarizer, selection) = try await AppConfig.makeSummarizer()
         } catch {
             // The user asked for THIS meeting's summary, so the refusal shows
-            // on it (card + Failed chip), where they acted — not only in the
-            // popover. Unless another run claimed the folder while the provider
-            // resolved: that run supersedes this attempt (the re-check below
-            // drops it the same way) and owns the card, so this failure goes
-            // to the popover only.
-            reportMeetingError(
-                "Summary failed: \(error.localizedDescription)",
-                in: isProcessingMeeting(dir) ? nil : dir
-            )
+            // on it — unless another run claimed the folder while the provider
+            // resolved (the re-check below drops this attempt the same way).
+            report(noSummaryAI(error, asked: true), in: dir, busy: isProcessingMeeting(dir))
             return
         }
         // Resolving the provider suspended, so the guard above is stale: re-check
@@ -946,8 +954,7 @@ public final class RecordingController: ObservableObject {
         // summarize and both rewrite it. This guard and `markProcessing` run in
         // one main-actor turn, so nothing can slip between them.
         guard !isProcessingMeeting(dir) else { return }
-        markProcessing(dir)
-        summarizingPaths.insert(dir.standardizedFileURL.path)
+        markProcessing(dir, as: .summarizing)
         statusMessage = "Summarizing…"
         let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
         do {
@@ -998,9 +1005,8 @@ public final class RecordingController: ObservableObject {
             AfterMeetingController.shared?.summaryWritten(in: dir)
             statusMessage = "Summarized \"\(meta.title)\"."
         } catch {
-            reportMeetingError("Summary failed: \(error.localizedDescription)", in: dir)
+            report(.summaryFailed(error.localizedDescription), in: dir)
         }
-        summarizingPaths.remove(dir.standardizedFileURL.path)
         unmarkProcessing(dir)
     }
 
@@ -1306,6 +1312,7 @@ public final class RecordingController: ObservableObject {
     public func start(origin: MeetingStartOrigin = .menu, event: CalendarEventKey? = nil) async -> MeetingStartOutcome {
         // No `await` until `isRecording = true`: the consent window's double-click safety needs it.
         guard !isRecording else { return .alreadyRecording }
+        startFailure = nil
 
         guard consentAcknowledged else {
             statusMessage = "Acknowledge the recording consent notice first."
@@ -1318,6 +1325,7 @@ public final class RecordingController: ObservableObject {
 
         guard #available(macOS 14.4, *) else {
             statusMessage = "Recording requires macOS 14.4 or later."
+            startFailure = statusMessage
             return .failed(statusMessage)
         }
 
@@ -1361,6 +1369,7 @@ public final class RecordingController: ObservableObject {
             recordingSince = nil
             isRecording = false
             statusMessage = "Could not start recording: \(error.localizedDescription)"
+            startFailure = statusMessage
             return .failed(error.localizedDescription)
         }
     }
@@ -1401,7 +1410,7 @@ public final class RecordingController: ObservableObject {
         // `loadRecentMeetings` from hiding it (active recording) to listing it
         // as an in-flight row with a spinner.
         statusMessage = "Finalizing recording…"
-        markProcessing(dir)
+        markProcessing(dir, as: .saving)
         notifyCapture(.finalizing(directory: dir))
 
         // Finalize capture entirely off the main actor: both stopping the audio
@@ -1413,7 +1422,9 @@ public final class RecordingController: ObservableObject {
         // reference is moved into the task, so the `nonisolated(unsafe)` capture
         // is race-free.
         let audioFileURL: URL
+        // Nothing of the microphone was recorded; or some of it may be missing.
         let microphoneLost: Bool
+        let microphoneDoubtful: Bool
         // Lanes whose finish failed twice: their audio is kept in the
         // in-flight file, and the next launch finishes them.
         var unfinishedLanes: [String] = []
@@ -1426,7 +1437,7 @@ public final class RecordingController: ObservableObject {
             let system = dir.appendingPathComponent(Recorder.systemFileName)
             nonisolated(unsafe) let capture = recorder
             let laneOutcomes: [String: CaptureLaneFile.Outcome]
-            (audioFileURL, microphoneLost, laneOutcomes) = try await Task.detached(priority: .userInitiated) {
+            (audioFileURL, microphoneLost, microphoneDoubtful, laneOutcomes) = try await Task.detached(priority: .userInitiated) {
                 // Stops both captures and finishes each lane's ADTS file into
                 // its `.m4a` (`CaptureLaneFile`: a packet copy).
                 try capture.stop()
@@ -1442,8 +1453,10 @@ public final class RecordingController: ObservableObject {
                 case .unreadable, .unusable: micUnfinished = true
                 default: micUnfinished = false
                 }
-                let lost = !micUnfinished && (capture.micWriteFailed || !Recorder.holdsAudio(mic))
-                return (combined ?? (Recorder.holdsAudio(mic) ? mic : system), lost, capture.laneOutcomes)
+                // One failed write says only that some of it may be missing.
+                let lost = !micUnfinished && UnfinishedMeetingRecovery.microphoneLost(in: dir)
+                let doubtful = !micUnfinished && !lost && (capture.micWriteFailed || !Recorder.holdsAudio(mic))
+                return (combined ?? (Recorder.holdsAudio(mic) ? mic : system), lost, doubtful, capture.laneOutcomes)
             }.value
             for (lane, outcome) in laneOutcomes.sorted(by: { $0.key < $1.key }) {
                 switch outcome {
@@ -1461,7 +1474,7 @@ public final class RecordingController: ObservableObject {
                 }
             }
         } catch {
-            reportMeetingError("Recording stopped with errors: \(error.localizedDescription)", in: dir)
+            report(.stopFailed(error.localizedDescription), in: dir)
             // The stop did not finish: the marker stays for the next launch.
             marker?.release()
             // Resurfaces the saved audio as an "Untranscribed" row.
@@ -1472,14 +1485,16 @@ public final class RecordingController: ObservableObject {
 
         // A meeting with no microphone track must say so: the capture used to
         // fail in silence (a three-channel microphone array, 2026-11-16) and
-        // the first sign was a transcription that never worked. The card
-        // stays on the meeting; the other side is saved and transcribes.
+        // the first sign was a transcription that never worked. It stays on
+        // the meeting (`status.json`, below); the other side is saved and
+        // transcribes.
         if microphoneLost {
             log.error("microphone lane lost: write failed or empty mic.m4a")
-            reportMeetingError(
-                "Your microphone was not recorded in this meeting. The other side was saved and can be transcribed.",
-                in: dir
-            )
+            statusMessage = "Your microphone was not recorded in this meeting. The other side was saved and can be transcribed."
+        } else if microphoneDoubtful {
+            log.error("microphone lane: a write failed or it holds no sound")
+            statusMessage = Self.microphonePartlyLostMessage
+            microphonePartlyLost.insert(stopKey)
         }
         // A lane the stop could not finish is NOT lost: its audio is in its
         // in-flight file, and the next launch finishes it, combines the
@@ -1493,7 +1508,7 @@ public final class RecordingController: ObservableObject {
             statusMessage = note
         }
         if finishedLater {
-            reportMeetingError(Self.audioFinishedLaterMessage, in: dir)
+            report(.passing(Self.audioFinishedLaterMessage), in: dir)
         }
 
         // Every meeting gets its meta.json now — title, date, participants,
@@ -1523,6 +1538,7 @@ public final class RecordingController: ObservableObject {
             ),
             in: dir
         )
+        if microphoneLost { recordMissingMicrophone(in: dir) }
 
         // Saved. No `await` from here to the guard below, so `transcribing` is
         // the same `auto_transcribe` the guard reads.
@@ -1571,7 +1587,8 @@ public final class RecordingController: ObservableObject {
         // row is the progress surface, so clear the transient status — unless a
         // newer recording already owns it.
         if statusMessage == "Finalizing recording…" { statusMessage = "Idle" }
-        enqueuePipelineJob { [weak self] in
+        setWork(.waiting, on: dir)
+        enqueuePipelineJob(for: dir) { [weak self] in
             // One meeting = one folder: the transcript saves into the SAME
             // folder the audio was captured into.
             await self?.runPipeline(
@@ -1819,6 +1836,10 @@ public final class RecordingController: ObservableObject {
     static let audioFinishedLaterMessage =
         "Part of this meeting's audio could not be finished. It is kept and will be finished the next time Kleoth opens."
 
+    /// The meeting's note, until Kleoth quits, when a write of the microphone
+    /// failed but not all of it is known to be lost.
+    private static let microphonePartlyLostMessage = "Some of your microphone's sound may be missing."
+
     /// Transcribes (and optionally summarizes) an existing audio file the user
     /// selected, reusing the same background pipeline as live recordings.
     public func transcribeExistingFile(_ url: URL) async {
@@ -1830,9 +1851,9 @@ public final class RecordingController: ObservableObject {
         // folder holds no audio until the pipeline saves, so it stays out of the
         // list while working; the transient status line carries progress instead.
         let dir = try? makeSessionDirectory()
-        if let dir { markProcessing(dir) }
+        if let dir { markProcessing(dir, as: .waiting) }
         let resolvedTitle = title.isEmpty ? defaultMeetingTitle() : title
-        enqueuePipelineJob { [weak self] in
+        enqueuePipelineJob(for: dir) { [weak self] in
             await self?.runPipeline(
                 audioFile: url,
                 title: resolvedTitle,
@@ -1886,7 +1907,8 @@ public final class RecordingController: ObservableObject {
                 summary: renamedSummary,
                 summaryMarkdown: renamedSummary == nil ? nil : markdown,
                 speakerMap: map,
-                metadata: metadata
+                metadata: metadata,
+                summaryIsNew: false
             )
             loadRecentMeetings()
             contentRevision &+= 1
@@ -1926,7 +1948,9 @@ public final class RecordingController: ObservableObject {
                 try FileManager.default.trashItem(at: dir, resultingItemURL: nil)
                 if selectedMeetingID == meeting.id { selectedMeetingID = nil }
                 invalidateFolderSize(dir)
-                clearMeetingError(for: dir)
+                let key = dir.standardizedFileURL.path
+                meetingErrors.removeValue(forKey: key)
+                for set in Self.noteSets { self[keyPath: set].remove(key) }
                 CoverController.shared?.forget(dir)
                 HistoryFullTextSearch.forget(dir) // its words in the search cache go with it
                 trashedTitles.append(meeting.title)
@@ -1979,7 +2003,7 @@ public final class RecordingController: ObservableObject {
                 let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
                 try store.removeTranscription(in: dir)
                 invalidateFolderSize(dir)
-                clearMeetingError(for: dir)
+                meetingErrors.removeValue(forKey: dir.standardizedFileURL.path)
                 revertedTitles.append(meeting.title)
             } catch {
                 failure = error.localizedDescription
@@ -2038,11 +2062,15 @@ public final class RecordingController: ObservableObject {
     /// Internal (not private) so the screen-recording transcription job can
     /// share the queue: every `LocalTranscriber` run loads its own ~600 MB
     /// WhisperKit, so two engines must never run at once.
-    func enqueuePipelineJob(_ job: @escaping @MainActor @Sendable () async -> Void) {
+    ///
+    /// `dir`: the meeting the job transcribes, which says "Waiting" until the
+    /// job starts. Jobs for anything else pass none.
+    func enqueuePipelineJob(for dir: URL? = nil, _ job: @escaping @MainActor @Sendable () async -> Void) {
         let previous = pipelineQueueTail
         pipelineJobsPending += 1
         pipelineQueueTail = Task { @MainActor [weak self] in
             await previous?.value
+            if let dir { self?.setWork(.transcribing, on: dir) }
             await job()
             self?.pipelineJobsPending -= 1
         }
@@ -2059,27 +2087,83 @@ public final class RecordingController: ObservableObject {
         processingPaths.contains(dir.standardizedFileURL.path)
     }
 
-    /// Whether this meeting's in-flight run is a summary alone
-    /// (`summarize(_:)`), not a transcription — so its progress surfaces say
-    /// "Summarizing…" instead of echoing another meeting's status line. See
-    /// `summarizingPaths`.
+    /// Whether this meeting's summary is being written now.
     func isSummarizingMeeting(_ dir: URL) -> Bool {
-        summarizingPaths.contains(dir.standardizedFileURL.path)
+        meetingWork[dir.standardizedFileURL.path] == .summarizing
     }
 
-    /// The last failure reported for this meeting folder, if any — drives the
-    /// detail view's error card and the History row's "Failed" chip.
-    public func meetingError(for dir: URL) -> String? {
-        let key = dir.standardizedFileURL.path
-        return meetingErrors[key] ?? laneNotes[key]
+    /// The meeting's one state and what else there is to say about it, from
+    /// its row (disk) and what this launch knows.
+    func condition(of meeting: RecentMeeting) -> MeetingCondition {
+        let key = meeting.directory.standardizedFileURL.path
+        var status = meeting.status
+        if microphoneLostInMemory.contains(key) { status.microphoneMissing = true }
+        return MeetingCondition(MeetingFacts(
+            isRecording: activeRecordingDir?.standardizedFileURL.path == key,
+            work: meetingWork[key],
+            hasTranscript: meeting.isProcessed,
+            hasSummary: meeting.hasSummary,
+            status: status,
+            message: meetingErrors[key],
+            damagedLanes: laneNotes[key] ?? (microphonePartlyLost.contains(key) ? Self.microphonePartlyLostMessage : nil),
+            hidesFailure: hiddenFailures.contains(key),
+            hidesLaneNotes: dismissedLaneNotes.contains(key)
+        ))
     }
 
-    /// Clears a meeting's stored failure (the error card's dismiss button).
-    public func clearMeetingError(for dir: URL) {
+    /// ✕ on a note. A failure is dismissed for good, in `status.json`; the
+    /// others for this launch.
+    func dismiss(_ note: MeetingNote, in dir: URL) {
         let key = dir.standardizedFileURL.path
-        if meetingErrors.removeValue(forKey: key) == nil, laneNotes.removeValue(forKey: key) != nil {
+        switch note.kind {
+        case .message:
+            meetingErrors.removeValue(forKey: key)
+        case .failure:
+            if DemoMode.isOn || (try? statusStore.dismissFailure(at: Date(), in: dir)) == nil {
+                hiddenFailures.insert(key)
+            } else {
+                refreshStatus(dir)
+            }
+        case .missingMicrophone, .damagedLane:
             dismissedLaneNotes.insert(key)
         }
+    }
+
+    /// Try Again: the step that failed, with the same engine. Each run checks
+    /// the settings, the key and a running job itself, so a second click does
+    /// nothing.
+    func retry(_ retry: MeetingRetry, _ meeting: RecentMeeting) async {
+        switch retry {
+        case .summarize: await summarize(meeting)
+        case .transcribeInCloud: await fullyTranscribe(meeting)
+        case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting)
+        case .transcribeOnDevice: await transcribeSaved(meeting)
+        }
+    }
+
+    /// The states of a demo film's meetings (`work` by standardized path).
+    func showInDemo(work: [String: MeetingWork], startFailure: String?, providerStatus: ProviderStatus?) {
+        guard DemoMode.isOn else { return }
+        meetingWork = work
+        processingPaths = Set(work.keys)
+        isProcessing = !work.isEmpty
+        self.startFailure = startFailure
+        self.providerStatus = providerStatus
+        loadRecentMeetings()
+    }
+
+    /// The first note of the meeting, as one line.
+    public func meetingError(for dir: URL) -> String? {
+        firstNote(for: dir).map { note in note.detail.map { "\(note.title): \($0)" } ?? note.title }
+    }
+
+    /// Dismisses what `meetingError(for:)` says.
+    public func clearMeetingError(for dir: URL) {
+        if let note = firstNote(for: dir) { dismiss(note, in: dir) }
+    }
+
+    private func firstNote(for dir: URL) -> MeetingNote? {
+        recentMeetings.first { $0.directory == dir }.flatMap { condition(of: $0).notes.first }
     }
 
     /// What a meeting says when sides of it can never be read (lane →
@@ -2099,48 +2183,91 @@ public final class RecordingController: ObservableObject {
         }
     }
 
-    /// Reports a failure both globally (the popover status line) and against
-    /// the meeting folder it belongs to, so the error stays visible on that
-    /// meeting's row and detail pane — not just in the popover the user may
-    /// never open. Pass `nil` when the failure has no folder to pin it to.
-    private func reportMeetingError(_ message: String, in dir: URL?) {
-        statusMessage = message
-        if let dir { meetingErrors[dir.standardizedFileURL.path] = message }
+    /// Says a problem where `MeetingProblem.outcome` puts it: kept in the
+    /// meeting's `status.json` (in memory when that can't be written, and on
+    /// a demo launch), on the meeting for this launch, or in the popover's
+    /// status line, which every one but `.nothing` also gets. `dir` nil: the
+    /// status line only. The log never gets the message.
+    private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) {
+        switch problem.outcome(busy: busy) {
+        case .keep(let step, let message, let engine):
+            let line = "\(step.title): \(message)"
+            statusMessage = line
+            log.error("\(dir?.lastPathComponent ?? "an import", privacy: .public): \(step.rawValue, privacy: .public) failed")
+            guard let dir else { return }
+            let key = dir.standardizedFileURL.path
+            hiddenFailures.remove(key)
+            meetingErrors.removeValue(forKey: key)
+            do {
+                guard !DemoMode.isOn else { throw CocoaError(.fileWriteNoPermission) }
+                try statusStore.recordFailure(step, message: message, engine: engine, at: Date(), in: dir)
+                refreshStatus(dir)
+            } catch {
+                meetingErrors[key] = line
+            }
+        case .thisLaunch(let message):
+            statusMessage = message
+            if let dir { meetingErrors[dir.standardizedFileURL.path] = message }
+        case .statusLine(let message):
+            statusMessage = message
+        case .nothing:
+            break
+        }
     }
 
-    /// A summarizer that could not be BUILT (no provider configured, the CLI is
-    /// gone, the local server is unreachable) leaves a transcript with no
-    /// summary. On Automatic with nothing configured that is the documented
-    /// behavior — transcribe only, stay quiet. An EXPLICIT provider pick is a
-    /// promise, so the reason is surfaced on the meeting itself (error card +
-    /// row badge) rather than only in the unified log.
-    private func reportSummarizerUnavailable(_ error: Error, in dir: URL?) {
-        log.notice("no summarizer: \(error.localizedDescription, privacy: .public)")
-        guard settings.providerSettings.pick != nil else { return }
-        reportMeetingError("Summary skipped: \(error.localizedDescription)", in: dir)
+    /// The problem when no summarizer could be made (none set up, a CLI that
+    /// is gone, a local server that doesn't answer). `asked`: the user clicked
+    /// Summarize on this meeting.
+    private func noSummaryAI(_ error: any Error, asked: Bool) -> MeetingProblem {
+        .noSummaryAI(error as? ProviderError ?? .backend(error.localizedDescription),
+                     picked: settings.providerSettings.pick != nil, asked: asked)
     }
 
-    /// A pipeline run that saved its transcript but whose summary failed. The
-    /// popover line keeps the run's own prefix (`statusPrefix`); the meeting
-    /// gets "Summary failed: …" — the detail pane's error card and the History
-    /// row's "Failed" chip — because the popover line is overwritten by the
-    /// next status, and "No summary yet" alone reads as never tried.
-    /// `unmarkProcessing` leaves `meetingErrors` alone, so the card outlives
-    /// the run; only the next attempt's `markProcessing` clears it.
-    private func reportSummaryFailure(_ message: String, statusPrefix: String, in dir: URL) {
-        statusMessage = "\(statusPrefix) — summary failed: \(message)"
-        meetingErrors[dir.standardizedFileURL.path] = "Summary failed: \(message)"
+    /// Reads the folder's `status.json` again into its row.
+    private func refreshStatus(_ dir: URL) {
+        let folder = dir.standardizedFileURL
+        guard let index = recentMeetings.firstIndex(where: { $0.directory.standardizedFileURL == folder }) else { return }
+        let status = statusStore.load(in: dir)
+        if recentMeetings[index].status != status { recentMeetings[index].status = status }
+    }
+
+    /// Nothing of the microphone was recorded: kept with the meeting, or for
+    /// this launch when `status.json` can't be written.
+    private func recordMissingMicrophone(in dir: URL) {
+        if DemoMode.isOn || (try? statusStore.recordMissingMicrophone(in: dir)) == nil {
+            microphoneLostInMemory.insert(dir.standardizedFileURL.path)
+        } else {
+            refreshStatus(dir)
+        }
     }
 
     /// Marks a folder as queued/processing and refreshes the list so its row
     /// appears (with a spinner) immediately. Idempotent. A fresh attempt also
-    /// clears the folder's previous failure — the error card describes the
-    /// *last* run, and that run is now superseded.
-    private func markProcessing(_ dir: URL) {
-        processingPaths.insert(dir.standardizedFileURL.path)
-        meetingErrors.removeValue(forKey: dir.standardizedFileURL.path)
+    /// clears what this launch said about the folder; a failure in
+    /// `status.json` stays, hidden by the work, until the run ends: a quit
+    /// in between keeps the reason.
+    private func markProcessing(_ dir: URL, as work: MeetingWork) {
+        let key = dir.standardizedFileURL.path
+        processingPaths.insert(key)
+        meetingWork[key] = work
+        meetingErrors.removeValue(forKey: key)
         isProcessing = true
         loadRecentMeetings()
+    }
+
+    /// The marked folder's next step; nothing once its run has ended.
+    private func setWork(_ work: MeetingWork, on dir: URL) {
+        let key = dir.standardizedFileURL.path
+        guard processingPaths.contains(key), meetingWork[key] != work else { return }
+        meetingWork[key] = work
+    }
+
+    /// `MeetingPipeline.run`'s `onPhase` for the folder.
+    private func phaseReporter(for dir: URL?) -> (@Sendable (MeetingPipeline.Phase) -> Void)? {
+        guard let dir else { return nil }
+        return { [weak self] phase in
+            Task { @MainActor in self?.setWork(phase == .summarizing ? .summarizing : .transcribing, on: dir) }
+        }
     }
 
     /// Clears a folder's processing mark and refreshes the list, so a finished
@@ -2148,6 +2275,7 @@ public final class RecordingController: ObservableObject {
     /// audio as "Untranscribed".
     private func unmarkProcessing(_ dir: URL) {
         processingPaths.remove(dir.standardizedFileURL.path)
+        meetingWork.removeValue(forKey: dir.standardizedFileURL.path)
         isProcessing = !processingPaths.isEmpty
         // A pipeline run writes new artifacts into the folder — its cached size
         // is stale now; the next list reload re-enumerates it in the background.
@@ -2167,7 +2295,7 @@ public final class RecordingController: ObservableObject {
         otherAttendees: Int? = nil,
         recoveredCalendar: CalendarLookup.Info? = nil
     ) async {
-        if let meetingDir { markProcessing(meetingDir) }  // idempotent re-mark
+        if let meetingDir { markProcessing(meetingDir, as: .transcribing) }  // idempotent re-mark
 
         // Default engine: free, on-device, private (WhisperKit / Whisper on Apple
         // Silicon). Works for every language — including Russian — with automatic
@@ -2221,12 +2349,14 @@ public final class RecordingController: ObservableObject {
         // Summarize only when a provider can be resolved for the summary task.
         var summarizer: Summarizer?
         var summarySelection: ProviderFactory.Selection?
+        // Said after the run: saving the transcript removes any failure.
+        var summaryProblem: MeetingProblem?
         do {
             let made = try await AppConfig.makeSummarizer()
             summarizer = made.0
             summarySelection = made.1
         } catch {
-            reportSummarizerUnavailable(error, in: meetingDir)
+            summaryProblem = noSummaryAI(error, asked: false)
         }
         let canSummarize = (summarizer != nil)
 
@@ -2266,7 +2396,8 @@ public final class RecordingController: ObservableObject {
                 options: options,
                 summarize: canSummarize,
                 meetingDir: meetingDir,
-                personalContext: background
+                personalContext: background,
+                onPhase: phaseReporter(for: meetingDir)
             )
 
             // Re-scan from disk so the saved meeting (with its real startedAt)
@@ -2280,16 +2411,11 @@ public final class RecordingController: ObservableObject {
                 CoverController.shared?.summaryWritten(in: result.meetingDir)
                 AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
             }
-            if let summaryError = result.summaryError {
-                // The result's folder, not `meetingDir`: an import whose folder
-                // could not be made up front saved into one the pipeline derived.
-                reportSummaryFailure(
-                    summaryError,
-                    statusPrefix: "Transcribed \"\(resolvedTitle)\"",
-                    in: result.meetingDir
-                )
-            } else {
-                statusMessage = "Saved \"\(resolvedTitle)\"."
+            // The result's folder, not `meetingDir`: an import whose folder
+            // could not be made up front saved into one the pipeline derived.
+            statusMessage = "Saved \"\(resolvedTitle)\"."
+            if let problem = result.summaryError.map(MeetingProblem.summaryFailed) ?? summaryProblem {
+                report(problem, in: result.meetingDir)
             }
         } catch {
             // The audio is safe on disk — only processing failed. Unmark and
@@ -2297,10 +2423,10 @@ public final class RecordingController: ObservableObject {
             // can be re-transcribed in place. Without this it silently drops off
             // the list and looks as though the whole meeting was lost.
             if let meetingDir { unmarkProcessing(meetingDir) } else { loadRecentMeetings() }
-            reportMeetingError(
-                "Processing failed: \(error.localizedDescription) — audio saved; re-transcribe it from the list.",
-                in: meetingDir
-            )
+            // A failed import leaves a folder with nothing in it, which no
+            // list shows: the status line only.
+            let isListed = hasListRow || existing != nil
+            report(.transcriptionFailed(error.localizedDescription, .onDevice, restored: false), in: isListed ? meetingDir : nil)
         }
     }
 
@@ -2310,20 +2436,20 @@ public final class RecordingController: ObservableObject {
     /// and re-summarizes when an OpenRouter key is configured. Queued behind any
     /// in-flight pipeline work; the meeting's row spins while it waits and runs.
     public func fullyTranscribe(_ meeting: RecentMeeting) async {
-        // Before the key check: config.json's key alone is not the user's pick.
-        guard !refusedUntilSettingsReadable(meeting.directory) else { return }
-        guard let elevenKey = credentials.elevenLabsKey, !elevenKey.isEmpty else {
-            statusMessage = "Add an ElevenLabs API key in Settings to fully transcribe."
-            return
-        }
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else { return }  // already queued or running
+        // Before the key check: config.json's key alone is not the user's pick.
+        guard !refusedUntilSettingsReadable(dir) else { return }
+        guard let elevenKey = credentials.elevenLabsKey, !elevenKey.isEmpty else {
+            report(.passing("Add an ElevenLabs key in Settings first."), in: dir)
+            return
+        }
         // A quit's or a crash's leftover: its lanes finished first.
         guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
         guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir) else { return }
 
-        markProcessing(dir)
-        enqueuePipelineJob { [weak self] in
+        markProcessing(dir, as: .waiting)
+        enqueuePipelineJob(for: dir) { [weak self] in
             await self?.runFullTranscription(of: meeting, elevenKey: elevenKey)
         }
     }
@@ -2400,12 +2526,14 @@ public final class RecordingController: ObservableObject {
 
         var summarizer: Summarizer?
         var summarySelection: ProviderFactory.Selection?
+        // Said after the run: saving the transcript removes any failure.
+        var summaryProblem: MeetingProblem?
         do {
             let made = try await AppConfig.makeSummarizer()
             summarizer = made.0
             summarySelection = made.1
         } catch {
-            reportSummarizerUnavailable(error, in: dir)
+            summaryProblem = noSummaryAI(error, asked: false)
         }
         let canSummarize = (summarizer != nil)
 
@@ -2424,10 +2552,7 @@ public final class RecordingController: ObservableObject {
                 archivedTier = metadata.transcriptTier ?? TranscriptTier.local
             } catch {
                 unmarkProcessing(dir)
-                reportMeetingError(
-                    "Couldn't archive the existing transcript (\(error.localizedDescription)) — cloud transcription cancelled to protect it.",
-                    in: dir
-                )
+                report(.transcriptNotPutAway(error.localizedDescription, .cloud), in: dir)
                 return
             }
         }
@@ -2470,7 +2595,8 @@ public final class RecordingController: ObservableObject {
                 options: options,
                 summarize: canSummarize,
                 meetingDir: dir,
-                personalContext: background
+                personalContext: background,
+                onPhase: phaseReporter(for: dir)
             )
             // Only now that the rerun succeeded is a stale cloud archive truly
             // superseded (deleting it up front would destroy the sole copy of a
@@ -2488,14 +2614,9 @@ public final class RecordingController: ObservableObject {
                 AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
             }
             transcriptionProgress = nil
-            if let summaryError = result.summaryError {
-                reportSummaryFailure(
-                    summaryError,
-                    statusPrefix: "Fully transcribed \"\(metadata.title)\"",
-                    in: result.meetingDir
-                )
-            } else {
-                statusMessage = "Fully transcribed \"\(metadata.title)\"."
+            statusMessage = "Fully transcribed \"\(metadata.title)\"."
+            if let problem = result.summaryError.map(MeetingProblem.summaryFailed) ?? summaryProblem {
+                report(problem, in: result.meetingDir)
             }
         } catch {
             // A failed rerun after the old set was archived would otherwise
@@ -2513,12 +2634,7 @@ public final class RecordingController: ObservableObject {
             }
             unmarkProcessing(dir)
             transcriptionProgress = nil
-            reportMeetingError(
-                restoredPrevious
-                    ? "Full transcription failed: \(error.localizedDescription) — the previous transcript was restored."
-                    : "Full transcription failed: \(error.localizedDescription)",
-                in: dir
-            )
+            report(.transcriptionFailed(error.localizedDescription, .cloud, restored: restoredPrevious), in: dir)
         }
     }
 
@@ -2535,8 +2651,8 @@ public final class RecordingController: ObservableObject {
         guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
         guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir) else { return }
 
-        markProcessing(dir)
-        enqueuePipelineJob { [weak self] in
+        markProcessing(dir, as: .waiting)
+        enqueuePipelineJob(for: dir) { [weak self] in
             await self?.runOnDeviceTranscription(of: meeting)
         }
     }
@@ -2594,10 +2710,7 @@ public final class RecordingController: ObservableObject {
                 archivedTier = metadata.transcriptTier ?? TranscriptTier.local
             } catch {
                 unmarkProcessing(dir)
-                reportMeetingError(
-                    "Couldn't archive the existing transcript (\(error.localizedDescription)) — on-device transcription cancelled to protect it.",
-                    in: dir
-                )
+                report(.transcriptNotPutAway(error.localizedDescription, .onDevice), in: dir)
                 return
             }
         }
@@ -2631,12 +2744,14 @@ public final class RecordingController: ObservableObject {
 
         var summarizer: Summarizer?
         var summarySelection: ProviderFactory.Selection?
+        // Said after the run: saving the transcript removes any failure.
+        var summaryProblem: MeetingProblem?
         do {
             let made = try await AppConfig.makeSummarizer()
             summarizer = made.0
             summarySelection = made.1
         } catch {
-            reportSummarizerUnavailable(error, in: dir)
+            summaryProblem = noSummaryAI(error, asked: false)
         }
         let canSummarize = (summarizer != nil)
         if canSummarize {
@@ -2655,7 +2770,8 @@ public final class RecordingController: ObservableObject {
                 options: ScribeOptions(),
                 summarize: canSummarize,
                 meetingDir: dir,
-                personalContext: background
+                personalContext: background,
+                onPhase: phaseReporter(for: dir)
             )
             // Only now that the rerun succeeded is a stale local archive truly
             // superseded (deleting it up front would destroy the only other
@@ -2672,14 +2788,9 @@ public final class RecordingController: ObservableObject {
                 CoverController.shared?.summaryWritten(in: result.meetingDir)
                 AfterMeetingController.shared?.summaryWritten(in: result.meetingDir)
             }
-            if let summaryError = result.summaryError {
-                reportSummaryFailure(
-                    summaryError,
-                    statusPrefix: "Transcribed \"\(metadata.title)\" on-device",
-                    in: result.meetingDir
-                )
-            } else {
-                statusMessage = "Transcribed \"\(metadata.title)\" on-device."
+            statusMessage = "Transcribed \"\(metadata.title)\" on-device."
+            if let problem = result.summaryError.map(MeetingProblem.summaryFailed) ?? summaryProblem {
+                report(problem, in: result.meetingDir)
             }
         } catch {
             // A failed rerun after the old set was archived would otherwise
@@ -2696,12 +2807,7 @@ public final class RecordingController: ObservableObject {
                 restoredPrevious = (try? store.activateVariant(archivedTier, in: dir)) != nil
             }
             unmarkProcessing(dir)
-            reportMeetingError(
-                restoredPrevious
-                    ? "On-device transcription failed: \(error.localizedDescription) — the previous transcript was restored."
-                    : "On-device transcription failed: \(error.localizedDescription)",
-                in: dir
-            )
+            report(.transcriptionFailed(error.localizedDescription, .onDevice, restored: restoredPrevious), in: dir)
         }
     }
 
@@ -2719,7 +2825,7 @@ public final class RecordingController: ObservableObject {
             contentRevision &+= 1
             statusMessage = "Switched \"\(meeting.title)\" to the \(TranscriptTier.label(tier)) transcript."
         } catch {
-            reportMeetingError("Could not switch transcript: \(error.localizedDescription)", in: dir)
+            report(.passing("Could not switch transcript: \(error.localizedDescription)"), in: dir)
         }
     }
 
@@ -2743,8 +2849,8 @@ public final class RecordingController: ObservableObject {
         // context without calendar fields. The recovery matters for older
         // meta-less folders, which never had a stop-time lookup. The lookup
         // runs in the job (off the main actor), after the folder is marked.
-        markProcessing(dir)
-        enqueuePipelineJob { [weak self] in
+        markProcessing(dir, as: .waiting)
+        enqueuePipelineJob(for: dir) { [weak self] in
             guard let self else { return }
             let naming = await self.recoveredCalendarNaming(title: meeting.title, startedAt: started)
             await Self.rebuildCombinedAudioIfMissing(in: dir)
@@ -2863,7 +2969,8 @@ public final class RecordingController: ObservableObject {
                     isTranscribing: processing,
                     hasSummary: coverStore.hasSummary(in: dir),
                     coverImageURL: coverURL,
-                    coverModifiedAt: coverModified
+                    coverModifiedAt: coverModified,
+                    status: statusStore.load(in: dir)
                 )
                 return (meeting, started ?? modified)
             }
@@ -2894,7 +3001,8 @@ public final class RecordingController: ObservableObject {
                 isTranscribing: processing,
                 hasSummary: false,
                 coverImageURL: coverURL,
-                coverModifiedAt: coverModified
+                coverModifiedAt: coverModified,
+                status: statusStore.load(in: dir)
             )
             return (meeting, started ?? modified)
         }
@@ -3209,6 +3317,33 @@ public final class RecordingController: ObservableObject {
         }
     }
 
+    /// `UnfinishedMeetingRecovery.recover`, and whether the folder it finished
+    /// lacks the microphone. File work, off the main actor.
+    nonisolated private static func finishFolder(_ dir: URL) -> (result: UnfinishedMeetingRecovery.Result, microphoneLost: Bool) {
+        let result = UnfinishedMeetingRecovery.recover(dir)
+        guard case .recovered(let report) = result, !report.removedFolder, report.combined != .cancelled else { return (result, false) }
+        return (result, UnfinishedMeetingRecovery.microphoneLost(in: dir))
+    }
+
+    /// What a pass that finished `dir` changes in what the meeting says.
+    private func noteFinished(_ report: UnfinishedMeetingRecovery.Report, microphoneLost: Bool, in dir: URL) {
+        if microphoneLost { recordMissingMicrophone(in: dir) }
+        let hasTranscript = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+        switch SoundFinish(finishedLane: report.finishedLanes, lanesLeft: !report.lanesLeftUnfinished.isEmpty, hasTranscript: hasTranscript) {
+        case .stillUnfinished:
+            // Not transcribed from the other lane alone: the meeting waits for it.
+            self.report(.passing(Self.audioNotFinishedYetMessage), in: dir)
+        case .transcriptLacksIt:
+            self.report(.soundFinishedAfterTranscript, in: dir)
+        case .clearAudioFailure:
+            guard !DemoMode.isOn else { break }
+            try? statusStore.clearFailure([.audio], in: dir)
+            refreshStatus(dir)
+        case .nothing:
+            break
+        }
+    }
+
     private func recoverUnfinishedMeeting(_ dir: URL) async {
         let name = dir.lastPathComponent
         let key = dir.standardizedFileURL.path
@@ -3220,7 +3355,7 @@ public final class RecordingController: ObservableObject {
             // A Transcribe on it is finishing it (`finishLeftoverBeforeTranscribing`).
             guard !isProcessingMeeting(dir), !recoveringFolders.contains(key) else { return }
             recoveringFolders.insert(key)
-            let work = Task.detached(priority: .utility) { UnfinishedMeetingRecovery.recover(dir) }
+            let work = Task.detached(priority: .utility) { Self.finishFolder(dir) }
             // A capture that starts meanwhile stops the combine between chunks.
             let watcher = Task { [weak self] in
                 while !Task.isCancelled {
@@ -3228,7 +3363,7 @@ public final class RecordingController: ObservableObject {
                     if self?.isCapturingForRepair ?? true { work.cancel(); return }
                 }
             }
-            let result = await work.value
+            let (result, microphoneLost) = await work.value
             watcher.cancel()
             recoveringFolders.remove(key)
 
@@ -3254,12 +3389,8 @@ public final class RecordingController: ObservableObject {
                     // Never transcribed from the other lane alone (0.7.1 did):
                     // the meeting waits, and says why on its row.
                     log.error("unfinished meetings: \(name, privacy: .public) \(report.lanesLeftUnfinished.joined(separator: ", "), privacy: .public) still unfinished; held until a later launch finishes it")
-                    meetingErrors[key] = Self.audioNotFinishedYetMessage
-                } else if report.finishedLanes, transcribed, meetingErrors[key] == nil {
-                    // Its transcript lacks the lane finished here: said on the
-                    // meeting unless it is transcribed again below.
-                    meetingErrors[key] = Self.transcriptLacksLaneMessage
                 }
+                noteFinished(report, microphoneLost: microphoneLost, in: dir)
                 // A side that can never be read: renamed, nothing waits for
                 // it, the meeting goes on and says which side is missing.
                 if let note = Self.unusableLanesMessage(report.lanesUnusable), !dismissedLaneNotes.contains(key) {
@@ -3364,11 +3495,6 @@ public final class RecordingController: ObservableObject {
     static let audioNotFinishedYetMessage =
         "This meeting's audio could not be finished yet. It is kept in the meeting folder, and Kleoth tries again the next time it opens."
 
-    /// The meeting's note when a lane was finished after its transcript was
-    /// made (0.7.1 transcribed such meetings from one lane).
-    static let transcriptLacksLaneMessage =
-        "Part of this meeting's audio was finished after its transcript was made. Transcribe it again to include it."
-
     /// Before a Transcribe on `meeting`: a leftover of a stop that never
     /// finished (a quit, a crash) which the launch pass has not reached gets
     /// its lanes finished and its `meeting.m4a` combined first — never "No
@@ -3379,43 +3505,40 @@ public final class RecordingController: ObservableObject {
         let dir = meeting.directory
         let key = dir.standardizedFileURL.path
         if let active = activeRecordingDir, active.standardizedFileURL == dir.standardizedFileURL {
-            reportMeetingError("This meeting is still being recorded.", in: dir)
+            report(.passing("This meeting is still being recorded."), in: dir)
             return false
         }
         while recoveringFolders.contains(key) { try? await Task.sleep(for: .milliseconds(250)) }
         guard await Task.detached(priority: .userInitiated, operation: { UnfinishedMeetingRecovery.isCandidate(dir) }).value,
               !recoveringFolders.contains(key) else { return true }
         recoveringFolders.insert(key)
-        markProcessing(dir)   // the row spins while its audio is finished
+        markProcessing(dir, as: .saving)   // the row spins while its audio is finished
         statusMessage = "Finishing the audio of \"\(meeting.title)\"…"
-        let result = await Task.detached(priority: .userInitiated) { UnfinishedMeetingRecovery.recover(dir) }.value
+        let (result, microphoneLost) = await Task.detached(priority: .userInitiated) { Self.finishFolder(dir) }.value
         recoveringFolders.remove(key)
         unmarkProcessing(dir)
         switch result {
         case .notUnfinished:
             return true
         case .beingRecorded:
-            reportMeetingError(
-                "This meeting's audio was written less than a minute ago, or it is still being recorded. Try again in a minute.",
+            report(
+                .passing("This meeting's audio was written less than a minute ago, or it is still being recorded. Try again in a minute."),
                 in: dir
             )
             return false
         case .otherMac:
-            reportMeetingError("This meeting is being recorded on another Mac, or was left unfinished there. Open Kleoth on that Mac to finish it.", in: dir)
+            report(.passing("This meeting is being recorded on another Mac, or was left unfinished there. Open Kleoth on that Mac to finish it."), in: dir)
             return false
-        case .recovered(let report):
-            logRecovery(report)
-            if report.removedFolder {
-                reportMeetingError("This meeting held no audio.", in: nil)
+        case .recovered(let finished):
+            logRecovery(finished)
+            if finished.removedFolder {
+                report(.passing("This meeting held no audio."), in: nil)
                 loadRecentMeetings()
                 return false
             }
             refreshRepairedRow(dir)
-            guard report.lanesLeftUnfinished.isEmpty else {
-                // Not from the other lane alone: the meeting waits for it.
-                reportMeetingError(Self.audioNotFinishedYetMessage, in: dir)
-                return false
-            }
+            noteFinished(finished, microphoneLost: microphoneLost, in: dir)
+            guard finished.lanesLeftUnfinished.isEmpty else { return false }
             // Transcribed now, by hand: the pass never hands it on again.
             Self.recordHandOff(key)
             Self.recordHandOff(UnfinishedMeeting.handOffRecord(path: key, kind: .transcribeAgain))
@@ -3443,15 +3566,15 @@ public final class RecordingController: ObservableObject {
         }.value
         if unfinished {
             // Held: a transcript of the other lane alone would miss a side.
-            reportMeetingError(Self.audioNotFinishedYetMessage, in: dir)
+            report(.passing(Self.audioNotFinishedYetMessage), in: dir)
             return false
         }
         if interrupted {
-            reportMeetingError(UnfinishedMeeting.interruptedBefore071Message, in: dir)
+            report(.passing(UnfinishedMeeting.interruptedBefore071Message), in: dir)
             return false
         }
         guard Self.meetingAudioURL(in: dir) != nil else {
-            reportMeetingError("No audio found for \"\(meeting.title)\" to transcribe.", in: dir)
+            report(.passing("No audio found for \"\(meeting.title)\" to transcribe."), in: dir)
             return false
         }
         return true
