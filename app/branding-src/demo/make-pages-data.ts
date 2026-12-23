@@ -4,7 +4,7 @@
 //   bun app/branding-src/demo/make-pages-data.ts <new folder>
 //   KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <the folder>
 //
-// Ten meetings and three dictations, written by hand: no network, no AI, nothing read from or written
+// Twelve meetings, two dictations and a screen recording, written by hand: no network, no AI, nothing read from or written
 // to your real ~/Kleoth. Needs ffmpeg; a few seconds.
 import { $ } from "bun";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -79,6 +79,7 @@ type Meeting = {
   cover?: boolean;
   failure?: Failure;
   microphoneMissing?: boolean;
+  outdatedSummary?: boolean;
 };
 
 // speaker_2 is Tomas, whom nobody has named yet.
@@ -136,6 +137,8 @@ const longTasks = [
 ];
 
 const meetings: Meeting[] = [
+  { day: 3, title: "Rope and buoys", ...complete, summary: relaunchSummary("Rope and buoys"), outdatedSummary: true },
+  { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", message: "Not sent: your AI changed. Try Again uses the new one." } },
   { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: true },
   { day: 6, title: "Harbour office call", ...complete, summary: relaunchSummary("Harbour office call") },
   {
@@ -199,11 +202,12 @@ for (const m of meetings) {
     const picture = join(ROOT, "docs/assets/social-preview.png");
     await $`ffmpeg -loglevel error -y -i ${picture} -vf ${"scale=1536:864:force_original_aspect_ratio=increase,crop=1536:864"} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
   }
-  if (m.failure || m.microphoneMissing) {
+  if (m.failure || m.microphoneMissing || m.outdatedSummary) {
     json(join(dir, "status.json"), {
       version: 1,
       ...(m.failure && { failure: { ...m.failure, at: `${day(m.day)}T13:00:00Z` } }),
       ...(m.microphoneMissing && { missing_lanes: ["mic"] }),
+      ...(m.outdatedSummary && { outdated_summary: true }),
     });
   }
   // As old as the meeting: a failure counts only when it is newer than the files.
@@ -222,4 +226,15 @@ json(join(OUT, "dictations", `${day(14)}.json`), [
   { ...entry, id: "pages-done", timestamp: `${day(14)}T09:10:00Z`, language: "en", raw_text: said, polished_text: said, transcription_model: "scribe_v2", insert_method: "paste" },
   { ...entry, id: "pages-failed", timestamp: `${day(14)}T09:20:00Z`, raw_text: "", polished_text: "", insert_method: "none", audio_file_name: "pages-failed.m4a", transcription_error: "ElevenLabs did not answer within 31 s. Tried twice." },
 ]);
+
+// A silent screen recording with a timed transcript, for `viewer`.
+const recordings = join(OUT, "screen-recordings");
+mkdirSync(recordings, { recursive: true });
+const film = join(recordings, `screen-${day(14)}-110000`);
+await $`ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart ${film + ".mp4"}`.quiet();
+json(`${film}.json`, {
+  schema_version: 1, title: "How the harbour map works", duration_secs: 20, language_code: "en", transcript_tier: "local-whisper",
+  words: "This is the harbour map. The lighthouse is in the corner and the pier is right below it. Click the pier to see which boats come in today and when the tide turns."
+    .split(" ").map((text, i) => ({ text, start: +(0.5 + i * 0.55).toFixed(2), end: +(0.95 + i * 0.55).toFixed(2) })),
+});
 console.log(`${meetings.length} meetings in ${OUT}`);

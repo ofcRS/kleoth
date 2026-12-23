@@ -478,6 +478,7 @@ final class DemoDirector {
         var meetings: [Int: RecentMeeting] = [:]
         for meeting in recording.recentMeetings { meetings[Int(meeting.date.suffix(2)) ?? 0] = meeting }
         let names = [
+            3: "summary out of date", 4: "not sent, the AI changed",
             5: "cover, all there", 6: "no cover, all there", 7: "short", 8: "not transcribed", 9: "transcription failed",
             10: "summary failed", 11: "Cloud run failed", 12: "no microphone", 13: "no summary", 14: "long",
         ]
@@ -494,7 +495,7 @@ final class DemoDirector {
             return ProviderStatus(snapshot: snapshot, summary: result, dictation: .failure(.noProvider))
         }
         let codex = status(.success(.init(provider: .codex, model: "", fellThroughFrom: nil)))
-        let noAI = status(.failure(.noProvider))
+        let noAI = status(.failure(.noProvider)), signedOut = status(.failure(.notSignedIn(tool: "Codex")))
         let busy: [String: MeetingWork] = [path(13): .waiting, path(8): .transcribing]
         let startFailure = "Could not start recording: the microphone is in use."
         let denied = SettingsAvailability.unavailable(status: SettingsKeychainStatus.userCanceled)
@@ -541,6 +542,9 @@ final class DemoDirector {
             recording.showInDemo(providerStatus: noAI)
             await page(13, "no summary, no AI")
             await page(10, "summary failed, no AI")
+            recording.showInDemo(providerStatus: signedOut)
+            await page(10, "summary failed, Try Again off")
+            await page(3, "summary out of date, Try Again off")
 
             // The lists.
             for (work, name) in [([:], "at rest"), (busy, "one waiting, one transcribing")] {
@@ -550,11 +554,23 @@ final class DemoDirector {
                         SidebarRowForPicture(meeting: meeting, condition: recording.condition(of: meeting))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }.padding(KleothMetrics.spacingS), 300, 760, "rows, \(name)")
+                }.padding(KleothMetrics.spacingS), 300, 860, "rows, \(name)")
                 await draw(VStack(spacing: 0) {
                     ForEach(recording.recentMeetings) { RecentMeetingRow(meeting: $0, condition: recording.condition(of: $0)) }
-                }.kleothCard(padding: KleothMetrics.spacingXS).padding(), 340, 700, "popover rows, \(name)")
+                }.kleothCard(padding: KleothMetrics.spacingXS).padding(), 340, 800, "popover rows, \(name)")
             }
+            // As in the focused list: the spinner and the texts are white there.
+            recording.showInDemo(work: busy, providerStatus: codex)
+            await draw(VStack(spacing: KleothMetrics.spacingXS) {
+                ForEach([8, 10, 13, 12], id: \.self) { day in
+                    SidebarRowForPicture(meeting: meetings[day]!, condition: recording.condition(of: meetings[day]!))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(KleothMetrics.spacingXS)
+                        .background(Color(nsColor: .selectedContentBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .environment(\.backgroundProminence, .increased)
+            .padding(KleothMetrics.spacingS), 300, 330, "rows, selected")
             for failure in [nil, startFailure] {
                 await draw(HistorySidebarHeader(scope: .constant(.recordings), startFailure: failure), 260, 100,
                            "sidebar header\(failure == nil ? "" : ", failed start")")
