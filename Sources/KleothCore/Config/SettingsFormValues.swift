@@ -111,16 +111,6 @@ public struct SettingsFormValues: Equatable, Sendable {
         return (write, next)
     }
 
-    /// The baseline after `field` was saved on its own (Return, Choose…):
-    /// that field's baseline becomes what was saved, so closing the window
-    /// writes it again only if it was edited since — back to the value the
-    /// window opened with included. nil stays nil (nothing loaded).
-    public static func submitted(_ field: Field, current: SettingsFormValues, baseline: SettingsFormValues?) -> SettingsFormValues? {
-        guard var next = baseline else { return nil }
-        next.copy(field, from: current)
-        return next
-    }
-
     /// The model a field holds; nil for every other field.
     private func model(_ field: Field) -> Model? {
         switch field {

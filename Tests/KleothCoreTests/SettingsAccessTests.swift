@@ -266,7 +266,7 @@ import Foundation
     @Test func aSubmittedFieldEditedBackIsWritten() {
         var current = loaded
         current.openRouterKey = "router-submitted"
-        let baseline = SettingsFormValues.submitted(.openRouterKey, current: current, baseline: loaded)
+        let baseline = SettingsFormValues.commit([.openRouterKey], current: current, baseline: loaded).baseline
         current.openRouterKey = "router-stored"
         #expect(SettingsFormValues.changedFields(loaded: baseline, current: current) == [.openRouterKey])
     }
@@ -275,10 +275,9 @@ import Foundation
         var current = loaded
         current.outputDir = "/Users/x/Other"
         current.localServerURL = "http://localhost:9999/v1"
-        let baseline = SettingsFormValues.submitted(.outputDir, current: current, baseline: loaded)
+        let baseline = SettingsFormValues.commit([.outputDir], current: current, baseline: loaded).baseline
         // The other field was typed but not submitted: still written on close.
         #expect(SettingsFormValues.changedFields(loaded: baseline, current: current) == [.localServerURL])
-        #expect(SettingsFormValues.submitted(.outputDir, current: current, baseline: nil) == nil)
     }
 
     /// A window that never loaded the user's values (they could not be read)

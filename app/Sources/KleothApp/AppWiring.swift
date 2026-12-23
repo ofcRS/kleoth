@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             SettingsAccess.shared.whenAvailable { AfterMeetingController.sharedInstance().start() }
         }
-        // The kleoth tool AI apps start (Settings → Meetings): out of quarantine, which the user
+        // The kleoth tool AI apps start (Settings → AI and Keys): out of quarantine, which the user
         // lifted for the app by opening it (meetings-MCP design §10).
         BundledTool.releaseQuarantine()
 
