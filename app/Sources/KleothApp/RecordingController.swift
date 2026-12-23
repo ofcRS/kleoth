@@ -2427,7 +2427,7 @@ public final class RecordingController: ObservableObject {
         // Before the key check: config.json's key alone is not the user's pick.
         guard !refusedUntilSettingsReadable(dir) else { return }
         guard let elevenKey = credentials.elevenLabsKey, !elevenKey.isEmpty else {
-            report(.passing("Add an ElevenLabs key in Settings first."), in: dir)
+            report(.passing(SettingsText.cloudKeyMissing), in: dir)
             return
         }
         // A quit's or a crash's leftover: its lanes finished first.
