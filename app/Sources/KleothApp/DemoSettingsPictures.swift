@@ -190,15 +190,17 @@ private struct SettingsState {
         state.commandTest = .done("Exit 0")
         state.reminderLists = [.init(id: "list-1", title: "Work")]
         let time = Date(timeIntervalSince1970: 1_767_607_200)    // 5 January 2026
-        func result(_ entry: AfterMeetingEntry.State, detail: String? = nil, error: String? = nil) -> AfterMeetingScan.LastResult {
-            .init(directory: folder.appendingPathComponent("meeting-2026-01-05-100000", isDirectory: true),
+        func result(
+            _ entry: AfterMeetingEntry.State, in meeting: String = "meeting-2026-01-05-100000", detail: String? = nil, error: String? = nil
+        ) -> AfterMeetingScan.LastResult {
+            .init(directory: folder.appendingPathComponent(meeting, isDirectory: true),
                   entry: AfterMeetingEntry(state: entry, trigger: .automatic, attempts: 1, queuedAt: time, lastAttemptAt: time,
                                            finishedAt: time, lastError: error, detail: detail))
         }
         state.lastResults = [
             .notes: result(.done, detail: "2026-01-05 Lighthouse relaunch.md"),
             .reminders: result(.done, detail: "2 reminders added"),
-            .webhook: result(.failed, error: "HTTP 404"),
+            .webhook: result(.failed, in: "meeting-2026-01-02-100000", error: "HTTP 404"),    // a meeting that is gone
             .prompt: result(.done, detail: "Written"),
             .agent: result(.done, detail: "Sent"),
             .command: result(.done, detail: "Exit 0"),

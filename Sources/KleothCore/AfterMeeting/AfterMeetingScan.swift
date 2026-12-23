@@ -54,6 +54,17 @@ public enum AfterMeetingScan {
         return latest
     }
 
+    /// A result's meeting as Settings names it: `title`, else when it started,
+    /// from the folder's name.
+    public static func meetingName(title: String?, folder: String) -> String {
+        if let title, title != folder, !title.trimmingCharacters(in: .whitespaces).isEmpty { return title }
+        guard let started = MeetingLibrary.folderDate(folder) else { return folder }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "d MMM yyyy, HH:mm"
+        return formatter.string(from: started)
+    }
+
     /// The one line Settings, the page and the CLI show for an entry.
     public static func describe(_ entry: AfterMeetingEntry, now: Date = Date(), timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()

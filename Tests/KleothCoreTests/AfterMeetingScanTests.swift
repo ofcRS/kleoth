@@ -87,4 +87,14 @@ import Testing
         let yesterday = AfterMeetingScan.describe(done, now: t0.addingTimeInterval(2 * 86_400), timeZone: utc)
         #expect(yesterday == "Done · 1 Jan 10:00 — HTTP 204")
     }
+
+    /// Settings names the meeting as History does, never by its folder.
+    @Test func aMeetingIsNamedByItsTitleElseItsDate() {
+        let folder = "meeting-2026-01-05-100000"
+        #expect(AfterMeetingScan.meetingName(title: "Lighthouse relaunch", folder: folder) == "Lighthouse relaunch")
+        for unread in [nil, "", "  ", folder] {    // History shows the folder's name for a `meta.json` it can't read
+            #expect(AfterMeetingScan.meetingName(title: unread, folder: folder) == "5 Jan 2026, 10:00")
+        }
+        #expect(AfterMeetingScan.meetingName(title: nil, folder: "invented") == "invented")
+    }
 }

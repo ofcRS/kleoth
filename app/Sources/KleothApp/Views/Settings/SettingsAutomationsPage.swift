@@ -2,8 +2,8 @@ import AppKit
 import KleothCore
 import SwiftUI
 
-/// Settings → Automations: what Kleoth does by itself after each summary. A
-/// switch per action, off by default; its details and its last result show
+/// Settings → Automations: what Kleoth does by itself after each summary. A box
+/// per action with its switch, off by default; its details and its last result show
 /// while it is on. What needs more than a line is in a sheet behind Edit….
 struct SettingsAutomationsPage: View {
     @EnvironmentObject private var after: AfterMeetingController
@@ -19,9 +19,6 @@ struct SettingsAutomationsPage: View {
         Group {
             Section {
                 note
-                reminders
-                prompt
-                agent
             } header: {
                 VStack(alignment: .leading, spacing: 2) {
                     SettingsSectionTitle("After each summary")
@@ -31,12 +28,15 @@ struct SettingsAutomationsPage: View {
                         .textCase(nil)
                 }
             }
+            Section { reminders }
+            Section { prompt }
+            Section { agent }
             Section {
                 webhook
-                command
             } header: {
                 SettingsSectionTitle("For developers")
             }
+            Section { command }
         }
         .onAppear {
             fileName = after.settings.notesFileName
@@ -105,7 +105,7 @@ struct SettingsAutomationsPage: View {
 
     @ViewBuilder
     private var prompt: some View {
-        toggle(.prompt, "Run my prompt on every meeting", SettingsText.prompt(summaryAI: controller.aiInUse(.summary)),
+        toggle(.prompt, "Run my prompt on every meeting", SettingsText.prompt(summaryAI: promptAI),
                help: SettingsHelp.prompt) {
             if after.setup.missing(.prompt) == nil { after.turnOn(.prompt) } else { open(PromptSheet(turningOn: true)) }
         }
@@ -114,6 +114,14 @@ struct SettingsAutomationsPage: View {
             details("Prompt", promptName) { open(PromptSheet(turningOn: false)) }
             lastResult(.prompt)
         }
+    }
+
+    /// Who the prompt's line names. The hint says that there is no AI, so the
+    /// line doesn't say it again.
+    private var promptAI: AIInUse {
+        let ai = controller.aiInUse(.summary)
+        let isInHint = after.settings.promptEnabled && after.setup.missing(.prompt) == nil
+        return ai == .notSetUp && isInHint ? .unnamed : ai
     }
 
     /// Empty while there is no prompt to name.
@@ -260,15 +268,28 @@ struct SettingsAutomationsPage: View {
     private func lastResult(_ action: AfterMeetingAction) -> some View {
         LabeledContent("Last") {
             if let last = after.lastResults[action] {
-                Text("\(AfterMeetingScan.describe(last.entry)) · \(last.directory.lastPathComponent)")
-                    .foregroundStyle(last.entry.state == .failed ? AnyShapeStyle(KleothPalette.failureText) : AnyShapeStyle(.secondary))
-                    .font(.callout)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(meetingName(last.directory))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(last.directory.lastPathComponent)
+                    Text(AfterMeetingScan.describe(last.entry))
+                        .foregroundStyle(last.entry.state == .failed ? AnyShapeStyle(KleothPalette.failureText) : AnyShapeStyle(.secondary))
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                }
+                .font(.callout)
             } else {
                 Text("Not run yet").foregroundStyle(.secondary).font(.callout)
             }
         }
+    }
+
+    /// The title History shows, from the list in memory: nothing is read here.
+    private func meetingName(_ directory: URL) -> String {
+        let id = directory.lastPathComponent
+        return AfterMeetingScan.meetingName(
+            title: controller.recentMeetings.first { $0.directory.lastPathComponent == id }?.title, folder: id)
     }
 
     private func flag(_ path: KeyPath<AfterMeetingSettings, Bool>, _ key: String) -> Binding<Bool> {
