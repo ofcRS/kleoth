@@ -127,10 +127,16 @@ import Testing
 
     /// A line follows its switch: it says what goes now, no more and no less.
     @Test func aLineFollowsItsSwitch() {
-        #expect(SettingsText.prepareAtStart(contextFile: true).contains("context file"))
-        #expect(!SettingsText.prepareAtStart(contextFile: false).contains("context file"))
-        #expect(SettingsText.webhook(transcript: true).contains("full transcript"))
-        #expect(!SettingsText.webhook(transcript: false).contains("transcript"))
+        // All of `LiveCheckPrompt.meetingBlock`, and the context file when there is one.
+        #expect(SettingsText.prepareAtStart(contextFile: true).hasPrefix(
+            "Sends the title, start time, call app, people, event notes and context file to your agent."))
+        #expect(SettingsText.prepareAtStart(contextFile: false).hasPrefix(
+            "Sends the title, start time, call app, people and event notes to your agent."))
+        // "Details": title, start time, length, language, link and id (`AfterMeetingWebhook.body`).
+        #expect(SettingsText.webhook(transcript: true)
+            == "Sends the meeting's details, people, summary, tasks and full transcript to your URL.")
+        #expect(SettingsText.webhook(transcript: false)
+            == "Sends the meeting's details, people, summary and tasks to your URL.")
         #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks"))
         #expect(SettingsText.reminders(everyone: false).contains("your tasks and those without an owner"))
     }

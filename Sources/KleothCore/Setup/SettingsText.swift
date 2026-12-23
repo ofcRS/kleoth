@@ -111,9 +111,10 @@ public enum SettingsText {
         return base + ", " + names.dropLast().map { "to \($0)" }.joined(separator: ", ") + " and to \(last)."
     }
 
+    /// Everything `LiveCheckPrompt.preparation` puts in the message.
     public static func prepareAtStart(contextFile: Bool) -> String {
-        let what = contextFile ? "title, people, event notes and context file" : "title, people and event notes"
-        return "Sends the \(what) to your agent. Makes a thread for every meeting."
+        let what = contextFile ? "people, event notes and context file" : "people and event notes"
+        return "Sends the title, start time, call app, \(what) to your agent. Makes a thread for every meeting."
     }
 
     public static func reminders(everyone: Bool) -> String {
@@ -121,9 +122,10 @@ public enum SettingsText {
         return "Adds \(whose), each with the meeting's title, date and link. The list may sync with iCloud."
     }
 
+    /// "Details": the title, start time, length, language, link and id (`AfterMeetingWebhook.body`).
     public static func webhook(transcript: Bool) -> String {
         let what = transcript ? "summary, tasks and full transcript" : "summary and tasks"
-        return "Sends the title, date, people, \(what) to your URL."
+        return "Sends the meeting's details, people, \(what) to your URL."
     }
 
     public static func summaryModel(_ ai: AIInUse) -> String {
