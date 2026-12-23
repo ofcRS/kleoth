@@ -190,9 +190,7 @@ private struct MeetingTaskRow: View {
             .accessibilityAction(named: "Add to Reminders") { if canAdd { add() } }
             buttons
             if !isNarrow {
-                facts
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 180, alignment: .trailing)
+                AsWideAsNeeded(limit: 180) { facts.multilineTextAlignment(.trailing) }
                     .accessibilityHidden(true)
             }
         }
@@ -242,6 +240,25 @@ private struct MeetingTaskRow: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(task, forType: .string)
         VoiceOver.say("Copied")
+    }
+}
+
+/// Its one view's own width, at most `limit`; a longer one wraps. A `frame(maxWidth:)` would take the whole limit
+/// from the text beside it.
+private struct AsWideAsNeeded: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        return view.sizeThatFits(ProposedViewSize(width: min(view.sizeThatFits(.unspecified).width, limit), height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        subviews.first?.dimensions(in: ProposedViewSize(width: bounds.width, height: nil))[guide]
     }
 }
 
