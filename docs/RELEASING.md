@@ -62,7 +62,8 @@ It bundles `Kleoth.icns`, every SwiftPM resource bundle and Sparkle.framework, r
 ## 5. Build the DMG — self-signed tier (ships today)
 
 ```sh
-bash app/make-dmg.sh
+KLEOTH_NO_INSTALL=1 bash app/make-dmg.sh     # builds, doesn't touch /Applications
+(cd app/dist && shasum -a 256 Kleoth-<version>.dmg > Kleoth-<version>.dmg.sha256)   # step 10 reads it
 ```
 
 If `marketing/positioning.json` changed since the last `bun marketing/sync.ts apply`, run
@@ -74,6 +75,7 @@ the DMG (with "Kleoth Self-Signed", else ad-hoc), verifies it, and prints the si
 
 - [ ] Output: `app/dist/Kleoth-<version>.dmg`.
 - [ ] Note the printed **SHA-256** — it goes in the GitHub release notes and the Homebrew cask.
+- [ ] After step 11, install Kleoth from this DMG on each Mac, with no meeting, screen recording or transcription running.
 - [ ] Gatekeeper line will say *"not notarized — other Macs must allow the first launch"* (expected
       until step 6).
 
@@ -184,10 +186,9 @@ also checks step 9's feed against the DMG, and it blocks a `gh release create` w
 ## 11. Tag and publish the GitHub release
 
 ```sh
-git tag v<version>            # e.g. v0.2.0
+git tag -m "Kleoth <version>" v<version>   # signed, so it needs a message
 git push origin v<version>
 
-(cd app/dist && shasum -a 256 Kleoth-<version>.dmg > Kleoth-<version>.dmg.sha256)
 gh release create v<version> \
   app/dist/Kleoth-<version>.dmg app/dist/Kleoth-<version>.dmg.sha256 app/dist/appcast.xml \
   --title "Kleoth <version>" \

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-23
+
 ### Added
 
 - A meeting says when it waits, what it is doing and why it failed, also after a restart.

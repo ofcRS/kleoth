@@ -43,7 +43,7 @@ server. It is free and open source (Apache-2.0).
    default, that is the first one Kleoth finds (see [AI providers](ai-providers.md)). A summary is
    saved only when it is complete. One that comes back cut off or with a section missing is
    retried once. If it's still incomplete, the meeting shows "Summary failed" with the reason and
-   a **Summarize** button to try again. It is never saved half-empty.
+   a **Try Again** button. It is never saved half-empty.
 5. **A cover, if you want one.** Off by default. With covers on, each summarized meeting gets a
    picture across the top of its page that shows what it was about, in one of six looks picked at
    random; click it to see it full size. Rate it under the picture, and the next ones follow your
