@@ -1,7 +1,7 @@
 ;; The sandbox a demo copy of the app runs in (make-app-demos.sh, smoke-test.sh).
-;; It may do anything but look in the folders macOS asks the user about, or at
-;; real meetings and settings. A touch kills it, so nobody is asked and the run
-;; fails. What was touched:
+;; It may do anything but use the network, or look in the folders macOS asks the
+;; user about, at real meetings and settings, or at the AI apps' own settings. A
+;; touch of a file kills it, so nobody is asked and the run fails. What was touched:
 ;;   /usr/bin/log show --last 5m --predicate 'eventMessage CONTAINS "Sandbox: Kleoth"'
 (version 1)
 (allow default)
@@ -11,5 +11,13 @@
     (subpath (string-append (param "HOME") "/Downloads"))
     (subpath (string-append (param "HOME") "/Kleoth"))
     (subpath (string-append (param "HOME") "/.config/kleoth"))
+    (literal (string-append (param "HOME") "/.claude.json"))
+    (subpath (string-append (param "HOME") "/.claude"))
+    (subpath (string-append (param "HOME") "/.codex"))
+    (subpath (string-append (param "HOME") "/.cursor"))
+    (subpath (string-append (param "HOME") "/Library/Application Support/Claude"))
     (regex #"/\.env$")
     (with send-signal SIGKILL))
+;; Refused, not killed: macOS itself may look something up for the app.
+(deny network-outbound (remote ip))
+(deny network-inbound (local ip))
