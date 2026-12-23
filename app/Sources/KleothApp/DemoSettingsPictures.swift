@@ -2,6 +2,7 @@ import AppKit
 import KleothCapture
 import KleothCore
 import SwiftUI
+import Vision
 
 /// The `settings` pictures (`make-app-demos.sh`, `KLEOTH_DEMO_SCRIPT=settings`):
 /// every page in five states, then the window's own states, light then dark.
@@ -28,15 +29,18 @@ extension DemoDirector {
             after.showInDemo(settings: state.settings.afterMeeting, liveCheck: state.settings.liveCheck,
                              remindersAccess: state.isAllowed.map { $0 ? .granted : .refused } ?? .notAsked,
                              reminderLists: state.reminderLists, lastResults: state.lastResults, testResult: state.commandTest)
+            SettingsOverviewSection.demoCoverEngines = state.coverEngines
             screen.showInDemo(permission: state.isAllowed.map { $0 ? .granted : .deniedOrStale } ?? .notDetermined)
         }
 
-        await checkSheets(show: { show($0 ? .on(folder: DemoMode.outputDir) : .off(folder: DemoMode.outputDir)) }) { content in
+        func whole(_ content: SettingsView) -> AnyView {
             AnyView(content
                 .environmentObject(recording).environmentObject(dictation).environmentObject(screen).environmentObject(covers)
                 .environmentObject(UpdaterController.sharedInstance()).environmentObject(detection)
                 .environmentObject(live).environmentObject(after))
         }
+        await checkPages(show: show, inApp: whole)
+        await checkSheets(show: { show($0 ? .on(folder: DemoMode.outputDir) : .off(folder: DemoMode.outputDir)) }, inApp: whole)
 
         for (appearance, look) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             func draw<Content: View>(
@@ -73,6 +77,29 @@ extension DemoDirector {
             show(.promptWithoutAI(folder: DemoMode.outputDir))
             open(.automations)
             await draw(SettingsView(height: 900), 900, "prompt without an AI, Automations", grows: { SettingsView(height: $0) })
+
+            // The local server draws the covers only: its address is there too.
+            show(.coversOnServer(folder: DemoMode.outputDir))
+            for page in [SettingsPage.overview, .aiAndKeys] {
+                open(page)
+                await draw(SettingsView(height: 900), 900, "covers by a local server, \(page.title)", grows: { SettingsView(height: $0) })
+            }
+            // Usage is fetched, so never on a demo launch, and the end of a popover shows only on screen.
+            show(.on(folder: DemoMode.outputDir))
+            var prompt = AfterMeetingPrompt.tally(meetingDirs: [], since: Date())
+            prompt.answers = 1
+            prompt.cost = 0.02
+            await draw(Form {
+                SettingsAIAndKeysPage(
+                    aiProvider: .constant("claude-code"), localServerURL: .constant(""), localServerKey: .constant(""),
+                    elevenLabsKey: .constant("invented-key"), openRouterKey: .constant("invented-key"),
+                    usage: SettingsUsage(
+                        elevenLabs: .init(characterCount: 17_231, characterLimit: 100_000, tier: "creator", nextCharacterCountResetUnix: 1_767_607_200),
+                        openRouter: .init(totalCredits: 20, totalUsage: 7.66), error: "OpenRouter: HTTP 503",
+                        covers: .init(covers: 3, cost: 0.12), prompt: prompt),
+                    refreshUsage: {}, save: { _ in })
+            }.formStyle(.grouped), 1240, "AI and Keys, usage")
+            await still(SettingsAIAppsHelp().padding(), CGSize(width: 300, height: 330), "\(look) · AI apps, the end of How this works", appearance)
 
             // The window itself.
             show(.on(folder: DemoMode.outputDir))
@@ -129,6 +156,72 @@ extension DemoDirector {
     }
 }
 
+// MARK: - What pages say
+
+extension DemoDirector {
+    /// What a page must and must never say in a state, read off its picture:
+    /// a wrong word fails the script instead of waiting for someone to see it.
+    private func checkPages(show: (SettingsState) -> Void, inApp: (SettingsView) -> AnyView) async {
+        let folder = DemoMode.outputDir
+        /// A capital I and a small l look the same to Vision.
+        func read(_ text: String) -> String { text.replacing("’", with: "'").replacing("I", with: "l") }
+        func lines(_ page: SettingsPage, _ state: SettingsState) async -> [(text: String, box: CGRect)] {
+            show(state)
+            UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.storageKey)
+            let size = CGSize(width: 780, height: 1300)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
+            defer { window.contentView = nil }
+            let host = NSHostingView(rootView: inApp(SettingsView(height: size.height)).background(Color(nsColor: .windowBackgroundColor)))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return [] }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let image = rep.cgImage else { return [] }
+            let request = VNRecognizeTextRequest()
+            request.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: image).perform([request])
+            return (request.results ?? []).compactMap { found in
+                found.topCandidates(1).first.map { (read($0.string), found.boundingBox) }
+            }
+        }
+        /// `shown` stands in the row titled `row`, or anywhere on the page; `hidden` doesn't.
+        func expect(_ page: SettingsPage, _ state: SettingsState, _ rows: [(row: String?, shown: [String], hidden: [String])]) async {
+            let lines = await lines(page, state)
+            for (row, shown, hidden) in rows {
+                // Right of the sidebar, which has words of its own.
+                let title = lines.first { $0.box.minX > 0.27 && $0.text == row.map(read) }
+                let text = lines.filter { line in row == nil || title.map { abs($0.box.midY - line.box.midY) < 0.006 } == true }
+                    .map(\.text).joined(separator: " | ")
+                for (word, isShown) in shown.map({ ($0, true) }) + hidden.map({ ($0, false) }) where text.contains(read(word)) != isShown {
+                    Self.report("settings failed: \(state.name), \(page.title), \(row ?? "the page"): \(isShown ? "no " : "")“\(word)” (read: \(text))")
+                    exit(1)
+                }
+            }
+        }
+
+        let (off, on, lacking, onServer) = (SettingsState.off(folder: folder), SettingsState.on(folder: folder),
+                                            SettingsState.lacking(folder: folder), SettingsState.coversOnServer(folder: folder))
+        await expect(.overview, on, [("Cover", ["Ready", "Open"], []), ("Your AI apps", ["Claude Code, Cursor"], [])])
+        await expect(.overview, onServer, [("Cover", ["Not running", "Set Up"], ["Ready"])])
+        await expect(.overview, lacking, [("Webhook", ["Needs a webhook URL"], []), ("Microphone", ["Not allowed", "Set Up"], [])])
+
+        // The server's address belongs to whatever uses the server; a key is only ever dots.
+        let keys = [on.credentials.elevenLabsKey, on.credentials.openRouterKey].compactMap { $0 }
+        await expect(.aiAndKeys, on, [(nil, ["ElevenLabs API key"], ["Server URL"] + keys)])
+        await expect(.aiAndKeys, onServer, [(nil, ["Server URL", "Server key"], keys)])
+
+        // macOS never says whether call audio is allowed.
+        let callAudio: (String?, [String], [String]) = ("Call audio", ["Allow", "Open System Settings"], ["Allowed", "Not allowed"])
+        let others = ["Microphone", "Accessibility", "Screen Recording", "Calendar", "Reminders"]
+        await expect(.permissions, on, others.map { ($0, ["Allowed"], ["Allow…", "Allow..."]) } + [callAudio, (nil, ["macOS doesn't tell Kleoth."], [])])
+        await expect(.permissions, off, [("Calendar", ["Not allowed"], ["Open System Settings"]), callAudio])
+        await expect(.permissions, lacking, [("Calendar", ["Not allowed", "Open System Settings"], []), callAudio])
+    }
+}
+
 /// Everything Settings shows, in one state.
 private struct SettingsState {
     var name: String
@@ -145,6 +238,13 @@ private struct SettingsState {
     var commandTest: AfterMeetingController.TestResult?
     var reminderLists: [AfterMeetingController.ReminderList] = []
     var lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:]
+
+    /// As `AppConfig.coverStatus()` has them.
+    var coverEngines: [CoverEngine: ProviderAvailability] {
+        Dictionary(uniqueKeysWithValues: CoverEngine.allCases.compactMap { engine in
+            AIProvider(rawValue: engine.rawValue).flatMap { status.snapshot[$0] }.map { (engine, $0) }
+        })
+    }
 
     static func all(folder: URL) -> [SettingsState] {
         [
@@ -234,6 +334,13 @@ private struct SettingsState {
         var state = on(folder: folder)
         state.settings.providerSettings.pick = nil
         state.status = status(summary: .failure(.noProvider), dictation: .failure(.noProvider))
+        return state
+    }
+
+    /// Claude Code writes, a local server that is not running draws.
+    static func coversOnServer(folder: URL) -> SettingsState {
+        var state = on(folder: folder)
+        state.settings.coverSettings.engine = .localServer
         return state
     }
 
