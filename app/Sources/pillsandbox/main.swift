@@ -247,7 +247,7 @@ func pillState(named name: String) -> DictationPillState? {
     case "done": return .done
     case "warning": return .warning("Pasted the raw transcript — the clean-up model timed out.")
     case "failed": return .failed(.missingElevenLabsKey)
-    case "kept": return .failed(.transcriptionKept("Timed out — saved to History", dictationId: "SANDBOX"))
+    case "kept": return .failed(.transcriptionKept("Timed out — saved in Kleoth", dictationId: "SANDBOX"))
     case "hidden": return .hidden
     case "recording": return .recording(since: SandboxClock.filmStart)
     case "saving": return .saving

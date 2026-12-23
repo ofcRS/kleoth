@@ -180,7 +180,7 @@ public enum DictationPillFault: Equatable, Sendable {
     /// answers for the process as it started, so a relaunch is the fix.
     case screenRecordingStale
     /// The transcription failed but the audio was KEPT (a pending row in
-    /// History): "Timed out — saved to History", with a Retry button that
+    /// History): "Timed out — saved in Kleoth", with a Retry button that
     /// sends the kept clip again. Nothing was lost, so it is drawn in the
     /// pending tint, not the failure red (dictation-retry design §3.3).
     /// `dictationId` is the pending row's id; it rides on the Retry action,

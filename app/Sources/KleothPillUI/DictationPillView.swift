@@ -670,7 +670,7 @@ struct DictationPillView: View {
         case .saved:
             Button("Show in Finder") { controller.perform(.revealLastRecording) }
         case .meetingSaved:
-            Button("Open in History") { controller.perform(.meeting(.openLast)) }
+            Button("Open in Kleoth") { controller.perform(.meeting(.openLast)) }
         case .hidden, .idle, .armed, .transcribing, .polishing, .done, .warning, .recording, .saving,
              .meeting, .prompt:
             EmptyView()
@@ -1258,7 +1258,8 @@ private struct RestingSheen: View {
 /// across the bars plus a slow organic drift so silence still looks alive;
 /// wave mode runs a travelling sine — the "working" animation — with no mic
 /// input. A `TimelineView` is mounted only while this view is, so the resting
-/// pill costs nothing.
+/// pill costs nothing. Under Reduce Motion nothing moves by itself: the live
+/// bars still follow the mic, the wave stands still.
 private struct Waveform: View {
     enum Mode: Equatable {
         case live(level: Double)
@@ -1271,22 +1272,13 @@ private struct Waveform: View {
     /// (`PillStyle.savingBarCount`); everything else uses the dictation bar.
     var barCount: Int = PillStyle.barCount
 
-    /// Bell-shaped weight across the bars, computed for whatever count this
-    /// instance has (cheap: at most a few dozen `exp`s per render).
-    private var weights: [Double] {
-        (0..<barCount).map { index in
-            let x = (Double(index) - Double(barCount - 1) / 2) / (Double(barCount) / 2)
-            return 0.35 + 0.65 * exp(-2.2 * x * x)
-        }
-    }
-
     private var width: CGFloat {
         CGFloat(barCount) * PillStyle.barWidth + CGFloat(barCount - 1) * PillStyle.barSpacing
     }
 
     var body: some View {
         if reduceMotion {
-            bars(at: 0)
+            bars(at: nil)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 60)) { context in
                 bars(at: context.date.timeIntervalSinceReferenceDate)
@@ -1294,13 +1286,13 @@ private struct Waveform: View {
         }
     }
 
-    private func bars(at time: TimeInterval) -> some View {
-        let weights = self.weights
-        return HStack(alignment: .center, spacing: PillStyle.barSpacing) {
+    /// `time` nil: Reduce Motion.
+    private func bars(at time: TimeInterval?) -> some View {
+        HStack(alignment: .center, spacing: PillStyle.barSpacing) {
             ForEach(0..<barCount, id: \.self) { index in
                 Capsule(style: .continuous)
                     .fill(tint)
-                    .frame(width: PillStyle.barWidth, height: height(index: index, time: time, weights: weights))
+                    .frame(width: PillStyle.barWidth, height: height(index: index, time: time))
             }
         }
         .frame(width: width, height: PillStyle.barMaxHeight, alignment: .center)
@@ -1314,25 +1306,20 @@ private struct Waveform: View {
         }
     }
 
-    private func height(index: Int, time: TimeInterval, weights: [Double]) -> CGFloat {
+    private func height(index: Int, time: TimeInterval?) -> CGFloat {
         let span = PillStyle.barMaxHeight - PillStyle.barMinHeight
         let unit: Double
         switch mode {
         case .live(let level):
-            guard !reduceMotion else { unit = 0.45 * weights[index]; break }
-            let clamped = level.isFinite ? min(max(level, 0), 1) : 0
-            // Organic drift: two slow sines per bar, small enough that silence
-            // is a soft shimmer and speech is clearly the mic.
-            let drift = 0.5 + 0.5 * sin(time * 2.1 + Double(index) * 0.8) * sin(time * 0.9 + Double(index) * 0.35)
-            let floor = 0.06 + 0.10 * drift
-            unit = floor + (1 - floor) * clamped * weights[index] * (0.8 + 0.2 * drift)
+            unit = PillBars.listening(index, of: barCount, level: level, time: time)
         case .wave(_, let speed):
-            guard !reduceMotion else { unit = 0.45 * weights[index]; break }
+            let weight = PillBars.weight(index, of: barCount)
+            guard let time else { unit = 0.45 * weight; break }
             // The travelling wave keeps a constant phase per POINT rather than
             // per bar, so a 39-bar saving wave rolls at the same visible speed
             // as the 14-bar dictation one.
             let phase = time * 2.6 * speed - Double(index) * 0.55 * (Double(PillStyle.barCount) / Double(barCount))
-            unit = 0.18 + 0.62 * (0.5 + 0.5 * sin(phase)) * weights[index]
+            unit = 0.18 + 0.62 * (0.5 + 0.5 * sin(phase)) * weight
         }
         return PillStyle.barMinHeight + span * CGFloat(min(max(unit, 0), 1))
     }
