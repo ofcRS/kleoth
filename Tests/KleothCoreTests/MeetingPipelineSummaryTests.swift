@@ -148,6 +148,66 @@ import Foundation
         }
     }
 
+    // MARK: - The transcript first (2026-12-23)
+
+    /// A quit while the summary is written must not lose a paid transcript.
+    @Test func theTranscriptIsSavedBeforeTheSummaryIsAsked() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let status = MeetingStatusStore()
+        try status.recordFailure(.transcription, message: "x", at: Date(timeIntervalSince1970: 1_767_607_200), in: dir)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            let store = MeetingStore(baseDir: baseDir)
+            #expect(try store.loadTranscript(in: dir).utterances.count == 1)
+            #expect(try String(contentsOf: dir.appendingPathComponent("transcript.md"), encoding: .utf8).contains("Hello"))
+            #expect(try store.loadSummary(in: dir) == nil)
+            // As after a failed summary: no model, the meeting's own title.
+            let meta = try store.loadMetadata(in: dir)
+            #expect(meta.model == nil && meta.summaryProvider == nil)
+            #expect(meta.title == Self.placeholderTitle)
+            #expect(meta.cost?.audioDurationSecs == 60 && meta.cost?.summaryUSD == 0)
+            #expect(status.load(in: dir).failure == nil)
+        }
+        let atPhase = Phases()
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir,
+            onPhase: { phase in
+                let saved = FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
+                if (phase == .summarizing) == saved { atPhase.add(phase) }
+            }, in: baseDir
+        )
+
+        #expect(client.asked == 1)
+        #expect(atPhase.all == [.transcribing, .summarizing])
+        #expect(run.hasFile("summary.json") && run.hasFile("summary.md") && run.hasFile("transcript.json"))
+        #expect(run.meta.model == "m" && run.meta.summaryProvider == "openrouter")
+        #expect(run.meta.title == "Audio check before the demo")
+        #expect(run.meta.cost?.summaryUSD == 0.25)
+    }
+
+    /// The transcript is safe by then: reported as a transcription failure,
+    /// Try Again would pay for it twice.
+    @Test func aSummaryThatCannotBeSavedIsASummaryFailure() async throws {
+        let baseDir = Self.scratchDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true)
+        let client = WatchingClient(answer: Self.completeAnswer) {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent("summary.json/x"), withIntermediateDirectories: true)
+        }
+
+        let run = try await Self.run(
+            summarizer: Summarizer(client: client), title: Self.placeholderTitle, meetingDir: dir, in: baseDir
+        )
+
+        #expect(run.summary == nil)
+        #expect(run.summaryError?.isEmpty == false)
+        #expect(run.hasFile("transcript.json"))
+        #expect(run.meta.model == nil && run.meta.title == Self.placeholderTitle)
+    }
+
     // MARK: - The model's title (2026-11-26)
 
     static func answering(_ answers: String...) -> Summarizer {
@@ -279,6 +339,27 @@ private final class Phases: @unchecked Sendable {
     private var phases: [MeetingPipeline.Phase] = []
     var all: [MeetingPipeline.Phase] { lock.withLock { phases } }
     func add(_ phase: MeetingPipeline.Phase) { lock.withLock { phases.append(phase) } }
+}
+
+/// Answers once `look` has seen the meeting's folder.
+private final class WatchingClient: ChatCompleting, @unchecked Sendable {
+    private let answer: String
+    private let look: @Sendable () throws -> Void
+    private(set) var asked = 0
+
+    init(answer: String, look: @escaping @Sendable () throws -> Void) {
+        self.answer = answer
+        self.look = look
+    }
+
+    func complete(
+        messages: [ChatMessage], model: String, responseFormat: OpenRouterResponseFormat,
+        maxTokens: Int, temperature: Double?, reasoning: OpenRouterReasoning?
+    ) async throws -> ChatCompletion {
+        asked += 1
+        do { try look() } catch { Issue.record(error) }
+        return ChatCompletion(content: answer, usage: ChatUsage(promptTokens: 1, completionTokens: 1, cost: 0.25), finishReason: "stop")
+    }
 }
 
 /// Returns a canned response instead of transcribing, and bills nothing.
