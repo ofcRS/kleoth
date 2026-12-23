@@ -5,57 +5,72 @@ import KleothCore
 import SwiftUI
 
 /// Settings → Permissions: what macOS lets Kleoth do. A row each, with its
-/// state and the button that can change it. macOS doesn't say whether call
-/// audio is allowed, so that row says so and never "Allowed".
-///
-/// The Accessibility and calendar rows other pages share (`SettingsPieces`)
-/// are for a page about something else: here all six are built alike.
+/// state and the button that can change it.
 struct SettingsPermissionsPage: View {
+    var body: some View {
+        Section {
+            ForEach(Permission.allCases, id: \.self) { permission in
+                SettingsPermissionRow(permission)
+                    .id(SettingsAnchor.permission(permission))
+            }
+        } header: {
+            SettingsSectionTitle("macOS permissions")
+        }
+    }
+}
+
+/// One permission: its line, whether macOS allows it, and the buttons that can
+/// change that. Also on the page of what needs it, there with a `title` that
+/// says what for and "How this works". macOS doesn't say whether call audio is
+/// allowed, so that row says so and never "Allowed".
+struct SettingsPermissionRow: View {
     @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var screenRecording: ScreenRecordingController
     @EnvironmentObject private var after: AfterMeetingController
     private var permissions = PermissionReader()
+    private let permission: Permission
+    private let title: String
+    private let help: SettingsHelpPopover?
+
+    init(_ permission: Permission, title: String? = nil, help: SettingsHelpPopover? = nil) {
+        self.permission = permission
+        self.title = title ?? permission.title
+        self.help = help
+    }
 
     var body: some View {
-        Section {
-            ForEach(Permission.allCases, id: \.self) { permission in
-                row(permission, permissions.state(permission))
-                    .id(SettingsAnchor.permission(permission))
-            }
-        } header: {
-            // Access can be given or taken back in System Settings while this
-            // window is open, and macOS says nothing about it.
-            SettingsSectionTitle("macOS permissions")
-                .task { await permissions.poll() }
-        }
-    }
-
-    private func row(_ permission: Permission, _ state: Permission.State) -> some View {
-        LabeledContent {
-            HStack(spacing: KleothMetrics.spacingS) {
-                switch state {
-                case .allowed: KleothStatusLabel("Allowed", systemImage: "checkmark.circle.fill", tone: .success)
-                case .notAsked, .refused: Text("Not allowed").foregroundStyle(.secondary)
-                case .unknown: EmptyView()    // its line says why
-                }
-                ForEach(permission.buttons(state), id: \.self) { button in
-                    switch button {
-                    case .allow:
-                        Button("Allow…") { allow(permission) }
-                            .accessibilityLabel("Allow \(permission.title)")
-                    case .openSystemSettings:
-                        Button("Open System Settings") { NSWorkspace.shared.open(permission.systemSettings) }
-                            .accessibilityLabel("Open System Settings for \(permission.title)")
+        let state = permissions.state(permission)
+        VStack(alignment: .leading, spacing: 2) {
+            LabeledContent {
+                HStack(spacing: KleothMetrics.spacingS) {
+                    switch state {
+                    case .allowed: KleothStatusLabel("Allowed", systemImage: "checkmark.circle.fill", tone: .success)
+                    case .notAsked, .refused: Text("Not allowed").foregroundStyle(.secondary)
+                    case .unknown: EmptyView()    // its line says why
+                    }
+                    ForEach(permission.buttons(state), id: \.self) { button in
+                        switch button {
+                        case .allow:
+                            Button("Allow…", action: allow)
+                                .accessibilityLabel("Allow \(permission.title)")
+                        case .openSystemSettings:
+                            Button("Open System Settings") { NSWorkspace.shared.open(permission.systemSettings) }
+                                .accessibilityLabel("Open System Settings for \(permission.title)")
+                        }
                     }
                 }
+            } label: {
+                SettingsRowLabel(title, line(state))
             }
-        } label: {
-            SettingsRowLabel(permission.title, line(permission, state))
+            help
         }
+        // Access can be given or taken back in System Settings while this
+        // window is open, and macOS says nothing about it.
+        .task { await permissions.poll(permission) }
     }
 
-    private func line(_ permission: Permission, _ state: Permission.State) -> String {
+    private func line(_ state: Permission.State) -> String {
         switch permission {
         case .microphone: SettingsText.microphoneAccess
         case .callAudio: "\(SettingsText.callAudio)\n\(SettingsText.callAudioState)"
@@ -70,13 +85,13 @@ struct SettingsPermissionsPage: View {
 
     /// Asks macOS. Never on a demo launch: that copy has no reasons to show,
     /// and macOS ends an app that asks without one.
-    private func allow(_ permission: Permission) {
+    private func allow() {
         guard !DemoMode.isOn else { return }
         switch permission {
         case .microphone:
             Task {
                 _ = await controller.requestMicrophoneAccess()
-                permissions.refresh()
+                permissions.refresh(.microphone)
             }
         case .callAudio:
             controller.primeSystemAudioPermission()
@@ -91,13 +106,13 @@ struct SettingsPermissionsPage: View {
             // Access only: the automation's switch stays as it is.
             Task {
                 await after.requestRemindersAccess()
-                permissions.refresh()
+                permissions.refresh(.reminders)
             }
         }
     }
 }
 
-/// What macOS allows now, read without asking, for this page and the Overview.
+/// What macOS allows now, read without asking, for its rows and the Overview.
 /// The controllers publish four of the states; the microphone's and Reminders'
 /// are kept here, so a change shows too.
 @MainActor
@@ -144,18 +159,25 @@ struct PermissionReader: DynamicProperty {
         }
     }
 
-    func refresh() {
-        controller.refreshCalendarStatus()
-        dictation.refreshTrust()
-        screenRecording.refreshPermission()
-        if microphone != RecordingController.microphoneStatus() { microphone = RecordingController.microphoneStatus() }
-        if reminders != ReminderStore.access { reminders = ReminderStore.access }
+    func refresh(_ permission: Permission) {
+        switch permission {
+        case .microphone:
+            let now = RecordingController.microphoneStatus()
+            if microphone != now { microphone = now }
+        case .callAudio: break
+        case .accessibility: dictation.refreshTrust()
+        case .screenRecording: screenRecording.refreshPermission()
+        case .calendar: controller.refreshCalendarStatus()
+        case .reminders:
+            let now = ReminderStore.access
+            if reminders != now { reminders = now }
+        }
     }
 
-    /// Every second until the page goes.
-    func poll() async {
+    /// Every second until the view goes.
+    func poll(_ permissions: Permission...) async {
         while !Task.isCancelled {
-            refresh()
+            for permission in permissions { refresh(permission) }
             try? await Task.sleep(for: .seconds(1))
         }
     }

@@ -58,7 +58,6 @@ public enum AIInUse: Sendable, Equatable {
 public enum SettingsText {
     // MARK: - Captions
 
-    public static let dictationShortcut = "Double-tap to go hands-free. Needs Apple's keyboard."
     /// "Usually": a short dictation in the middle of a sentence, or over a
     /// selection, goes to the AI all the same (`PolishGate`).
     public static let shortDictations = "Off: under \(DictationDefaults.minimumWordsToPolish) words and in chats, the text usually stays as heard."
@@ -103,7 +102,7 @@ public enum SettingsText {
     public static let command = "Runs your program with the meeting's folder. It can do anything you can."
     public static let microphoneAccess = "For meetings, dictation and screen recordings."
     public static let callAudio = "To hear the other people in a call."
-    public static let callAudioState = "macOS doesn't tell Kleoth."
+    public static let callAudioState = "macOS doesn't say whether it's allowed."
     public static let remindersAccess = "Adds tasks to a list. macOS has no smaller access."
     public static let worksOffline = "Transcribes on this Mac. After the first time, no internet needed."
 
@@ -332,6 +331,23 @@ public enum SettingsText {
     public static let removeGoesToTrash = "Every saved version goes to the Trash, also one from the Cloud."
     public static let noAI = "No summary. No AI is set up."
     public static let noAISetUp = "No AI is set up."
+    public static let needsAI = "Needs a working AI"
+
+    /// Why the AI can't be used, in a few words: what to do about it is on
+    /// the page where it is set up (`ProviderStatus.footerText`).
+    public static func aiProblem(_ error: ProviderError) -> String {
+        guard error != .noProvider else { return String(noAISetUp.dropLast()) }
+        let whole = error.localizedDescription
+        let end = [". ", " — "].compactMap { whole.range(of: $0)?.lowerBound }.min() ?? whole.endIndex
+        let short = whole[..<end]
+        return String(short.hasSuffix(".") ? short.dropLast() : short)
+    }
+
+    /// Core Audio refused to say which apps use the microphone; `code` is its own.
+    public static func callDetectionFailed(_ code: String) -> String {
+        "Kleoth can't see which app uses the microphone (\(code))."
+    }
+
     /// `ai`: the one found at the click, which the page had not named.
     public static func receiverChanged(_ ai: AIInUse) -> String {
         "The transcript would go to \(ai.name ?? "your AI"). Try Again sends it."

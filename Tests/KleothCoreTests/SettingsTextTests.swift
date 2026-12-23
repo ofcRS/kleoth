@@ -20,7 +20,7 @@ import Testing
 
     /// Every text that sends nothing. A text missing here is a text without a test.
     static var captions: [String] {
-        [SettingsText.dictationShortcut, SettingsText.shortDictations, SettingsText.accessibility, SettingsText.shortcutSilent,
+        [SettingsText.shortDictations, SettingsText.accessibility, SettingsText.shortcutSilent,
          SettingsText.fnKey, SettingsText.keptSound, SettingsText.shortcutTaken, SettingsText.agentMachine,
          SettingsText.agentMachineShared, SettingsText.worksOffline, SettingsText.waiting, SettingsText.cloudKeyMissing,
          SettingsText.openRouterKeyMissing, SettingsText.noAISetUp, SettingsText.receiverChanged(.named(.claudeCode)),
@@ -32,7 +32,7 @@ import Testing
          SettingsText.temporaryCopy, SettingsText.noTool, SettingsText.askInNewSession, SettingsText.pasteJSON,
          SettingsText.noMeetings, SettingsText.userName, SettingsText.offerCalls, SettingsText.modelNotDownloaded,
          SettingsText.elevenLabsKey, SettingsText.automations, SettingsText.command, SettingsText.microphoneAccess,
-         SettingsText.callAudio, SettingsText.callAudioState, SettingsText.remindersAccess]
+         SettingsText.callAudio, SettingsText.callAudioState, SettingsText.callDetectionFailed("-50"), SettingsText.remindersAccess]
             + CoverEngine.allCases.map(SettingsText.coverEngine) + coverStates
     }
 
@@ -334,7 +334,7 @@ import Testing
             "Automations": [SettingsText.automations, SettingsText.note, SettingsText.reminders(everyone: false),
                             SettingsText.prompt(summaryAI: local), SettingsText.agent, SettingsText.webhook(transcript: true),
                             SettingsText.command],
-            "Permissions": [SettingsText.microphoneAccess, SettingsText.callAudio, SettingsText.callAudioState,
+            "Permissions": [SettingsText.microphoneAccess, SettingsText.callAudio, SettingsText.callAudioState, SettingsText.callDetectionFailed("-50"),
                             SettingsText.accessibility, SettingsText.shortcutSilent, SettingsText.screenRecording,
                             SettingsText.calendar(summaryAI: local), SettingsText.remindersAccess],
         ]

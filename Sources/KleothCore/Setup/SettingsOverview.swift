@@ -104,7 +104,11 @@ public enum SettingsOverview {
         if facts.summaries == nil, case .unavailable(let reason)? = availability {
             return cover(row, lacks: engine, reason)
         }
-        guard let writer = writer(facts, orWhatIsMissingIn: &row) else { return row }
+        guard let writer = writer(facts, orWhatIsMissingIn: &row) else {
+            // Why is in the row above.
+            if row.state != nil { row.state = .needs(SettingsText.needsAI) }
+            return row
+        }
         switch availability {
         case .available?:
             row.state = .ready
@@ -142,7 +146,7 @@ public enum SettingsOverview {
         case .success(let provider)?:
             return provider
         case .failure(let error)?:
-            row.state = .needs(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)
+            row.state = .needs(SettingsText.aiProblem(error))
         case nil:
             row.state = nil
             row.detail = "Looking for an AI provider…"

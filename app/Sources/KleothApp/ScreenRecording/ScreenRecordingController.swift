@@ -180,14 +180,6 @@ final class ScreenRecordingController: ObservableObject {
         pasteboard.setString(url.path, forType: .string)
     }
 
-    /// Settings button; creates the folder when it is missing so the reveal
-    /// always lands somewhere.
-    func openRecordingsFolder() {
-        let dir = recordingsDirectory()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
-    }
-
     /// 1 Hz while the Settings pane is open, and on `didBecomeActive`.
     func refreshPermission() {
         guard !DemoMode.isOn else { return }    // what `showInDemo` set

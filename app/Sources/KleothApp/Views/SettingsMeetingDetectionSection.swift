@@ -12,7 +12,6 @@ import KleothPillUI
 /// the pill while this window is open — shows at once.
 struct SettingsMeetingDetectionSection: View {
     @EnvironmentObject private var detection: MeetingDetectionController
-    @EnvironmentObject private var controller: RecordingController
 
     var body: some View {
         Section {
@@ -37,23 +36,11 @@ struct SettingsMeetingDetectionSection: View {
                 }
             }
 
-            calendarRow
+            SettingsPermissionRow(
+                .calendar, title: "Name meetings from your calendar",
+                help: SettingsHelpPopover(about: "Name meetings from your calendar", text: SettingsHelp.calendar))
         } header: {
             SettingsSectionTitle("Starting a meeting")
-        }
-    }
-
-    // MARK: - Calendar
-
-    private var calendarRow: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            LabeledContent {
-                SettingsCalendarAccess()
-            } label: {
-                SettingsRowLabel(
-                    "Name meetings from your calendar", SettingsText.calendar(summaryAI: controller.aiInUse(.summary)))
-            }
-            SettingsHelpPopover(about: "Name meetings from your calendar", text: SettingsHelp.calendar)
         }
     }
 
@@ -96,35 +83,5 @@ struct SettingsMeetingDetectionSection: View {
             )
         }
         .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-    }
-}
-
-/// Calendar access in its three states (personal-context design §1): given,
-/// never asked (Enable: the one request, as the popover's suggestion and
-/// onboarding make it), or refused (only System Settings can change it then).
-struct SettingsCalendarAccess: View {
-    @EnvironmentObject private var controller: RecordingController
-
-    var body: some View {
-        Group {
-            if controller.calendarAuthorized {
-                KleothStatusLabel("Allowed", systemImage: "checkmark.circle.fill", tone: .success)
-                    .labelStyle(.titleAndIcon)
-            } else if controller.calendarAccessRefused {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    Text("Not allowed")
-                        .foregroundStyle(.secondary)
-                    Button("Open System Settings") { NSWorkspace.shared.open(Permission.calendar.systemSettings) }
-                }
-            } else {
-                Button("Enable") {
-                    UserDefaults.standard.set(true, forKey: MenuView.calendarSuggestionKey)
-                    Task { await controller.requestCalendarAccess() }
-                }
-                .accessibilityLabel("Enable: Name meetings from your calendar")
-                .disabled(DemoMode.isOn)
-            }
-        }
-        .onAppear { controller.refreshCalendarStatus() }
     }
 }

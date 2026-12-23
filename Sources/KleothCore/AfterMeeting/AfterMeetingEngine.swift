@@ -247,7 +247,7 @@ public struct AfterMeetingEngine: Sendable {
             }
             return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
         case .agent:
-            guard let agentLink else { return .permanent("Needs an SSH host (Check that's)") }
+            guard let agentLink else { return .permanent("Needs an SSH host") }
             return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry,
                                                interrupted: interrupted)
         case .reminders:

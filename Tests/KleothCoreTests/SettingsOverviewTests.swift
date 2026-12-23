@@ -101,11 +101,20 @@ import Testing
 
     @Test func noAIGoesWhereOneIsSetUp() throws {
         let none = try row("Summary and tasks", facts { $0.summaries = .failure(.noProvider) })
-        #expect(none.state == .needs("No AI is set up."))
+        #expect(none.state == .needs("No AI is set up"))
         #expect(none.anchor == .provider)
-        let signedOut = try row("Summary and tasks", facts { $0.summaries = .failure(.notInstalled(tool: "Codex")) })
-        #expect(signedOut.state == .needs("Codex is not installed."))
-        #expect(signedOut.anchor == .provider)
+        // In short: what to do is on the page the button opens.
+        let server = URL(string: "http://devbox.example.test:11434/v1")!
+        for (error, short) in [
+            (ProviderError.notInstalled(tool: "Codex"), "Codex is not installed"), (.notSignedIn(tool: "Codex"), "Codex is not signed in"),
+            (.notSignedIn(tool: "Claude Code"), "Claude Code is not signed in"), (.unreachable(url: server), "No server at http://devbox.example.test:11434"),
+            (.backend("The local server lists no models — run `ollama pull <model>` first."), "The local server lists no models"),
+            (.backend("Codex did not answer."), "Codex did not answer"), (.timedOut, "The AI provider did not answer in time"),
+        ] {
+            let lacking = try row("Summary and tasks", facts { $0.summaries = .failure(error) })
+            #expect(lacking.state == .needs(short))
+            #expect(lacking.anchor == .provider)
+        }
         let codex = try row("Summary and tasks", facts { $0.summaries = .success(.codex) })
         #expect(codex.state == .ready)
         #expect(codex.line == "Written by Codex. The transcript goes to it.")
@@ -120,7 +129,7 @@ import Testing
             $0.summaries = .failure(.noProvider)
         }
         let none = try row("Cover", known)
-        #expect(none.state == .needs("No AI is set up."))
+        #expect(none.state == .needs("Needs a working AI"))
         #expect(none.anchor == .provider)
         known.summaries = nil
         #expect(try row("Cover", known).state == nil)
@@ -191,12 +200,12 @@ import Testing
         #expect(looking.anchor == .covers)
         // What is known to be missing is said before what is still looked up, the AI first.
         known.summaries = .failure(.noProvider)
-        #expect(try row("Cover", known).state == .needs("No AI is set up."))
+        #expect(try row("Cover", known).state == .needs("Needs a working AI"))
         known.summaries = nil
         known.coverEngines[.codex] = .unavailable(reason: "Not installed")
         #expect(try row("Cover", known).state == .needs("Codex: Not installed"))
         known.summaries = .failure(.noProvider)
-        #expect(try row("Cover", known).state == .needs("No AI is set up."))
+        #expect(try row("Cover", known).state == .needs("Needs a working AI"))
     }
 
     @Test func automationsNameWhatIsOn() throws {

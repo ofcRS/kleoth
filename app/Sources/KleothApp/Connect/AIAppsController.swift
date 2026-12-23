@@ -3,7 +3,7 @@ import Foundation
 import KleothCore
 import os
 
-/// Settings → AI Apps (design 2026-12-08 §3): each AI app's state and its
+/// Settings → AI and Keys, the AI apps (design 2026-12-08 §3): each AI app's state and its
 /// Connect / Disconnect, through `AIAppConnector` (KleothCore). The server
 /// it writes is the tool inside THIS running app, so a moved or updated app
 /// shows "connected to an old path" until Connect is pressed again.

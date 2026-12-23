@@ -17,9 +17,6 @@ struct SettingsOverviewSection: View {
     /// The last `AppConfig.coverStatus()`; empty until the first one lands.
     @State private var coverEngines: [CoverEngine: ProviderAvailability] = [:]
 
-    /// What a demo picture shows: a demo launch looks for no engine.
-    static var demoCoverEngines: [CoverEngine: ProviderAvailability] = [:]
-
     var body: some View {
         let rows = SettingsOverview.rows(facts)
         Section {
@@ -35,7 +32,7 @@ struct SettingsOverviewSection: View {
                 .onChange(of: controller.modelDownloadProgress) { _, progress in
                     if progress == nil { readModel() }
                 }
-                .task { await permissions.poll() }
+                .task { await permissions.poll(.microphone, .accessibility, .screenRecording, .calendar, .reminders) }
                 // Cheap: the shared detector caches for 10 min.
                 .task {
                     while !Task.isCancelled {
@@ -65,7 +62,7 @@ struct SettingsOverviewSection: View {
             hasElevenLabsKey: controller.hasElevenLabsKey,
             summaries: controller.providerStatus.map { $0.summary.map(\.provider) },
             coverEngine: covers.engine,
-            coverEngines: DemoMode.isOn ? Self.demoCoverEngines : coverEngines,
+            coverEngines: coverEngines,
             coversAutomatic: covers.automatic,
             afterMeeting: after.setup,
             dictation: DictationSetup.readiness(

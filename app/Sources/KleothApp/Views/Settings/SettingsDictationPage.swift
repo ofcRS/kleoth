@@ -61,7 +61,7 @@ struct SettingsDictationPage: View {
             }
 
             if !dictation.isTrusted {
-                SettingsAccessibilityRow()
+                SettingsPermissionRow(.accessibility)
             }
 
             if showsGlobeKeyHint {

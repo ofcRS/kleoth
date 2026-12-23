@@ -2,8 +2,7 @@ import AppKit
 import KleothCore
 import SwiftUI
 
-/// What the Settings pages are built from: titles, rows and the few rows two
-/// pages share. Three sizes: 15 semibold for a section, 13 for a row, 12 for
+/// What the Settings pages are built from: titles and rows. Three sizes: 15 semibold for a section, 13 for a row, 12 for
 /// the line under it (design `docs/plans/2026-12-23-redesign.md` §6.2).
 
 /// A section's title.
@@ -164,106 +163,6 @@ struct SettingsHint: View {
                 Button(title, action: action)
             }
         }
-    }
-}
-
-/// macOS's Accessibility access for Kleoth: given, or its two buttons.
-///
-/// Reaches the controller through `@EnvironmentObject` only, never
-/// `DictationController.shared`: a plain static doesn't subscribe the view, so
-/// the live state would never show.
-struct SettingsAccessibilityRow: View {
-    @EnvironmentObject private var dictation: DictationController
-
-    var body: some View {
-        // One view around both states: it keeps the look below alive when
-        // they swap.
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            if dictation.isTrusted {
-                KleothStatusLabel("Accessibility access granted", systemImage: "checkmark.circle.fill", tone: .success)
-                    .font(.callout)
-                    .labelStyle(.titleAndIcon)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Accessibility access")
-                            .font(.callout)
-                        Text(SettingsText.accessibility)
-                            .font(KleothFont.small)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: KleothMetrics.spacingM)
-                    Button("Grant…") { dictation.requestAccessibility() }
-                    Button("Open System Settings") { AccessibilityPermission.openSystemSettings() }
-                }
-                Text(SettingsText.shortcutSilent)
-                    .font(KleothFont.small)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        // Access can be given or taken back in System Settings while this
-        // window is open, and macOS says nothing about it.
-        .task {
-            while !Task.isCancelled {
-                dictation.refreshTrust()
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
-    }
-}
-
-/// Calendar access in its three states (personal-context design §1): given,
-/// never asked (Enable: the one request, as the popover's suggestion and
-/// onboarding make it), or refused (only System Settings can change it then).
-struct SettingsCalendarRow: View {
-    @EnvironmentObject private var controller: RecordingController
-
-    var body: some View {
-        Group {
-            if controller.calendarAuthorized {
-                Label("Meetings are named from your calendar event.", systemImage: "checkmark.circle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .labelStyle(.titleAndIcon)
-                    .tint(KleothPalette.successTint)
-            } else if controller.calendarAccessRefused {
-                HStack {
-                    Text("Calendar access is off for Kleoth")
-                    Spacer(minLength: KleothMetrics.spacingM)
-                    Button("Open System Settings") {
-                        if let url = URL(string: OnboardingView.calendarSettingsURL) { NSWorkspace.shared.open(url) }
-                    }
-                }
-            } else {
-                HStack {
-                    Text("Name meetings from your calendar")
-                    Spacer(minLength: KleothMetrics.spacingM)
-                    Button("Enable") {
-                        UserDefaults.standard.set(true, forKey: MenuView.calendarSuggestionKey)
-                        Task { await controller.requestCalendarAccess() }
-                    }
-                    .disabled(DemoMode.isOn)
-                }
-            }
-        }
-        .onAppear { controller.refreshCalendarStatus() }
-    }
-}
-
-/// The quiet caption under a section, one text under the other.
-struct SettingsFooter: View {
-    private let texts: [String]
-
-    init(_ texts: String...) { self.texts = texts }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            ForEach(texts, id: \.self) { Text($0) }
-        }
-        .font(KleothFont.small)
-        .foregroundStyle(.secondary)
-        .padding(.top, KleothMetrics.spacingXS)
     }
 }
 

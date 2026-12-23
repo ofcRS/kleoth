@@ -29,7 +29,6 @@ extension DemoDirector {
             after.showInDemo(settings: state.settings.afterMeeting, liveCheck: state.settings.liveCheck,
                              remindersAccess: state.isAllowed.map { $0 ? .granted : .refused } ?? .notAsked,
                              reminderLists: state.reminderLists, lastResults: state.lastResults, testResult: state.commandTest)
-            SettingsOverviewSection.demoCoverEngines = state.coverEngines
             screen.showInDemo(permission: state.isAllowed.map { $0 ? .granted : .deniedOrStale } ?? .notDetermined)
         }
 
@@ -216,7 +215,7 @@ extension DemoDirector {
         // macOS never says whether call audio is allowed.
         let callAudio: (String?, [String], [String]) = ("Call audio", ["Allow", "Open System Settings"], ["Allowed", "Not allowed"])
         let others = ["Microphone", "Accessibility", "Screen Recording", "Calendar", "Reminders"]
-        await expect(.permissions, on, others.map { ($0, ["Allowed"], ["Allow…", "Allow..."]) } + [callAudio, (nil, ["macOS doesn't tell Kleoth."], [])])
+        await expect(.permissions, on, others.map { ($0, ["Allowed"], ["Allow…", "Allow..."]) } + [callAudio, (nil, ["macOS doesn't say whether it's allowed."], [])])
         await expect(.permissions, off, [("Calendar", ["Not allowed"], ["Open System Settings"]), callAudio])
         await expect(.permissions, lacking, [("Calendar", ["Not allowed", "Open System Settings"], []), callAudio])
     }
@@ -238,13 +237,6 @@ private struct SettingsState {
     var commandTest: AfterMeetingController.TestResult?
     var reminderLists: [AfterMeetingController.ReminderList] = []
     var lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:]
-
-    /// As `AppConfig.coverStatus()` has them.
-    var coverEngines: [CoverEngine: ProviderAvailability] {
-        Dictionary(uniqueKeysWithValues: CoverEngine.allCases.compactMap { engine in
-            AIProvider(rawValue: engine.rawValue).flatMap { status.snapshot[$0] }.map { (engine, $0) }
-        })
-    }
 
     static func all(folder: URL) -> [SettingsState] {
         [
@@ -323,7 +315,7 @@ private struct SettingsState {
             summary: .failure(.notSignedIn(tool: "Codex")), dictation: .failure(.noProvider),
             [.codex: .unavailable(reason: "Not signed in")]))
         state.isAllowed = false
-        state.detectionProblem = "Call detection isn't available: -50"
+        state.detectionProblem = SettingsText.callDetectionFailed("-50")
         state.apps[.claudeCode] = .otherLaunch(command: "/Applications/Old/Kleoth.app/Contents/Helpers/kleoth")
         state.apps[.cursor] = .unreadable("Its settings file isn't JSON.")
         return state

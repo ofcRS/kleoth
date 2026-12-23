@@ -55,7 +55,7 @@ public enum AfterMeetingAgent {
         let host = connection.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let thread = settings.agentThread.trimmingCharacters(in: .whitespacesAndNewlines)
         let project = connection.project.trimmingCharacters(in: .whitespacesAndNewlines)
-        if host.isEmpty { return "Needs an SSH host (Check that's)" }
+        if host.isEmpty { return "Needs an SSH host" }
         if thread.isEmpty, project.isEmpty { return "Needs a T3 project or thread" }
         do {
             _ = try LiveCheckValidation.host(host)
