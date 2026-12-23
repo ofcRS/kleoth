@@ -13,6 +13,9 @@ public struct MeetingPipeline {
         self.store = store
     }
 
+    /// The part of a run that takes time.
+    public enum Phase: Sendable { case transcribing, summarizing }
+
     /// Runs the full pipeline for one meeting.
     ///
     /// 1. Transcribe the audio with Scribe.
@@ -28,13 +31,16 @@ public struct MeetingPipeline {
     /// (`PersonalContext.prepare`; nil = none, the request unchanged). A
     /// written summary records it in `context.json` — or, with none, removes
     /// a stale one (`PersonalContext.recordSummary`).
+    ///
+    /// `onPhase` is called as each part starts, off the main actor.
     public func run(
         audioFile: URL,
         metadata: MeetingMetadata,
         options: ScribeOptions,
         summarize: Bool,
         meetingDir: URL? = nil,
-        personalContext: PersonalContextBlock? = nil
+        personalContext: PersonalContextBlock? = nil,
+        onPhase: (@Sendable (Phase) -> Void)? = nil
     ) async throws -> (transcript: Transcript, summary: MeetingSummary?, meetingDir: URL, cost: CostBreakdown, summaryError: String?) {
         // Resolve the destination folder up front. For a live recording the
         // caller passes the folder the audio was captured into, so transcript and
@@ -42,6 +48,7 @@ public struct MeetingPipeline {
         let dir = meetingDir ?? MeetingStore.uniqueMeetingDirectory(in: store.baseDir)
 
         // 1. Transcribe with the configured engine (Scribe, or on-device local).
+        onPhase?(.transcribing)
         let raw = try await transcriber.transcribe(fileURL: audioFile, options: options)
 
         // 2. Normalize (by the tier the caller stamped: on device, turns split
@@ -64,6 +71,7 @@ public struct MeetingPipeline {
             if summarizer.carry(background: personalContext?.text, transcript: transcript, metadata: metadata) {
                 contextLeftOut = PersonalContextRecord.transcriptTooLong
             }
+            onPhase?(.summarizing)
             do {
                 let result = try await summarizer.summarize(transcript: transcript, metadata: metadata)
                 summary = result.summary

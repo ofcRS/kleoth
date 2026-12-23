@@ -29,6 +29,10 @@ public struct MeetingStore {
     ///
     /// JSON is encoded pretty-printed, with sorted keys and snake_case keys so
     /// it round-trips with the read side and the rest of the toolchain.
+    ///
+    /// A new transcript removes the failure in `status.json`, a new summary a
+    /// summary failure. `summaryIsNew: false` = the same summary with other
+    /// names in it: a summary failure stays.
     @discardableResult
     public func save(
         in dir: URL,
@@ -37,12 +41,15 @@ public struct MeetingStore {
         summary: MeetingSummary?,
         summaryMarkdown: String?,
         speakerMap: SpeakerMap?,
-        metadata: MeetingMetadata
+        metadata: MeetingMetadata,
+        summaryIsNew: Bool = true
     ) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let encoder = Self.makeEncoder()
+        let status = MeetingStatusStore()
+        let failure = status.load(in: dir).failure
 
         // transcript.json holds the raw Scribe response (only when present).
         if let raw {
@@ -76,6 +83,17 @@ public struct MeetingStore {
                 to: dir.appendingPathComponent("summary.md"),
                 options: .atomic
             )
+        }
+
+        // Best-effort: a problem with status.json never fails a save.
+        if raw != nil {
+            try? status.clearFailure(in: dir)
+        } else if summary != nil {
+            if summaryIsNew {
+                try? status.clearFailure([.summary], in: dir)
+            } else if let failure, failure.step == .summary {
+                try? status.keepFailure(failure, in: dir)
+            }
         }
 
         return dir
@@ -145,7 +163,7 @@ public struct MeetingStore {
     /// Renames a meeting in place: rewrites `meta.json` with the new title and,
     /// when the meeting has a transcript, re-renders the Markdown artifacts
     /// (whose headers carry the title) so the user-owned files match. Every
-    /// other artifact — raw transcript, summary JSON, speaker map — is untouched.
+    /// other artifact — raw transcript, summary JSON, speaker map, status — is untouched.
     /// The title is the caller's responsibility to validate (trim / non-empty).
     @discardableResult
     public func renameMeeting(in dir: URL, to title: String) throws -> MeetingMetadata {
@@ -164,7 +182,7 @@ public struct MeetingStore {
                 in: dir,
                 raw: nil,
                 transcript: transcript,
-                summary: summary,
+                summary: nil,
                 // Mirror the pipeline guard: never write a summary.md for a
                 // transcript-only meeting (summarization failed / no key), or
                 // other readers would treat the empty file as a real summary.
@@ -353,7 +371,7 @@ public struct MeetingStore {
             in: dir,
             raw: nil,
             transcript: transcript,
-            summary: summary,
+            summary: nil, // promoted above, byte for byte
             summaryMarkdown: summary == nil ? nil : markdown,
             speakerMap: nil,
             metadata: metadata
@@ -368,7 +386,8 @@ public struct MeetingStore {
     }
 
     /// Reverts a meeting to "Untranscribed": removes the four root transcript
-    /// artifacts and the entire `variants/` archive, keeping the audio files and
+    /// artifacts, the entire `variants/` archive, the transcript from before a
+    /// relabel and any failure in `status.json`, keeping the audio files and
     /// `speakers.json` (so a rename like You→Anna survives re-transcription —
     /// the pipeline re-applies the map and `writeDefaultSpeakerMapIfNeeded`
     /// never clobbers an existing one). `meta.json` is KEPT, with its
@@ -382,6 +401,7 @@ public struct MeetingStore {
         let fm = FileManager.default
         var doomed = Self.variantArtifacts.map { dir.appendingPathComponent($0) }
         doomed.append(variantsDir(in: dir))
+        doomed.append(dir.appendingPathComponent(Self.relabelBackupName))
         for url in doomed where fm.fileExists(atPath: url.path) {
             if trash {
                 try fm.trashItem(at: url, resultingItemURL: nil)
@@ -389,6 +409,7 @@ public struct MeetingStore {
                 try fm.removeItem(at: url)
             }
         }
+        try? MeetingStatusStore().clearFailure(in: dir)
 
         let metaURL = dir.appendingPathComponent("meta.json")
         guard fm.fileExists(atPath: metaURL.path) else { return }
@@ -442,7 +463,8 @@ public struct MeetingStore {
     /// as ``relabelBackupName`` and never overwritten; each write is atomic;
     /// `meta.json`, `summary.json` and `speakers.json` are only read; the folder
     /// keeps its modification date (History orders a meeting with no start
-    /// time by it). The summary's own text is NOT redone.
+    /// time by it). The summary's own text is NOT redone, and a failure in
+    /// `status.json` stays.
     public func replaceRawTranscript(in dir: URL, with raw: ScribeResponse) throws {
         let fm = FileManager.default
         let folderModified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -456,7 +478,10 @@ public struct MeetingStore {
         if !fm.fileExists(atPath: backupURL.path) {
             try Data(contentsOf: transcriptURL).write(to: backupURL, options: .atomic)
         }
+        let status = MeetingStatusStore()
+        let failure = status.load(in: dir).failure
         try Self.makeEncoder().encode(raw).write(to: transcriptURL, options: .atomic)
+        if let failure, failure.step != .summary { try? status.keepFailure(failure, in: dir) }
 
         let transcript = try loadTranscript(in: dir)
         try Data(Self.renderTranscriptLines(transcript).utf8)

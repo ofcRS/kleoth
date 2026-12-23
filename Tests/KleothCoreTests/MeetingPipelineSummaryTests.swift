@@ -49,7 +49,7 @@ import Foundation
     /// model "m", provider "openrouter".
     static func run(summarizer: Summarizer?, summarize: Bool = true, title: String = "Launch",
                     personalContext: PersonalContextBlock? = nil, meetingDir: URL? = nil,
-                    in baseDir: URL) async throws -> Outcome {
+                    onPhase: (@Sendable (MeetingPipeline.Phase) -> Void)? = nil, in baseDir: URL) async throws -> Outcome {
         let transcriber = CannedTranscriber(response: ScribeResponse(
             words: [ScribeWord(text: "Hello", start: 0, end: 0.5, type: "word", speakerId: "speaker_0")],
             audioDurationSecs: 60
@@ -69,7 +69,8 @@ import Foundation
             options: ScribeOptions(),
             summarize: summarize,
             meetingDir: meetingDir,
-            personalContext: personalContext
+            personalContext: personalContext,
+            onPhase: onPhase
         )
         return Outcome(
             summary: result.summary,
@@ -130,6 +131,21 @@ import Foundation
         #expect(run.hasFile("summary.json"))
         #expect(run.meta.model == "m")
         #expect(run.meta.summaryProvider == "openrouter")
+    }
+
+    // MARK: - What runs now
+
+    @Test func thePhasesAreReportedInOrder() async throws {
+        for (summarizer, expected) in [
+            (Self.answering(Self.completeAnswer), [MeetingPipeline.Phase.transcribing, .summarizing]),
+            (nil, [.transcribing]),
+        ] {
+            let baseDir = Self.scratchDir()
+            defer { try? FileManager.default.removeItem(at: baseDir) }
+            let phases = Phases()
+            _ = try await Self.run(summarizer: summarizer, onPhase: { phases.add($0) }, in: baseDir)
+            #expect(phases.all == expected)
+        }
     }
 
     // MARK: - The model's title (2026-11-26)
@@ -256,6 +272,13 @@ import Foundation
         #expect(run.summary != nil)
         #expect(!run.hasFile("context.json"))
     }
+}
+
+private final class Phases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var phases: [MeetingPipeline.Phase] = []
+    var all: [MeetingPipeline.Phase] { lock.withLock { phases } }
+    func add(_ phase: MeetingPipeline.Phase) { lock.withLock { phases.append(phase) } }
 }
 
 /// Returns a canned response instead of transcribing, and bills nothing.
