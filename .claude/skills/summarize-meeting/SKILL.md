@@ -63,7 +63,7 @@ stops), stop and say so: transcribe it first, in the app or with the
 
 4. **Record who wrote it.** In `<dir>/meta.json`, set `"summary_provider": "claude-code"` and
    remove `"model"`, so the meeting doesn't credit an earlier model with this summary. Leave every
-   other field as it is.
+   other field as it is. If `<dir>/status.json` has `"outdated_summary"`, remove that key.
 
 5. **Render `summary.md`** with the CLI (no API call, so the formatting matches the provider path
    exactly):

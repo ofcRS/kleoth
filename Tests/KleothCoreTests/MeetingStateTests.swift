@@ -64,6 +64,26 @@ import Testing
         #expect(MeetingCondition(.init(hasTranscript: true, hasSummary: true, status: status, hidesLaneNotes: true)).notes.isEmpty)
     }
 
+    /// One Try Again: the failure's when there is one.
+    @Test func anOutdatedSummaryIsSaid() {
+        func condition(_ status: MeetingStatus, work: MeetingWork? = nil, summary: Bool = true, hides: Bool = false) -> MeetingCondition {
+            MeetingCondition(.init(work: work, hasTranscript: true, hasSummary: summary, status: status, hidesOutdatedSummary: hides))
+        }
+        var status = MeetingStatus(outdatedSummary: true)
+        let note = MeetingNote(kind: .outdatedSummary, title: "Summary out of date", detail: "It is from the earlier transcript.", retry: .summarize)
+        #expect(condition(status).notes == [note])
+        #expect(condition(status).state == .ready && condition(status).rowText == "Summary out of date")
+        #expect(condition(status, work: .summarizing).notes.isEmpty)
+        #expect(condition(status, summary: false).notes.isEmpty)
+        #expect(condition(status, hides: true).notes.isEmpty)
+        status.failure = failure(.summary).failure
+        #expect(condition(status).notes.map(\.retry) == [.summarize, nil])
+        status.failure = failure(.summary, dismissed: true).failure
+        #expect(condition(status).notes == [note])
+        status.failure = failure(.transcription, engine: .cloud).failure
+        #expect(condition(status).notes.map(\.retry) == [.transcribeInCloud, .summarize])
+    }
+
     @Test func workingHidesTheLastFailureAndMessage() {
         let condition = MeetingCondition(.init(work: .waiting, hasTranscript: true, hasSummary: false,
                                                status: failure(.summary), message: "Try again in a minute."))

@@ -46,16 +46,22 @@ public struct MeetingStatus: Sendable, Equatable {
     public var failure: MeetingFailure?
     /// `"mic"` is in `missing_lanes`.
     public var microphoneMissing: Bool
+    /// `outdated_summary`: `summary.json` is from an earlier transcript than
+    /// `transcript.json`. No file date says so: relabelling or copying a
+    /// meeting makes a good pair look like one, renaming a speaker hides a bad one.
+    public var outdatedSummary: Bool
 
-    public init(failure: MeetingFailure? = nil, microphoneMissing: Bool = false) {
+    public init(failure: MeetingFailure? = nil, microphoneMissing: Bool = false, outdatedSummary: Bool = false) {
         self.failure = failure
         self.microphoneMissing = microphoneMissing
+        self.outdatedSummary = outdatedSummary
     }
 }
 
 /// Reads and writes a meeting's `status.json` (redesign §5.2): its last
-/// failure and the microphone that was not recorded. The app records; the
-/// core and the CLI only remove a failure or keep it current. Every
+/// failure, the microphone that was not recorded, and a summary from an earlier
+/// transcript. The app records a failure; the core and the CLI only remove one
+/// or keep it current. Every
 /// read-modify-write holds `.status.lock`, changes only its own keys, and
 /// never goes through a link or over a file it can't read.
 public struct MeetingStatusStore: Sendable {
@@ -66,7 +72,7 @@ public struct MeetingStatusStore: Sendable {
         case unreadable
     }
 
-    private static let microphone = "mic"
+    private static let microphone = "mic", outdatedSummary = "outdated_summary"
 
     public init() {}
 
@@ -75,7 +81,8 @@ public struct MeetingStatusStore: Sendable {
         guard let object = try? Self.object(in: dir) else { return MeetingStatus() }
         var failure = Self.failure(in: object)
         if let found = failure, let made = Self.productSecond(of: found.step, in: dir), made > found.at { failure = nil }
-        return MeetingStatus(failure: failure, microphoneMissing: Self.lanes(in: object).contains { $0 as? String == Self.microphone })
+        return MeetingStatus(failure: failure, microphoneMissing: Self.lanes(in: object).contains { $0 as? String == Self.microphone },
+                             outdatedSummary: object[Self.outdatedSummary] as? Bool == true)
     }
 
     /// Replaces the failure there was.
@@ -93,15 +100,13 @@ public struct MeetingStatusStore: Sendable {
         try recordFailure(.summary, message: "Stopped before the \(old ? "new " : "")summary was written.", at: at, in: dir)
     }
 
-    /// The new transcript got no summary, so the old one beside it is of
-    /// other words. Dates alone don't say so: relabelling a transcript makes
-    /// it newer too.
-    public func summaryIsOutdated(in dir: URL) -> Bool {
-        guard load(in: dir).failure?.step == .summary,
-              let summary = MeetingFiles.regularFile(dir.appendingPathComponent("summary.json"))?.modified,
-              let transcript = MeetingFiles.regularFile(dir.appendingPathComponent("transcript.json"))?.modified
-        else { return false }
-        return (transcript.tv_sec, transcript.tv_nsec) > (summary.tv_sec, summary.tv_nsec)
+    /// `MeetingStore` sets it with a new transcript over an old summary, and
+    /// clears it with a new summary, another version or no transcript. Kleoth
+    /// 0.9.1 and older knows nothing of it: a rerun there marks nothing, and a
+    /// summary written there leaves the mark until the next one here.
+    public func setOutdatedSummary(_ outdated: Bool, in dir: URL) throws {
+        if !outdated, !load(in: dir).outdatedSummary { return }
+        try change(in: dir) { $0[Self.outdatedSummary] = outdated ? true : nil }
     }
 
     public func recordMissingMicrophone(in dir: URL) throws {

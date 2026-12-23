@@ -184,8 +184,9 @@ public final class RecordingController: ObservableObject {
     /// Meetings, by standardized path, for this launch only: a failure
     /// dismissed while `status.json` could not be written; a microphone with
     /// failed writes that still left some sound; a lost microphone that
-    /// `status.json` could not take.
+    /// `status.json` could not take; an out-of-date summary's note closed.
     @Published private var hiddenFailures: Set<String> = []
+    @Published private var hiddenOutdatedSummaries: Set<String> = []
     @Published private var microphonePartlyLost: Set<String> = []
     @Published private var microphoneLostInMemory: Set<String> = []
 
@@ -656,7 +657,7 @@ public final class RecordingController: ObservableObject {
     }
 
     private static let noteSets: [ReferenceWritableKeyPath<RecordingController, Set<String>>] = [
-        \.dismissedLaneNotes, \.hiddenFailures, \.microphonePartlyLost, \.microphoneLostInMemory,
+        \.dismissedLaneNotes, \.hiddenFailures, \.hiddenOutdatedSummaries, \.microphonePartlyLost, \.microphoneLostInMemory,
     ]
 
     /// A meeting recorded while unreadable, now in the meetings folder: a
@@ -2084,7 +2085,8 @@ public final class RecordingController: ObservableObject {
             message: meetingErrors[key],
             damagedLanes: laneNotes[key] ?? (microphonePartlyLost.contains(key) ? Self.microphonePartlyLostMessage : nil),
             hidesFailure: hiddenFailures.contains(key),
-            hidesLaneNotes: dismissedLaneNotes.contains(key)
+            hidesLaneNotes: dismissedLaneNotes.contains(key),
+            hidesOutdatedSummary: hiddenOutdatedSummaries.contains(key)
         ))
     }
 
@@ -2101,6 +2103,8 @@ public final class RecordingController: ObservableObject {
             } else {
                 refreshStatus(dir)
             }
+        case .outdatedSummary:
+            hiddenOutdatedSummaries.insert(key)
         case .missingMicrophone, .damagedLane:
             dismissedLaneNotes.insert(key)
         }
@@ -2214,6 +2218,7 @@ public final class RecordingController: ObservableObject {
         processingPaths.insert(key)
         meetingWork[key] = work
         meetingErrors.removeValue(forKey: key)
+        hiddenOutdatedSummaries.remove(key)
         isProcessing = true
         loadRecentMeetings()
     }

@@ -168,10 +168,10 @@ public struct AfterMeetingEngine: Sendable {
         let outcome: AfterMeetingOutcome
         do {
             let meeting = try AfterMeetingMeeting.load(from: dir)
-            if MeetingStatusStore().summaryIsOutdated(in: dir) {
+            if MeetingStatusStore().load(in: dir).outdatedSummary {
                 // Later the new summary may be there. After an attempt that may
                 // have arrived there is no "later": it could arrive twice.
-                let reason = "the summary is older than the transcript."
+                let reason = "the summary is from the earlier transcript."
                 outcome = interrupted
                     ? .permanent("Not sent again: the last attempt may have arrived, and " + reason)
                     : .transient("Not sent: " + reason)

@@ -32,7 +32,8 @@ public struct MeetingStore {
     ///
     /// A new transcript removes the failure in `status.json`, a new summary a
     /// summary failure. `summaryIsNew: false` = the same summary with other
-    /// names in it: a summary failure stays.
+    /// names in it: a summary failure stays. A new transcript without its
+    /// summary marks one left in the folder (`outdated_summary`).
     @discardableResult
     public func save(
         in dir: URL,
@@ -49,12 +50,21 @@ public struct MeetingStore {
 
         let encoder = Self.makeEncoder()
         let status = MeetingStatusStore()
-        let failure = status.load(in: dir).failure
+        let before = status.load(in: dir)
+        let outdatesSummary = raw != nil && summary == nil
+            && fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
 
         // transcript.json holds the raw Scribe response (only when present).
         if let raw {
             let data = try encoder.encode(raw)
-            try data.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
+            // Marked first: who reads the new transcript finds the mark.
+            if outdatesSummary { try? status.setOutdatedSummary(true, in: dir) }
+            do {
+                try data.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
+            } catch {
+                try? status.setOutdatedSummary(before.outdatedSummary, in: dir)
+                throw error
+            }
         }
 
         if let summary {
@@ -91,9 +101,12 @@ public struct MeetingStore {
         } else if summary != nil {
             if summaryIsNew {
                 try? status.clearFailure([.summary], in: dir)
-            } else if let failure, failure.step == .summary {
+            } else if let failure = before.failure, failure.step == .summary {
                 try? status.keepFailure(failure, in: dir)
             }
+        }
+        if raw != nil ? !outdatesSummary : (summary != nil && summaryIsNew) {
+            try? status.setOutdatedSummary(false, in: dir)
         }
 
         return dir
@@ -273,11 +286,13 @@ public struct MeetingStore {
             guard fm.fileExists(atPath: source.path) else { continue }
             try fm.moveItem(at: source, to: target.appendingPathComponent(name))
         }
+        // What the status says about this summary goes with it.
         let info = TranscriptVariantInfo(
             transcriptTier: tier,
             model: metadata?.model,
             languageCode: metadata?.languageCode,
-            cost: metadata?.cost
+            cost: metadata?.cost,
+            outdatedSummary: MeetingStatusStore().load(in: dir).outdatedSummary ? true : nil
         )
         let data = try Self.makeEncoder().encode(info)
         try data.write(to: target.appendingPathComponent("variant.json"), options: .atomic)
@@ -354,6 +369,9 @@ public struct MeetingStore {
         //    root is already empty, e.g. recovering from a crashed switch).
         try archiveActiveVariant(in: dir)
 
+        // Before the files: who reads the pair finds the mark.
+        try? MeetingStatusStore().setOutdatedSummary(variantHasSummary && info.outdatedSummary == true, in: dir)
+
         // 3. Promote the variant's JSON to root. The archived `.md` files are
         //    deliberately left behind (and removed with the emptied dir below):
         //    they are re-rendered fresh in step 4. A root `context.json` still
@@ -420,7 +438,7 @@ public struct MeetingStore {
 
     /// Reverts a meeting to "Untranscribed": removes the four root transcript
     /// artifacts, the entire `variants/` archive, the transcript from before a
-    /// relabel and any failure in `status.json`, keeping the audio files and
+    /// relabel and what `status.json` says of them, keeping the audio files and
     /// `speakers.json` (so a rename like You→Anna survives re-transcription —
     /// the pipeline re-applies the map and `writeDefaultSpeakerMapIfNeeded`
     /// never clobbers an existing one). `meta.json` is KEPT, with its
@@ -443,6 +461,7 @@ public struct MeetingStore {
             }
         }
         try? MeetingStatusStore().clearFailure(in: dir)
+        try? MeetingStatusStore().setOutdatedSummary(false, in: dir)
 
         let metaURL = dir.appendingPathComponent("meta.json")
         guard fm.fileExists(atPath: metaURL.path) else { return }
@@ -658,17 +677,21 @@ public struct TranscriptVariantInfo: Codable, Sendable {
     public var model: String?
     public var languageCode: String?
     public var cost: CostBreakdown?
+    /// `MeetingStatus.outdatedSummary` of this transcript and summary.
+    public var outdatedSummary: Bool?
 
     public init(
         transcriptTier: String?,
         model: String? = nil,
         languageCode: String? = nil,
-        cost: CostBreakdown? = nil
+        cost: CostBreakdown? = nil,
+        outdatedSummary: Bool? = nil
     ) {
         self.transcriptTier = transcriptTier
         self.model = model
         self.languageCode = languageCode
         self.cost = cost
+        self.outdatedSummary = outdatedSummary
     }
 }
 

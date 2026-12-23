@@ -333,15 +333,9 @@ import Testing
         let runner = MockProcessRunner(stdout: "")
         let clock = Clock()
         let engine = engine(settings, clock: clock, runner: runner)
-        func written(_ name: String, at seconds: TimeInterval) throws {
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_767_607_200 + seconds)],
-                                                  ofItemAtPath: dir.appendingPathComponent(name).path)
-        }
-        try written("summary.json", at: 0)
-        try written("transcript.json", at: 60)
         let status = MeetingStatusStore()
-        try status.recordSummaryStart(at: Date(timeIntervalSince1970: 1_767_607_260), in: dir)
-        let reason = "Not sent: the summary is older than the transcript."
+        try status.setOutdatedSummary(true, in: dir)
+        let reason = "Not sent: the summary is from the earlier transcript."
 
         try engine.begin(.command, in: dir, trigger: .automatic)
         let waiting = try #require(await engine.attempt(.command, in: dir))
@@ -349,9 +343,6 @@ import Testing
         // The command line leaves no retry.
         let byHand = try await engine.runByHand(.command, in: dir, retries: false)
         #expect(byHand.entry?.state == .failed && byHand.entry?.lastError?.hasPrefix(reason) == true)
-        // Dismissing the note makes the pair no better.
-        try status.dismissFailure(at: Date(timeIntervalSince1970: 1_767_607_300), in: dir)
-        #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .failed)
         // An earlier attempt may have arrived: asked again it would arrive twice.
         try engine.begin(.command, in: dir, trigger: .byHand)
         try AfterMeetingStore().update(.command, in: dir) { record in
@@ -363,8 +354,7 @@ import Testing
         #expect(runner.calls.isEmpty)
 
         // Try Again wrote the new summary.
-        try written("summary.json", at: 120)
-        try status.clearFailure([.summary], in: dir)
+        try status.setOutdatedSummary(false, in: dir)
         #expect(try await engine.runByHand(.command, in: dir, retries: false).entry?.state == .done)
 
         // The summary failed again on the same transcript: the pair is fine.

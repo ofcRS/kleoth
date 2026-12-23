@@ -61,7 +61,7 @@ public enum MeetingState: Sendable, Equatable {
 
 /// Something to say about a meeting beside its state.
 public struct MeetingNote: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable { case message, failure, missingMicrophone, damagedLane }
+    public enum Kind: String, Sendable { case message, failure, outdatedSummary, missingMicrophone, damagedLane }
     public var kind: Kind
     /// For a row, and the card's first line.
     public var title: String
@@ -94,10 +94,11 @@ public struct MeetingFacts: Sendable {
     /// Dismissed for this launch, when `status.json` could not take it.
     var hidesFailure: Bool
     var hidesLaneNotes: Bool
+    var hidesOutdatedSummary: Bool
 
     public init(isRecording: Bool = false, work: MeetingWork? = nil, hasTranscript: Bool, hasSummary: Bool,
                 status: MeetingStatus = .init(), message: String? = nil, damagedLanes: String? = nil,
-                hidesFailure: Bool = false, hidesLaneNotes: Bool = false) {
+                hidesFailure: Bool = false, hidesLaneNotes: Bool = false, hidesOutdatedSummary: Bool = false) {
         self.isRecording = isRecording
         self.work = work
         self.hasTranscript = hasTranscript
@@ -107,6 +108,7 @@ public struct MeetingFacts: Sendable {
         self.damagedLanes = damagedLanes
         self.hidesFailure = hidesFailure
         self.hidesLaneNotes = hidesLaneNotes
+        self.hidesOutdatedSummary = hidesOutdatedSummary
     }
 }
 
@@ -145,6 +147,10 @@ public struct MeetingCondition: Sendable, Equatable {
         if let failure {
             notes.append(MeetingNote(kind: .failure, title: failure.step.title, detail: failure.message,
                                      retry: Self.retry(failure, hasTranscript: facts.hasTranscript)))
+        }
+        if !isBusy, facts.hasTranscript, facts.hasSummary, facts.status.outdatedSummary, !facts.hidesOutdatedSummary {
+            notes.append(MeetingNote(kind: .outdatedSummary, title: "Summary out of date", detail: "It is from the earlier transcript.",
+                                     retry: failure?.step == .summary ? nil : .summarize))
         }
         guard !facts.hidesLaneNotes else { return }
         if facts.status.microphoneMissing {
