@@ -958,6 +958,7 @@ public final class RecordingController: ObservableObject {
         statusMessage = "Summarizing…"
         let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
         do {
+            let names = store.loadSpeakerMap(in: dir)
             let transcript = try store.loadTranscript(in: dir)
             var meta = loadMetadata(in: dir)
             meta.model = selection.model
@@ -971,34 +972,13 @@ public final class RecordingController: ObservableObject {
                 ? PersonalContextRecord.transcriptTooLong : nil
             let (summary, summaryUSD) = try await summarizer.summarize(transcript: transcript, metadata: meta)
 
-            // Adopt the model-generated title for auto-named meetings only (keep
-            // calendar/user titles), and only a real one — the rule MeetingPipeline.run
-            // and the CLI share.
-            if let generated = MeetingNaming.titleToAdopt(generated: summary.title, replacing: meta.title) {
-                meta.title = generated
-            }
-
             let previous = meta.cost ?? CostBreakdown()
             meta.cost = CostBreakdown(
                 transcriptionUSD: previous.transcriptionUSD,
                 summaryUSD: summaryUSD,
                 audioDurationSecs: previous.audioDurationSecs
             )
-            let markdown = MarkdownRenderer.render(
-                summary: summary,
-                transcript: transcript,
-                metadata: meta,
-                includeTranscript: true
-            )
-            try store.save(
-                in: dir,
-                raw: nil,
-                transcript: transcript,
-                summary: summary,
-                summaryMarkdown: markdown,
-                speakerMap: nil,
-                metadata: meta
-            )
+            meta = try store.saveSummary(summary, transcript: transcript, askedWith: names, metadata: meta, in: dir).metadata
             PersonalContext.recordSummary(background, leftOut: contextLeftOut, metadata: meta, in: dir)
             contentRevision &+= 1
             CoverController.shared?.summaryWritten(in: dir)

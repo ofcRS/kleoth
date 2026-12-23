@@ -161,6 +161,36 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == ["meta.json", "mic.m4a"])
     }
 
+    /// `kleoth rename`, or another Mac, while the model writes; what the request
+    /// carried (`Ines`, the placeholder title) is in its answer.
+    @Test func aSummaryKeepsTheTitleAndNamesGivenMeanwhile() throws {
+        try save(raw: raw(), summary: nil)
+        let before = SpeakerMap(names: ["speaker_0": "Ines"])
+        try MeetingStore.makeEncoder().encode(before).write(to: url("speakers.json"))
+        let asked = try store.loadTranscript(in: dir)
+        var metadata = try store.loadMetadata(in: dir)
+        metadata.title = "Recording · Zoom · Jan 5, 09:00"
+        metadata.model = "m"
+        let answer = MeetingSummary(title: "Lens talk", tldr: "Short.", actionItems: [ActionItem(owner: "Ines", task: "Send the notice")])
+
+        // Nothing given: the names stay, the placeholder title goes.
+        try MeetingStore.makeEncoder().encode(metadata).write(to: url("meta.json"))
+        var saved = try store.saveSummary(answer, transcript: asked, askedWith: before, metadata: metadata, in: dir)
+        #expect(saved.metadata.title == "Lens talk" && saved.summary.actionItems.map(\.owner) == ["Ines"])
+
+        try store.renameMeeting(in: dir, to: "Budget Review")
+        try MeetingStore.makeEncoder().encode(SpeakerMap(names: ["speaker_0": "Wren"])).write(to: url("speakers.json"))
+        saved = try store.saveSummary(answer, transcript: asked, askedWith: before, metadata: metadata, in: dir)
+
+        #expect(saved.metadata.title == "Budget Review" && saved.metadata.model == "m")
+        #expect(try store.loadMetadata(in: dir).title == "Budget Review")
+        #expect(try store.loadSummary(in: dir)?.actionItems.map(\.owner) == ["Wren"])
+        for file in ["transcript.md", "summary.md"] {
+            let text = try String(contentsOf: url(file), encoding: .utf8)
+            #expect(text.contains("Wren") && !text.contains("Ines"), "\(file)")
+        }
+    }
+
     @Test func savingATranscriptKeepsTheMissingMicrophone() throws {
         try status.recordMissingMicrophone(in: dir)
         try save(raw: raw(), summary: summary)

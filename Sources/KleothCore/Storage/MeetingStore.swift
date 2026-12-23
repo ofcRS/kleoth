@@ -99,6 +99,39 @@ public struct MeetingStore {
         return dir
     }
 
+    /// Saves a summary a model has just written, and its Markdown. The title
+    /// and speaker names on disk now stay: `kleoth rename` or another Mac may
+    /// have given them while the model wrote, and it knew only `names`, the map
+    /// already in `transcript`. `metadata` names the model and the cost.
+    @discardableResult
+    public func saveSummary(
+        _ summary: MeetingSummary,
+        transcript: Transcript,
+        askedWith names: SpeakerMap?,
+        metadata: MeetingMetadata,
+        includeTranscript: Bool = true,
+        in dir: URL
+    ) throws -> (summary: MeetingSummary, transcript: Transcript, metadata: MeetingMetadata) {
+        var (summary, transcript, metadata) = (summary, transcript, metadata)
+        if let title = try? loadMetadata(in: dir).title { metadata.title = title }
+        if let now = loadSpeakerMap(in: dir), now.names != names?.names {
+            summary = SpeakerMapper.apply(now, toSummary: summary, previousTranscript: transcript)
+            transcript = SpeakerMapper.apply(now, to: transcript)
+        }
+        // Adopt the model's title only when the current one is an auto-generated
+        // placeholder — a calendar- or user-supplied title is always kept — and
+        // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
+        // Before rendering: the Markdown's heading is the title.
+        if let title = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
+            metadata.title = title
+        }
+        let markdown = MarkdownRenderer.render(
+            summary: summary, transcript: transcript, metadata: metadata, includeTranscript: includeTranscript)
+        try save(in: dir, raw: nil, transcript: transcript, summary: summary, summaryMarkdown: markdown,
+                 speakerMap: nil, metadata: metadata)
+        return (summary, transcript, metadata)
+    }
+
     /// Loads the normalized transcript stored in `dir`, with speaker names
     /// applied from `speakers.json` when present.
     ///

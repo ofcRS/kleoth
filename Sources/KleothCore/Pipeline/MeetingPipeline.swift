@@ -108,42 +108,13 @@ public struct MeetingPipeline {
         onPhase?(.summarizing)
         do {
             let result = try await summarizer.summarize(transcript: transcript, metadata: metadata)
-            var summary = result.summary
             cost.summaryUSD = result.costUSD
-
             var finalMetadata = metadata
             finalMetadata.cost = cost
-            // A title or names given while the model wrote (`kleoth rename`,
-            // another Mac) stay: the model's text knew the ones before.
-            if let title = try? store.loadMetadata(in: savedDir).title { finalMetadata.title = title }
-            if let names = store.loadSpeakerMap(in: savedDir), names.names != speakerMap?.names {
-                summary = SpeakerMapper.apply(names, toSummary: summary, previousTranscript: transcript)
-                transcript = SpeakerMapper.apply(names, to: transcript)
-            }
-            // Adopt the model's title only when the current one is an auto-generated
-            // placeholder — a calendar- or user-supplied title is always kept — and
-            // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
-            // Done before rendering, since the renderer uses `finalMetadata.title`.
-            if let title = MeetingNaming.titleToAdopt(generated: summary.title, replacing: finalMetadata.title) {
-                finalMetadata.title = title
-            }
-            let markdown = MarkdownRenderer.render(
-                summary: summary,
-                transcript: transcript,
-                metadata: finalMetadata,
-                includeTranscript: true
-            )
-            try store.save(
-                in: dir,
-                raw: nil,
-                transcript: transcript,
-                summary: summary,
-                summaryMarkdown: markdown,
-                speakerMap: nil,
-                metadata: finalMetadata
-            )
-            PersonalContext.recordSummary(personalContext, leftOut: contextLeftOut, metadata: finalMetadata, in: savedDir)
-            return (transcript, summary, savedDir, cost, nil)
+            let saved = try store.saveSummary(
+                result.summary, transcript: transcript, askedWith: speakerMap, metadata: finalMetadata, in: savedDir)
+            PersonalContext.recordSummary(personalContext, leftOut: contextLeftOut, metadata: saved.metadata, in: savedDir)
+            return (saved.transcript, saved.summary, savedDir, cost, nil)
         } catch {
             // Best-effort: a summary that failed or could not be saved (e.g. a
             // provider/data-policy error) never fails the run: the transcript

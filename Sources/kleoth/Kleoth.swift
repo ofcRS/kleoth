@@ -366,7 +366,9 @@ struct Summarize: AsyncParsableCommand {
         provider: AIProvider,
         settings: Settings
     ) async throws {
-        let transcript = try store(forBase: dir).loadTranscript(in: dir)
+        let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
+        let names = store.loadSpeakerMap(in: dir)
+        let transcript = try store.loadTranscript(in: dir)
 
         var metadata = try loadMetadata(in: dir)
         metadata.model = model
@@ -387,13 +389,6 @@ struct Summarize: AsyncParsableCommand {
             metadata: metadata
         )
 
-        // A model-generated title only upgrades a placeholder name (calendar /
-        // user titles are kept), so the re-rendered summary.md H1 + meta.json
-        // gain a meaningful title for previously auto-named meetings.
-        if let generated = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
-            metadata.title = generated
-        }
-
         metadata.cost = Self.resummarizedCost(
             stored: metadata.cost,
             transcriptTier: metadata.transcriptTier,
@@ -401,35 +396,15 @@ struct Summarize: AsyncParsableCommand {
             summaryUSD: summaryUSD
         )
 
-        let markdown = MarkdownRenderer.render(
-            summary: summary,
-            transcript: transcript,
-            metadata: metadata,
-            includeTranscript: !noTranscript
-        )
-
-        let speakerMap = loadSpeakerMap(in: dir)
-
         // Re-save in place: the meeting already lives in `dir`, and
         // transcript.json stays as it is.
-        let savedDir = try MeetingStore(baseDir: dir.deletingLastPathComponent()).save(
-            in: dir,
-            raw: nil,
-            transcript: transcript,
-            summary: summary,
-            summaryMarkdown: markdown,
-            speakerMap: speakerMap,
-            metadata: metadata
-        )
-        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: savedDir)
+        metadata = try store.saveSummary(summary, transcript: transcript, askedWith: names, metadata: metadata,
+                                         includeTranscript: !noTranscript, in: dir).metadata
+        PersonalContext.recordSummary(background, leftOut: leftOut, metadata: metadata, in: dir)
 
-        let summaryPath = savedDir.appendingPathComponent("summary.md").path
+        let summaryPath = dir.appendingPathComponent("summary.md").path
         print("Summary written to: \(summaryPath)")
         print(formatCost(metadata.cost ?? CostBreakdown()))
-    }
-
-    private func store(forBase dir: URL) -> MeetingStore {
-        MeetingStore(baseDir: dir.deletingLastPathComponent())
     }
 
     private func loadMetadata(in dir: URL) throws -> MeetingMetadata {
@@ -443,14 +418,6 @@ struct Summarize: AsyncParsableCommand {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(MeetingMetadata.self, from: data)
-    }
-
-    private func loadSpeakerMap(in dir: URL) -> SpeakerMap? {
-        let url = dir.appendingPathComponent("speakers.json")
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(SpeakerMap.self, from: data)
     }
 
     /// Wall-clock duration probed from the meeting's audio file (the robust
