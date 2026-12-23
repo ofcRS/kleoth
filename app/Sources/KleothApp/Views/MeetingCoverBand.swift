@@ -6,8 +6,8 @@ import KleothCore
 /// `## Design` 4), wording unchanged from the old header tile: a failure line
 /// and Try Again first; with a picture, its style · engine line, New Cover ▸,
 /// Remove Cover and Show in Finder; without one, "Skipped…" when the scene
-/// step said so, then Draw Cover ▸. One view, three doors: the band's
-/// right-click, the page's "…" (`MeetingCoverMenu`) and the header chip.
+/// step said so, then Draw Cover ▸. One view, two doors: the band's
+/// right-click and the page's "…" (`MeetingCoverMenu`).
 ///
 /// Every entry that changes a cover is disabled while there is no engine: a
 /// demo launch shows its folder's pictures with Covers Off, and nothing can be
@@ -71,9 +71,7 @@ struct MeetingCoverMenuItems: View {
             if record?.state == .skipped {
                 Text("Skipped: the meeting looked personal")
             }
-            // The chip that opens this menu appears only with a summary, and the
-            // band (a picture) offers New Cover instead, so `hasSummary` is a
-            // guard here, not a state anyone sees: no tooltip for it.
+            // The scene is written from the summary.
             Menu("Draw Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!hasSummary || !canDraw)
                 .help(whoGetsWhat)
@@ -138,7 +136,7 @@ struct MeetingCoverMenu: View {
 /// 1, 3, 4): the picture cropped to a 2:1 band the width of the pane, sliding
 /// slower than the page (`CoverHeroGeometry`), a click for the full-size
 /// picture (the page's Quick Look panel), the cover menu on right-click.
-/// Shown only with a picture; `MeetingCoverChip` covers every other state.
+/// Shown only with a picture.
 struct MeetingCoverBand: View {
     @EnvironmentObject private var covers: CoverController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -224,66 +222,5 @@ struct MeetingCoverBand: View {
             }
             // What the picture shows and what each thing stands for.
             .help(record?.legend ?? "")
-    }
-}
-
-/// The header's cover control when the meeting has no picture (plan
-/// 2026-09-25 `## Design` 4, 6): a chip that opens the cover menu, worded by
-/// state — "Draw Cover", "No cover" (the scene step skipped it), "Cover
-/// failed" — or a spinner chip while one is drawn. Nothing without a summary:
-/// there is nothing to draw from, and the "No summary yet" pill beside it
-/// already says so (a deviation from §3.5's disabled item with a tooltip).
-/// Nothing either while Covers is Off (`engine` nil, a demo launch included):
-/// nothing can be drawn there (plan `## Design` 6).
-struct MeetingCoverChip: View {
-    @EnvironmentObject private var covers: CoverController
-
-    let meeting: RecentMeeting
-    let hasSummary: Bool
-
-    var body: some View {
-        let isBusy = covers.isBusy(meeting.directory)
-        let failure = isBusy ? nil : covers.failure(for: meeting.directory)
-        let record = covers.record(for: meeting.directory)
-        let skipped = record?.state == .skipped
-
-        if covers.engine == nil {
-            // Covers Off has nothing to draw with; the band still shows a
-            // picture that is already there (`showsCovers`).
-            EmptyView()
-        } else if isBusy {
-            HStack(spacing: KleothMetrics.spacingXS) {
-                ProgressView().controlSize(.mini)
-                Text("Drawing cover…")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, KleothMetrics.spacingS)
-            .padding(.vertical, KleothMetrics.spacingXS)
-            .background(Color.secondary.opacity(0.14), in: Capsule())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Meeting cover")
-            .accessibilityValue("Drawing cover")
-        } else if hasSummary {
-            Menu {
-                MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record)
-            } label: {
-                if failure != nil {
-                    KleothPill("Cover failed", systemImage: "exclamationmark.triangle", tint: KleothPalette.pendingTint)
-                } else if skipped {
-                    KleothPill("No cover", systemImage: "paintpalette")
-                } else {
-                    KleothPill("Draw Cover", systemImage: "paintpalette")
-                }
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(failure ?? (skipped ? "Skipped: the meeting looked personal" : "Draw a cover for this meeting"))
-            // The state is spoken, not only the control's name.
-            .accessibilityLabel("Meeting cover")
-            .accessibilityValue(failure != nil ? "Cover failed" : (skipped ? "No cover" : "Draw Cover"))
-        }
     }
 }

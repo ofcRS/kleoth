@@ -7,19 +7,22 @@ struct MeetingPlayerBar: View {
     @ObservedObject private var player: MeetingPlayer
     @ObservedObject private var clock: PlayerClock
     private let isNarrow: Bool
+    private let toggle: () -> Void
     private let onPress: () -> Void
 
-    /// `onPress`: any click in the bar, so the page can take the keys.
-    init(player: MeetingPlayer, isNarrow: Bool, onPress: @escaping () -> Void) {
+    /// `toggle`: Play and Pause, the page's, which may start to follow. `onPress`: any click in the bar, so the page
+    /// can take the keys.
+    init(player: MeetingPlayer, isNarrow: Bool, toggle: @escaping () -> Void, onPress: @escaping () -> Void) {
         self.player = player
         clock = player.clock
         self.isNarrow = isNarrow
+        self.toggle = toggle
         self.onPress = onPress
     }
 
     var body: some View {
         HStack(spacing: KleothMetrics.spacingS) {
-            button(player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", size: 17) { player.toggle() }
+            button(player.isPlaying ? "pause.fill" : "play.fill", player.isPlaying ? "Pause" : "Play", size: 17, action: toggle)
             if !isNarrow {
                 button("gobackward.15", "Back 15 seconds", size: 15) { player.skip(-15) }
             }

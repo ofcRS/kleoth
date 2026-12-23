@@ -172,7 +172,7 @@ private struct MeetingTaskRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
-            Toggle(isOn: Binding(get: { isDone == true }, set: set)) {
+            Toggle(isOn: Binding(get: { isDone == true }, set: { set($0) })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task)
                         .strikethrough(isDone == true)

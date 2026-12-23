@@ -3668,7 +3668,7 @@ public final class RecordingController: ObservableObject {
     }
 
     /// The row and an open meeting page show the rebuilt file: its length,
-    /// its size, and the player reloads it (`MeetingAudioPlayer`).
+    /// its size, and the player reloads it (`MeetingPlayer`).
     private func refreshRepairedRow(_ dir: URL) {
         let folder = dir.standardizedFileURL
         for key in durationCache.keys where URL(fileURLWithPath: key).deletingLastPathComponent().standardizedFileURL == folder {

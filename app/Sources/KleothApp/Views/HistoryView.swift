@@ -14,6 +14,37 @@ enum HistoryRouting {
     static var requestedScope: HistoryScope?
 }
 
+/// What a meeting's page asks over the window. History shows it, never the
+/// page: macOS 26 crashes when the view that opened a sheet goes away while
+/// the sheet is still coming down, and choosing another meeting does that.
+@MainActor
+final class MeetingDialogs: ObservableObject {
+    static let shared = MeetingDialogs()
+
+    struct SpeakerNames: Identifiable {
+        let id = UUID()
+        let directory: URL
+        let transcript: Transcript
+        let speakerId: String?
+    }
+
+    @Published var speakerNames: SpeakerNames?
+    /// The meetings Remove Transcription asks about. Nil = no dialog.
+    @Published var removal: [RecentMeeting]?
+
+    private init() {}
+
+    func renameSpeakers(of transcript: Transcript, in directory: URL, startingWith speakerId: String?) {
+        guard speakerNames == nil else { return }
+        speakerNames = SpeakerNames(directory: directory, transcript: transcript, speakerId: speakerId)
+    }
+
+    func windowClosed() {
+        speakerNames = nil
+        removal = nil
+    }
+}
+
 /// Which history the window is showing. Meetings and dictations are different
 /// enough — a Finder-like folder list vs. a text-only log — that each gets its
 /// own `NavigationSplitView` behind a scope picker, rather than one list over a
@@ -107,6 +138,7 @@ struct HistoryView: View {
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var covers: CoverController
     @EnvironmentObject private var afterMeeting: AfterMeetingController
+    @ObservedObject private var dialogs = MeetingDialogs.shared
     @State private var scope: HistoryScope = .meetings
     @State private var selection = Set<RecentMeeting.ID>()
     @State private var search = ""
@@ -123,9 +155,6 @@ struct HistoryView: View {
     /// A context-menu cover batch waiting on its confirmation: OpenRouter bills
     /// each cover, so five or more ask first (§3.5). Nil = no dialog.
     @State private var pendingBatch: [RecentMeeting]?
-
-    /// The meetings Remove Transcription asks about. Nil = no dialog.
-    @State private var pendingRemoval: [RecentMeeting]?
 
     var body: some View {
         // The window-lifetime hooks live HERE, above the scope switch — not on
@@ -155,7 +184,27 @@ struct HistoryView: View {
             if let requested = HistoryRouting.requestedScope { scope = requested }
             HistoryRouting.requestedScope = nil
         }
-        .onDisappear { AppActivation.shared.windowClosed() }
+        .onDisappear {
+            AppActivation.shared.windowClosed()
+            dialogs.windowClosed()
+        }
+        .sheet(item: $dialogs.speakerNames) { names in
+            SpeakerRenameView(meetingDir: names.directory, transcript: names.transcript, speakerId: names.speakerId)
+                .environmentObject(controller)
+        }
+        // Not on the list: the covers dialog is there, and one of two on the
+        // same view never opens.
+        .confirmationDialog(
+            SettingsText.removeTranscripts(dialogs.removal?.count ?? 1),
+            isPresented: Binding(get: { dialogs.removal != nil }, set: { if !$0 { dialogs.removal = nil } }),
+            titleVisibility: .visible,
+            presenting: dialogs.removal
+        ) { meetings in
+            Button("Remove", role: .destructive) { controller.removeTranscriptions(meetings) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(SettingsText.removeGoesToTrash)
+        }
         // The popover's deep links live up here too, NOT on the meetings
         // branch: that branch isn't mounted while the scope is Dictations, so
         // a row click in the popover would bring the window forward still
@@ -197,19 +246,6 @@ struct HistoryView: View {
         }
         // Full-text search, a beat after typing stops, off the main actor.
         .task(id: search) { await searchFullText(search) }
-        // Not on the list: the covers dialog is there, and one of two on the
-        // same view never opens.
-        .confirmationDialog(
-            SettingsText.removeTranscripts(pendingRemoval?.count ?? 1),
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingRemoval
-        ) { meetings in
-            Button("Remove", role: .destructive) { controller.removeTranscriptions(meetings) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text(SettingsText.removeGoesToTrash)
-        }
         .task { HistoryFullTextSearch.warm(root: controller.settings.outputDir) }
         .onChange(of: controller.recentMeetings) { _, meetings in
             // Keep selection valid as the list reloads (e.g. after a delete or a
@@ -351,7 +387,7 @@ struct HistoryView: View {
             let revertible = ids.compactMap { meeting(for: $0) }
                 .filter { $0.isProcessed && !$0.isTranscribing }
             if !revertible.isEmpty {
-                Button("Remove Transcription…") { pendingRemoval = revertible }
+                Button("Remove Transcription…") { dialogs.removal = revertible }
             }
             Divider()
             Button(role: .destructive) {
@@ -374,7 +410,6 @@ struct HistoryView: View {
             multiSelectionState(selected)
         } else if let meeting = selected.first {
             MeetingDetailView(meeting: meeting)
-                .environmentObject(controller)
                 .id(meeting.id) // rebuild (and reload) when the selection changes
         } else {
             ContentUnavailableCompat(

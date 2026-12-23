@@ -12,8 +12,8 @@ struct SpeakerRenameView: View {
 
     let meetingDir: URL
     let transcript: Transcript
-    /// Invoked after a successful save so the parent can refresh.
-    var onSaved: () -> Void = {}
+    /// Whose name was clicked: that field is in view and has the focus.
+    var speakerId: String?
 
     /// Speaker ids in order of first appearance.
     @State private var speakerIds: [String] = []
@@ -21,6 +21,7 @@ struct SpeakerRenameView: View {
     @State private var samples: [String: [String]] = [:]
     /// Editable name per speaker id.
     @State private var names: [String: String] = [:]
+    @FocusState private var focusedId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
@@ -31,14 +32,21 @@ struct SpeakerRenameView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
-                        ForEach(speakerIds, id: \.self) { speakerId in
-                            speakerRow(speakerId)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {
+                            ForEach(speakerIds, id: \.self) { speakerId in
+                                speakerRow(speakerId)
+                            }
                         }
                     }
+                    .frame(maxHeight: 320)
+                    .onAppear {
+                        guard let speakerId else { return }
+                        proxy.scrollTo(speakerId, anchor: .top)
+                        focusedId = speakerId
+                    }
                 }
-                .frame(maxHeight: 320)
             }
 
             HStack {
@@ -79,6 +87,7 @@ struct SpeakerRenameView: View {
                     prompt: Text("Name for \(number)")
                 )
                 .textFieldStyle(.roundedBorder)
+                .focused($focusedId, equals: speakerId)
             }
 
             let speakerSamples = samples[speakerId] ?? []
@@ -129,7 +138,6 @@ struct SpeakerRenameView: View {
             }
         }
         controller.rename(meetingDir: meetingDir, map: SpeakerMap(names: mapped))
-        onSaved()
         dismiss()
     }
 }
