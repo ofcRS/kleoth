@@ -22,7 +22,8 @@ import SwiftUI
         if needed > blocks { blocks = needed }
     }
 
-    /// One block per turn of the main loop, so clicks and scrolling get through between them.
+    /// One block at a time, so clicks and scrolling get through between them. The short wait matters: with blocks queued
+    /// back to back the main loop never gets to lay out, and does all of them in one pass of seconds.
     fileprivate func fill(to count: Int) {
         wanted = count
         guard !isFilling, blocks < wanted else { return }
@@ -31,7 +32,7 @@ import SwiftUI
     }
 
     private func step() {
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 guard self.blocks < self.wanted else { return self.isFilling = false }
