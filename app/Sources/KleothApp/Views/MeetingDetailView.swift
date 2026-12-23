@@ -485,14 +485,16 @@ struct MeetingDetailView: View {
     private func tryAgain(_ retry: MeetingRetry) -> some View {
         let obstacle = obstacle(to: retry)
         let localServer = controller.settings.effectiveProviderSettings.localServerURL
+        // As drawn: the click sends to nobody this line doesn't name.
+        let ai = summaryAI
         return HStack(spacing: KleothMetrics.spacingS) {
             Button("Try Again") {
-                Task { await controller.retry(retry, meeting) }
+                Task { await controller.retry(retry, meeting, receiver: SummaryReceiver(ai, localServer: localServer)) }
             }
             .controlSize(.small)
             .fixedSize()
             .disabled(obstacle != nil)
-            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
+            if let line = obstacle ?? retry.sends(summaryAI: ai, localServer: localServer) {
                 Text(line)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

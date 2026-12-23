@@ -123,6 +123,30 @@ import Testing
         #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript goes to OpenRouter.")
     }
 
+    /// The click carries what the page said; another receiver by then gets nothing.
+    @Test func onlyTheReceiverThatWasNamedGetsTheTranscript() throws {
+        let here = try #require(URL(string: "http://localhost:11434/v1")), there = try #require(URL(string: "http://192.168.0.7:11434/v1"))
+        func goes(_ shown: AIInUse, _ found: AIProvider, shownServer: URL? = nil, server: URL? = nil) -> Bool {
+            SummaryReceiver(shown, localServer: shownServer ?? here).isStill(found, localServer: server ?? here)
+        }
+        #expect(goes(.named(.codex), .codex))
+        #expect(goes(.named(.localServer), .localServer))
+        // The local server quit: Automatic comes to a cloud one. And back again.
+        #expect(!goes(.named(.localServer), .claudeCode))
+        #expect(!goes(.named(.claudeCode), .localServer))
+        #expect(!goes(.named(.claudeCode), .openRouter))
+        // The page named nobody.
+        #expect(!goes(.unnamed, .openRouter) && !goes(.notSetUp, .openRouter))
+        // The server moved off this Mac.
+        #expect(!goes(.named(.localServer), .localServer, server: there))
+        // Nothing was to leave this Mac, and nothing does.
+        #expect(goes(.notSetUp, .localServer))
+
+        // Kept with the meeting, with a Try Again that names the new one.
+        guard case .keep(let step, let message, nil) = MeetingProblem.receiverChanged.outcome() else { Issue.record("not kept"); return }
+        #expect(step == .summary && message == SettingsText.receiverChanged)
+    }
+
     /// Said in place of the receiver, on a Try Again that is off.
     @Test func aRetryThatCanOnlyFailSaysWhy() {
         typealias Found = Result<ProviderFactory.Selection, ProviderError>

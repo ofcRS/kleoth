@@ -42,6 +42,22 @@ extension MeetingRetry {
     }
 }
 
+/// Who a meeting's page said gets the transcript, taken along with the click.
+/// The AI is looked up again when the summary starts, minutes later after a
+/// transcription, and can be another one by then: it gets nothing.
+public struct SummaryReceiver: Sendable, Equatable {
+    /// Nil: nothing was to leave this Mac.
+    private let line: String?
+
+    public init(_ shown: AIInUse, localServer: URL) {
+        line = MeetingRetry.summarize.sends(summaryAI: shown, localServer: localServer)
+    }
+
+    public func isStill(_ found: AIProvider, localServer: URL) -> Bool {
+        self == SummaryReceiver(.named(found), localServer: localServer)
+    }
+}
+
 /// What the app is doing with a meeting now.
 public enum MeetingWork: Sendable, Equatable { case saving, waiting, transcribing, summarizing }
 

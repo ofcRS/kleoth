@@ -193,6 +193,7 @@ public enum SettingsText {
     public static let removeGoesToTrash = "Every saved version goes to the Trash, also one from the Cloud."
     public static let noAI = "No summary. No AI is set up."
     public static let noAISetUp = "No AI is set up."
+    public static let receiverChanged = "Not sent: your AI changed. Try Again uses the new one."
     public static let waiting = "Waiting for its turn."
     public static let cloudKeyMissing = "Add an ElevenLabs key in Settings first."
     public static let openRouterKeyMissing = "OpenRouter has no API key. Add it in Settings → Accounts."
