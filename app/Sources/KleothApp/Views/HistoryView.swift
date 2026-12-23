@@ -27,9 +27,12 @@ enum HistoryScope: String, CaseIterable, Identifiable {
         switch self {
         case .meetings: return "Meetings"
         case .dictations: return "Dictations"
-        case .recordings: return "Screen recordings"
+        // "Screen recordings" does not fit beside the other two in a 260 pt sidebar.
+        case .recordings: return "Screen"
         }
     }
+
+    var accessibilityLabel: String { self == .recordings ? "Screen recordings" : label }
 }
 
 /// The scope switch. It lives in the sidebar's top safe area — not the window
@@ -41,7 +44,7 @@ struct HistoryScopePicker: View {
     var body: some View {
         Picker("", selection: $scope) {
             ForEach(HistoryScope.allCases) { scope in
-                Text(scope.label).tag(scope)
+                Text(scope.label).accessibilityLabel(scope.accessibilityLabel).tag(scope)
             }
         }
         .pickerStyle(.segmented)
@@ -602,8 +605,12 @@ struct MeetingSidebarRow: View {
                 }
 
                 // The state, then the transcription-tier badge (On-device / Cloud).
-                statusBadge
-                    .padding(.top, 1)
+                // In a narrow list the words win over the badge: the page has it too.
+                ViewThatFits(in: .horizontal) {
+                    statusBadge(showsTier: true)
+                    statusBadge(showsTier: condition.rowText == nil)
+                }
+                .padding(.top, 1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, KleothMetrics.spacingXS)
@@ -627,11 +634,11 @@ struct MeetingSidebarRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var statusBadge: some View {
+    private func statusBadge(showsTier: Bool) -> some View {
         HStack(spacing: KleothMetrics.spacingXS) {
             MeetingStateLabel(condition)
             if !condition.state.isWorking {
-                if meeting.isProcessed {
+                if meeting.isProcessed, showsTier {
                     KleothTierBadge(isSOTA: TranscriptTier.isSOTA(meeting.transcriptTier))
                         .fixedSize()
                 }

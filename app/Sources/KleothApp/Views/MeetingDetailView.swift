@@ -212,7 +212,7 @@ struct MeetingDetailView: View {
             }
             metaChipRow
                 .padding(.top, KleothMetrics.spacingXS)
-            if saysNoAI { noAILine }
+            if saysNoAI { noAILine(SettingsText.noAI) }
         }
         .padding(.horizontal)
         .padding(.top, KleothMetrics.spacingL)
@@ -316,9 +316,9 @@ struct MeetingDetailView: View {
         summary == nil && transcript != nil && condition.state == .noSummary && summaryAI == .notSetUp
     }
 
-    private var noAILine: some View {
+    private func noAILine(_ text: String) -> some View {
         HStack(spacing: KleothMetrics.spacingS) {
-            Text(SettingsText.noAI)
+            Text(text)
                 .foregroundStyle(.secondary)
             Button("Open Settings") {
                 SettingsRouting.shared.go(to: .accounts, anchor: SettingsAnchor.summaries)
@@ -448,8 +448,11 @@ struct MeetingDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let retry = note.retry {
-                    tryAgain(retry)
-                        .padding(.top, KleothMetrics.spacingXS)
+                    Group {
+                        // Try Again could only fail.
+                        if retry == .summarize, summaryAI == .notSetUp { noAILine("No AI is set up.") } else { tryAgain(retry) }
+                    }
+                    .padding(.top, KleothMetrics.spacingXS)
                 }
             }
             Spacer(minLength: 0)

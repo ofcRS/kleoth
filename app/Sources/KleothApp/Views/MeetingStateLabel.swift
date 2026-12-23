@@ -8,6 +8,7 @@ struct MeetingStateLabel: View {
 
     /// See `KleothPill`: white over the focused selection's accent fill.
     @Environment(\.backgroundProminence) private var backgroundProminence
+    @Environment(\.colorScheme) private var colorScheme
 
     init(_ condition: MeetingCondition) { self.condition = condition }
 
@@ -48,6 +49,9 @@ struct MeetingStateLabel: View {
         switch condition.state {
         case .saving, .transcribing, .summarizing:
             ProgressView().controlSize(.mini)
+                // White on the accent fill: the spinner takes no color of its own.
+                .colorScheme(prominent ? .dark : colorScheme)
+                .brightness(prominent ? 1 : 0)
         case .recording: image("record.circle", KleothPalette.recordingTint)
         case .waiting: image("clock", .secondary)
         case .failed: image("exclamationmark.triangle.fill", KleothPalette.failureTint)
