@@ -35,6 +35,7 @@ struct SettingsOverviewSection: View {
         }
         return SetupOverview.Facts(
             onDeviceModelDownloaded: modelDownloaded,
+            autoTranscribe: controller.settings.autoTranscribe,
             hasElevenLabsKey: controller.hasElevenLabsKey,
             summaries: summaries,
             afterMeeting: after.setup,
