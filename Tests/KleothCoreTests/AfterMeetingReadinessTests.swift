@@ -101,6 +101,10 @@ import Testing
             "No command is set: choose one in Settings → After a Meeting.",
             "The command must be a full path (bin/invented-hook).",
             "Kleoth has no access to Reminders: allow it in System Settings → Privacy & Security → Reminders.",
+            // With the page's name now.
+            "No notes folder is set: choose one in Settings → Automations.",
+            "No webhook URL is set: enter one in Settings → Automations.",
+            "No command is set: choose one in Settings → Automations.",
         ]
         for line in setupLines {
             #expect(AfterMeetingSetup.isSetupFailure(line), "\(line)")
@@ -114,6 +118,14 @@ import Testing
             #expect(!AfterMeetingSetup.isSetupFailure(line), "\(line)")
         }
         #expect(!AfterMeetingSetup.isSetupFailure(nil))
+    }
+
+    @Test func aMissingValueNamesThePageThatHasIt() {
+        #expect(AfterMeetingSettings().notesFolderProblem == "No notes folder is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingWebhook.problem(with: "") == "No webhook URL is set: enter one in Settings → Automations.")
+        #expect(AfterMeetingCommand.problem(path: " ") == "No command is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingCommand.problem(with: nil) == "No command is set: choose one in Settings → Automations.")
+        #expect(AfterMeetingPrompt.PromptTooLong(budget: 10).description.hasSuffix("shorten it in Settings → Automations."))
     }
 
     @Test func anOldNotSetFailureIsNoFailureAndNeverRan() {
@@ -181,5 +193,31 @@ import Testing
         settings.notesFolder = library.root.path
         #expect(AfterMeetingPlan.due(record: record, enabled: AfterMeetingSetup(settings: settings).readyActions,
                                      now: clock.now).map(\.action) == [.notes])
+    }
+
+    /// Shown as missing an AI, and still run: one that is away for a moment
+    /// must not skip the prompt silently.
+    @Test func thePromptIsShownWithoutAnAIButStillRuns() {
+        var settings = AfterMeetingSettings()
+        settings.promptEnabled = true
+        settings.promptText = "List the invented risks."
+        settings.notesEnabled = true
+        settings.notesFolder = "/tmp/invented-notes"
+        let setup = AfterMeetingSetup(settings: settings)
+        #expect(setup.shownReadiness(.prompt, hasAI: false) == .needs("Needs a working AI"))
+        #expect(setup.shownReadiness(.prompt, hasAI: true) == .ready)
+        #expect(setup.shownReadiness(.notes, hasAI: false) == .ready)
+        #expect(setup.shownReadiness(.command, hasAI: false) == .off)
+        #expect(setup.readyActions == [.notes, .prompt])
+        #expect(setup.missing(.prompt) == nil)
+    }
+
+    /// Settings shows where a meeting goes, never what can hold a token.
+    @Test func onlyTheWebhooksHostIsShown() {
+        func host(_ url: String) -> String? { AfterMeetingSettings(webhookURL: url).webhookHost }
+        #expect(host("https://user:pass@hooks.example.test/services/T0/invented?key=invented#x") == "hooks.example.test")
+        #expect(host(" http://localhost:5678/hook ") == "localhost:5678")
+        #expect(host("") == nil)
+        #expect(host("invented-token") == nil)
     }
 }

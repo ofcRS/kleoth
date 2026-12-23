@@ -59,7 +59,7 @@ import Testing
             AfterMeetingSetup(settings: settings, liveCheck: connection).readiness(.agent)
         }
         #expect(readiness(AfterMeetingSettings(), connection()) == .off)
-        #expect(readiness(settings(), connection(host: "")) == .needs("Needs an SSH host (Check that's)"))
+        #expect(readiness(settings(), connection(host: "")) == .needs("Needs an SSH host"))
         #expect(readiness(settings(), connection(project: "")) == .needs("Needs a T3 project or thread"))
         #expect(readiness(settings(thread: Self.thread), connection(project: "")) == .ready)
         #expect(readiness(settings(), connection()) == .ready)

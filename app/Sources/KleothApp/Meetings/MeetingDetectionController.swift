@@ -39,7 +39,7 @@ final class MeetingDetectionController: ObservableObject {
     @Published private(set) var isEnabled: Bool
     /// Source key → name, "Never offered for" (Keychain `meeting_detection_ignored`).
     @Published private(set) var ignored: [String: String]
-    /// "Call detection isn't available: <OSStatus>" when the monitor cannot start.
+    /// `SettingsText.callDetectionFailed` when the monitor cannot start.
     @Published private(set) var unavailableReason: String?
 
     private let monitor = MicActivityMonitor()
@@ -161,10 +161,10 @@ final class MeetingDetectionController: ObservableObject {
                 unavailableReason = nil
                 log.notice("mic activity monitor started")
             } catch MicActivityMonitorError.listenerFailed(let status) {
-                unavailableReason = "Call detection isn't available: \(status)"
+                unavailableReason = SettingsText.callDetectionFailed("\(status)")
                 log.error("mic activity monitor failed: \(status, privacy: .public)")
             } catch {
-                unavailableReason = "Call detection isn't available: \(error.localizedDescription)"
+                unavailableReason = SettingsText.callDetectionFailed(error.localizedDescription)
                 log.error("mic activity monitor failed: \(String(describing: error), privacy: .public)")
             }
         } else {
@@ -205,6 +205,14 @@ final class MeetingDetectionController: ObservableObject {
     }
 
     // MARK: - Settings
+
+    /// What Settings shows in a demo picture. Nothing is written or watched.
+    func showInDemo(isEnabled: Bool, ignored: [String: String] = [:], unavailableReason: String? = nil) {
+        guard DemoMode.isOn else { return }
+        self.isEnabled = isEnabled
+        self.ignored = ignored
+        self.unavailableReason = unavailableReason
+    }
 
     /// Refused (nothing changes) while the settings can't be read.
     func setEnabled(_ on: Bool) {

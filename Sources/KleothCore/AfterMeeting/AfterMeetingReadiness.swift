@@ -32,6 +32,14 @@ public struct AfterMeetingSetup: Sendable, Equatable {
         AfterMeetingAction.runOrder.filter { readiness($0).isReady }
     }
 
+    /// `action`'s state as Settings shows it: the prompt also needs an AI that
+    /// can write summaries. Only shown: what runs is ``readyActions``, or an AI
+    /// that is away for a moment would silently skip the prompt.
+    public func shownReadiness(_ action: AfterMeetingAction, hasAI: Bool) -> FeatureReadiness {
+        let readiness = readiness(action)
+        return action == .prompt && readiness.isReady && !hasAI ? .needs(SettingsText.needsAI) : readiness
+    }
+
     /// What `action` lacks to run at all, whatever its switch says (the CLI's
     /// `--action` runs a named action that is off); nil when nothing. Checks
     /// the values, plus one look at the program: a file that is there and can

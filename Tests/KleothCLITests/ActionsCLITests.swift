@@ -72,7 +72,7 @@ import KleothCore
         var settings = AfterMeetingSettings()
         settings.agentEnabled = true
         #expect(run.unready(settings: settings) == [
-            "Your agent needs an SSH host (Check that's): set live_check_host and live_check_project (or after_meeting_agent_thread) in config.json.",
+            "Your agent needs an SSH host: set live_check_host and live_check_project (or after_meeting_agent_thread) in config.json.",
         ])
         var connection = LiveCheckSettings()
         connection.host = "devbox.invented"

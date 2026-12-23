@@ -238,7 +238,7 @@ public struct AfterMeetingEngine: Sendable {
                                                   deliveryId: entry.deliveryId ?? UUID().uuidString.lowercased(),
                                                   transport: transport, now: now())
         case .prompt:
-            guard let promptBackend else { return .permanent("No AI provider available — open Settings → Accounts.") }
+            guard let promptBackend else { return .permanent("No AI provider available — open Settings → AI and Keys.") }
             let backend: AfterMeetingPromptBackend
             do {
                 backend = try await promptBackend()
@@ -247,7 +247,7 @@ public struct AfterMeetingEngine: Sendable {
             }
             return await AfterMeetingPrompt.run(meeting, settings: settings, backend: backend, dir: dir, now: now())
         case .agent:
-            guard let agentLink else { return .permanent("Needs an SSH host (Check that's)") }
+            guard let agentLink else { return .permanent("Needs an SSH host") }
             return await AfterMeetingAgent.run(meeting, settings: settings, link: agentLink, entry: entry,
                                                interrupted: interrupted)
         case .reminders:

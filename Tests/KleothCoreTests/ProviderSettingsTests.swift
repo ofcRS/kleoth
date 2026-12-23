@@ -82,4 +82,13 @@ import Foundation
         // Seeding never mutates the stored settings.
         #expect(overridden.providerSettings.models[.openRouter]?[.dictation] == nil)
     }
+
+    /// An address typed in Settings: one that can't be used must not become the default.
+    @Test func aTypedServerAddress() {
+        #expect(ProviderSettings.typedServerURL("  ") == ProviderSettings.defaultLocalServerURL)
+        #expect(ProviderSettings.typedServerURL("gpu-box:11434/v1/")?.absoluteString == "http://gpu-box:11434/v1")
+        for wrong in ["http://", "gpu box:11434", "https:///v1"] {
+            #expect(ProviderSettings.typedServerURL(wrong) == nil, "\(wrong)")
+        }
+    }
 }

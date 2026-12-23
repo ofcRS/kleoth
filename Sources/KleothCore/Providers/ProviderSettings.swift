@@ -50,6 +50,12 @@ public struct ProviderSettings: Sendable, Equatable {
         return url
     }
 
+    /// What an address typed in Settings means: empty is the default, nil one
+    /// that can't be used, and then the stored one stays.
+    public static func typedServerURL(_ raw: String) -> URL? {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? defaultLocalServerURL : normalizeServerURL(raw)
+    }
+
     /// Decodes the `ai_models` blob leniently: unknown providers and tasks are
     /// dropped, anything undecodable yields an empty map.
     public static func parseModels(_ json: String?) -> [AIProvider: [AIProvider.Task: String]] {
@@ -96,5 +102,16 @@ public struct ProviderSettings: Sendable, Equatable {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+extension URL {
+    /// Its host is this Mac. A server here can still pass the text on (a cloud
+    /// model of Ollama's), which Kleoth can't see.
+    var isThisMac: Bool {
+        guard let host = host?.lowercased() else { return false }
+        if ["localhost", "::1", "[::1]"].contains(host) { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 }

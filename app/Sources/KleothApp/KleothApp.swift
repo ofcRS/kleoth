@@ -109,6 +109,10 @@ struct KleothApp: App {
                 .environmentObject(liveCheck)
                 .environmentObject(afterMeeting)
         }
+        // `SettingsView` sets the limits: 780 wide, 560 to 900 high. The size
+        // it opens with is only taken from here: 720 and the title bar's 32.
+        .windowResizability(.contentSize)
+        .defaultSize(width: 780, height: 752)
         // The app menu exists while a window makes Kleoth a regular app (History, Settings):
         // "Check for Updates…" sits under "About Kleoth", where Mac apps keep it.
         .commands {

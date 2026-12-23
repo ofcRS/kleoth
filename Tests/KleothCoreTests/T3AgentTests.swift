@@ -155,7 +155,9 @@ final class FakeT3Remote: T3Remote, @unchecked Sendable {
         #expect(refused.reason == .refused(detail: "No T3 Code project matches '0000'. Pass a project id or a path inside a project."))
         // What t3 0.1.11 said to a start without --provider/--model in a project with no default.
         let noModel = T3Failure.refused(detail: "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
-        #expect(noModel.description.hasSuffix("set the T3 provider and model in Settings → Meetings → Check that."))
+        #expect(noModel.description.hasSuffix("set the T3 provider and model with Edit… at your agent, in Settings → Meetings or Automations."))
+        #expect(LiveCheckSettings().configurationProblem == "Set the SSH host in Settings → Meetings → Agent.")
+        #expect(LiveCheckSettings(host: "devbox").configurationProblem == "Set the T3 project in Settings → Meetings → Agent.")
 
         let waiting = try #require(await failure(FakeT3Remote(
             stdout: #"{"threadId":"mcp:w","status":"waiting","reply":"Shall I run the migration?","error":null}"#, status: 2

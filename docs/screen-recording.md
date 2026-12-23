@@ -57,7 +57,7 @@ transcription for a recording, its audio goes to ElevenLabs Scribe with your key
 ## Set up
 
 Kleoth asks for the **Screen Recording** permission the first time you record the screen, and
-uses the microphone you picked in Settings → Microphone.
+uses the microphone you picked in Settings → General.
 
 ## Limits (why it's a beta)
 

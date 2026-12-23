@@ -81,7 +81,8 @@ final class AfterMeetingController: ObservableObject {
     /// The settings with what readiness depends on outside them (Reminders
     /// access, read live: a refusal in System Settings counts at once).
     var setup: AfterMeetingSetup {
-        AfterMeetingSetup(settings: settings, remindersAccess: ReminderStore.access == .granted, liveCheck: liveCheck)
+        let access = DemoMode.isOn ? remindersAccess : ReminderStore.access
+        return AfterMeetingSetup(settings: settings, remindersAccess: access == .granted, liveCheck: liveCheck)
     }
 
     /// Check that's settings changed (`LiveCheckController.reload`): "Your
@@ -386,33 +387,6 @@ final class AfterMeetingController: ObservableObject {
         )
     }
 
-    /// "Your agent" turned on without Check that's connection (design
-    /// 2026-12-08 §5): the SSH host and the T3 project or thread, checked,
-    /// written (Check that's own `live_check_host`/`_project`, Check that's
-    /// switch left as it was), then the switch. Returns why it stays off, or nil.
-    func turnOnAgent(host: String, project: String, thread: String) -> String? {
-        guard !DemoMode.isOn else { return nil }
-        var draft = settings
-        draft.agentEnabled = true
-        draft.agentThread = thread.trimmingCharacters(in: .whitespacesAndNewlines)
-        var connection = liveCheck
-        connection.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        connection.project = project.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = AfterMeetingAgent.problem(settings: draft, connection: connection) { return problem }
-        if connection.host != liveCheck.host || connection.project != liveCheck.project {
-            if !connection.host.isEmpty { _ = Keychain.set(connection.host, LiveCheckSettings.Key.host) }
-            if !connection.project.isEmpty { _ = Keychain.set(connection.project, LiveCheckSettings.Key.project) }
-            LiveCheckController.shared?.reload()
-            refreshConnection()
-        }
-        // Always written: a thread cleared in the dialog is cleared, so the
-        // meetings go to a new thread each (review §14 item 6).
-        _ = Keychain.set(draft.agentThread.isEmpty ? AfterMeetingSettings.clearedValue : draft.agentThread,
-                         AfterMeetingSettings.Key.agentThread)
-        set("true", for: AfterMeetingSettings.Key.agent)
-        return nil
-    }
-
     // MARK: - Settings
 
     /// Writes one setting into the Keychain item and re-reads everything. A
@@ -421,9 +395,34 @@ final class AfterMeetingController: ObservableObject {
     /// demo launch writes nothing.
     func set(_ value: String, for key: String) {
         guard !DemoMode.isOn else { return }
+        store(value, for: key)
+        reload()
+    }
+
+    private func store(_ value: String, for key: String) {
         let cleared = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         _ = Keychain.set(cleared ? AfterMeetingSettings.clearedValue : value, key)
-        reload()
+    }
+
+    /// A sheet's Save or Turn On: its changes, then `action`'s switch, so the
+    /// switch is never on before its values. The agent's connection is Check
+    /// that's (`live_check_*`), where a cleared field shows config.json's value
+    /// again. A write the Keychain refuses stops nothing: memory holds it, and
+    /// Try Again writes it.
+    func save(_ changes: [SettingsChange], turningOn action: AfterMeetingAction?) {
+        guard !DemoMode.isOn else { return }
+        var changedConnection = false
+        for change in changes {
+            if LiveCheckSettings.Key.all.contains(change.key) {
+                _ = Keychain.set(change.value, change.key)
+                changedConnection = true
+            } else {
+                store(change.value, for: change.key)
+            }
+        }
+        if let action { store("true", for: AfterMeetingSettings.Key.enabled(action)) }
+        if changedConnection { LiveCheckController.shared?.reload() }
+        reload()    // the connection too
     }
 
     /// Turns `action` on with the value it needs (Settings asked for it: a
@@ -456,7 +455,18 @@ final class AfterMeetingController: ObservableObject {
         }
     }
 
+    /// Permissions' button: asks macOS and nothing else, so the switch stays as it is.
+    func requestRemindersAccess() async {
+        guard !DemoMode.isOn else { return }
+        _ = await ReminderStore.shared.requestAccess()
+        remindersAccess = ReminderStore.access
+        guard remindersAccess == .granted else { return }
+        remindersNotice = nil
+        refreshReminderLists()
+    }
+
     func refreshReminderLists() {
+        guard !DemoMode.isOn else { return }    // `showInDemo` sets them
         guard ReminderStore.access == .granted else {
             reminderLists = []
             return
@@ -487,11 +497,26 @@ final class AfterMeetingController: ObservableObject {
         }
     }
 
-    /// A new random webhook secret (32 bytes, hex), stored in the Keychain item.
-    func generateWebhookSecret() {
+    /// A new random webhook secret (32 bytes, hex); nil when macOS gives no random bytes.
+    static func newWebhookSecret() -> String? {
         var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return }
-        set(bytes.map { String(format: "%02x", $0) }.joined(), for: AfterMeetingSettings.Key.webhookSecret)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// What Settings shows in a demo picture. Nothing is written.
+    func showInDemo(
+        settings: AfterMeetingSettings, liveCheck: LiveCheckSettings, remindersAccess: ReminderStore.Access,
+        reminderLists: [ReminderList] = [], lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:],
+        testResult: TestResult? = nil
+    ) {
+        guard DemoMode.isOn else { return }
+        self.settings = settings
+        self.liveCheck = liveCheck
+        self.remindersAccess = remindersAccess
+        self.reminderLists = reminderLists
+        self.lastResults = lastResults
+        self.testResult = testResult
     }
 
     // MARK: - Helpers

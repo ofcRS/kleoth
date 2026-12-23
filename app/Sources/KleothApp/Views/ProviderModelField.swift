@@ -9,13 +9,14 @@ struct AIModelControl<Catalog: View>: View {
     let task: AIProvider.Task
     @Binding var model: String
     let serverModels: [String]
+    let commit: () -> Void
     @ViewBuilder let catalog: Catalog
 
     var body: some View {
         switch row {
         case .model(.openRouter): catalog
         case .model(let provider):
-            ProviderModelField(title: title, provider: provider, task: task, model: $model, serverModels: serverModels)
+            ProviderModelField(title: title, provider: provider, task: task, model: $model, serverModels: serverModels, commit: commit)
         case .notUsable(let provider, let state): value(provider.displayName, state)
         case .notSetUp: value(title, "None")
         case .checking: value(title, "…")
@@ -28,7 +29,7 @@ struct AIModelControl<Catalog: View>: View {
 }
 
 /// The model control for a non-OpenRouter provider (OpenRouter keeps its
-/// catalog picker in `SettingsView` / `SettingsDictationSection`). What it
+/// catalog picker in `SettingsSummariesPage` / `SettingsDictationPage`). What it
 /// renders follows `AIProvider.modelChoice`.
 ///
 /// **Everything committed from here is a user edit.** `model` is also written
@@ -47,7 +48,8 @@ struct ProviderModelField: View {
     @Binding var model: String
     /// Ids the local server lists (`ProviderAvailability.available(models:)`).
     let serverModels: [String]
-    @EnvironmentObject private var controller: RecordingController
+    /// `SettingsView.save`: the one that knows what the window last saved.
+    let commit: () -> Void
 
     var body: some View {
         switch provider.modelChoice {
@@ -71,7 +73,7 @@ struct ProviderModelField: View {
             // and re-probe every provider per character). An unsubmitted edit is
             // flushed by `SettingsView.commitAll()` when the window closes.
             TextField(title, text: $model, prompt: Text(placeholder))
-                .onSubmit { commit() }
+                .onSubmit(commit)
         case .fixed:
             // One model, nothing to pick — and so nothing to store either.
             LabeledContent(title) { Text(provider.displayName).foregroundStyle(.secondary) }
@@ -101,9 +103,5 @@ struct ProviderModelField: View {
 
     private func label(_ alias: String) -> String {
         alias == provider.defaultModel(for: task) ? "\(alias)  (default)" : alias
-    }
-
-    private func commit() {
-        controller.updateProviderModel(model, for: task, on: provider)
     }
 }

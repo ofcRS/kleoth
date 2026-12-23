@@ -39,8 +39,12 @@ final class DemoDirector {
         /// Settings, the welcome steps and the notices, light then dark. Drawn
         /// like `rating`, from what `make-pages-data.ts` writes.
         case pages
+        /// Every Settings page, whole, with everything off, on, lacking what it
+        /// needs, and with a local server here or elsewhere; then the states of
+        /// the window itself. Drawn like `rating` (`DemoSettingsPictures.swift`).
+        case settings
         /// The packaged-app smoke test (`app/smoke-test.sh`): History's three
-        /// scopes with a meeting open, then Settings' six pages, one captioned
+        /// scopes with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
         case smoke
     }
@@ -73,8 +77,8 @@ final class DemoDirector {
     static func start() {
         // The copy make-app-demos.sh assembles, with its own defaults, saved
         // state and privacy grants — never the installed app, never a bare binary.
-        guard Bundle.main.bundleIdentifier == "dev.kleoth.demo" else {
-            return quit("-KleothDemo runs only as dev.kleoth.demo — use app/branding-src/demo/make-app-demos.sh")
+        guard Bundle.main.bundleIdentifier?.hasPrefix("dev.kleoth.demo.") == true else {
+            return quit("-KleothDemo runs only as dev.kleoth.demo.<run> — use app/branding-src/demo/make-app-demos.sh")
         }
         guard let folder = DemoMode.folder,
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(folderMarker).path) else {
@@ -84,7 +88,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, settings or smoke")
         }
         // The controllers History reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -145,7 +149,7 @@ final class DemoDirector {
         // A detail pane of about 700 pt, so the band is about 350 pt: inside
         // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
         case .cover: return CGSize(width: 1000, height: 680)
-        case .rating, .pages: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .rating, .pages, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -158,16 +162,16 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .pages ? 300 : 150))
+            try? await Task.sleep(for: .seconds(script == .settings ? 600 : script == .pages ? 300 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if script == .rating || script == .pages {
+            if [.rating, .pages, .settings].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
-                if script == .pages {
-                    await pagesScript(recording, dictation, screen)
-                } else {
-                    await ratingScript(recording)
+                switch script {
+                case .pages: await pagesScript(recording, dictation, screen)
+                case .settings: await settingsScript(recording, dictation, screen)
+                default: await ratingScript(recording)
                 }
                 return end(hold: 0)
             }
@@ -188,7 +192,7 @@ final class DemoDirector {
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
             case .cover: await coverScript(recording)
-            case .rating, .pages: break   // above, without a window
+            case .rating, .pages, .settings: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -230,9 +234,10 @@ final class DemoDirector {
     }
 
     /// Settings as the app shows it: the same view and controllers the
-    /// `Settings` scene injects, at the size the view fixes for itself.
+    /// `Settings` scene injects, at the size its window opens with: 720 and
+    /// the title bar's 32, or the title bar covers the sidebar's first row.
     private func makeSettingsWindow(recording: RecordingController, dictation: DictationController, screen: ScreenRecordingController) -> NSWindow {
-        let root = SettingsView()
+        let root = SettingsView(height: 720)
             .environmentObject(recording)
             .environmentObject(dictation)
             .environmentObject(screen)
@@ -247,7 +252,7 @@ final class DemoDirector {
             .environmentObject(LiveCheckController.sharedInstance())
             // Never started in demo mode: every switch shows off, nothing is written or asked for.
             .environmentObject(AfterMeetingController.sharedInstance())
-        return present(root, size: CGSize(width: 780, height: 560), title: "Settings")
+        return present(root, size: CGSize(width: 780, height: 752), title: "Settings")
     }
 
     private func present<Root: View>(_ root: Root, size: CGSize, title: String) -> NSWindow {
@@ -407,7 +412,7 @@ final class DemoDirector {
                 let form = Form {
                     SettingsCoversSection(
                         coverEngine: .constant(engine), coverAutomatic: .constant(true),
-                        coverStyle: .constant(CoverSettings.randomStyleValue), coverModel: .constant(""))
+                        coverStyle: .constant(CoverSettings.randomStyleValue), coverModel: .constant(""), save: { _ in })
                 }
                 .formStyle(.grouped)
                 await still(form, CGSize(width: 580, height: 400), "Settings · Covers · \(engine)")
@@ -418,15 +423,19 @@ final class DemoDirector {
     /// One picture of a view, drawn into an image in a window that is never
     /// ordered in: it only gives the view a window's appearance and scale.
     /// `wait` is how long the view needs until it looks the way it stays. With
-    /// `grows` a page taller than `size` is drawn at its whole height.
-    private func still<Content: View>(
+    /// `grows` a page taller than `size` is drawn at its whole height. A
+    /// `keyWindow` draws as the window in use, and still never is.
+    func still<Content: View>(
         _ content: Content, _ size: CGSize, _ caption: String, _ appearance: NSAppearance.Name,
-        wait: Double = 0.7, grows: ((CGFloat) -> Content)? = nil
+        wait: Double = 0.7, keyWindow: Bool = false, grows: ((CGFloat) -> Content)? = nil
     ) async {
         var size = size
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
+        let window = (keyWindow ? DemoWindow.self : NSWindow.self).init(
+            contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The view goes before the next picture's state comes: Settings saves
+        // what changed when it goes.
+        defer { window.contentView = nil }
         window.appearance = NSAppearance(named: appearance)
         func show(_ content: Content) -> NSView {
             let host = NSHostingView(rootView: content
@@ -455,7 +464,7 @@ final class DemoDirector {
     }
 
     /// Hands one picture to the writer. One flat colour is a view that drew nothing.
-    private func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String) {
+    func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String) {
         guard let image = rep.cgImage else { return failures.append("\(caption): not drawn") }
         if Self.isFlat(rep) { failures.append("\(caption): an empty picture") }
         writer.add(image, pointSize: size, caption: caption, time: Double(pictures))
@@ -611,7 +620,6 @@ final class DemoDirector {
             await draw(SettingsView(), 780, 560, "Settings, Overview, no AI", wait: 1)
             await draw(OnboardingView(startingAt: .permissions), 560, 600, "welcome, permissions, no AI", wait: 1.4)
             recording.showInDemo(providerStatus: codex)
-            await draw(PromptTurnOnSheet { _, _ in }, 620, 330, "turn Your prompt on")
 
             for step in OnboardingView.Step.allCases {
                 await draw(OnboardingView(startingAt: step), 560, 600, "welcome, \(step)", wait: 1.4)
@@ -667,11 +675,11 @@ final class DemoDirector {
             writer.add(image, pointSize: window.frame.size, caption: name, time: Double(seen.count))
             return image
         }
-        func expect(_ text: String, in image: CGImage?, on name: String) {
+        func expect(_ text: String, in image: CGImage?, on name: String, isShown: Bool = true) {
             guard let image else { return }
             let lines = Self.recognizeLines(in: image).map(\.0)
-            guard !lines.contains(where: { $0.localizedCaseInsensitiveContains(text) }) else { return }
-            failures.append("\(name): no “\(text)” on screen (read: \(lines.prefix(16).joined(separator: " | ")))")
+            guard lines.contains(where: { $0.localizedCaseInsensitiveContains(text) }) != isShown else { return }
+            failures.append("\(name): \(isShown ? "no " : "")“\(text)” on screen (read: \(lines.prefix(16).joined(separator: " | ")))")
         }
 
         guard let meeting = recording.recentMeetings.first else {
@@ -691,23 +699,44 @@ final class DemoDirector {
         // Settings, page by page, through the page it remembers (`@AppStorage`).
         window?.orderOut(nil)
         window = makeSettingsWindow(recording: recording, dictation: dictation, screen: screen)
+        // Stands on AI and Keys below what the page shows at first.
+        let belowTheFold = "Add a key to see usage"
         for page in SettingsPage.allCases {
-            UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.storageKey)
+            // One of them as 0.10.0 remembered it.
+            UserDefaults.standard.set(page == .aiAndKeys ? "accounts" : page.rawValue, forKey: SettingsPage.storageKey)
             await hold(1.2)
             let name = "Settings · \(page.title)"
             let image = shot(name)
-            // The recorder's placeholder comes from KeyboardShortcuts' own
-            // bundle: without it the row shows the key, "record_shortcut" (#22).
-            // A fresh demo copy has no shortcut set, so the placeholder shows.
-            if page == .general { expect("Record Shortcut", in: image, on: name) }
-            // After a Meeting: its first switch, all off on a demo launch.
-            if page == .afterMeeting { expect("Write a note for each meeting", in: image, on: name) }
-            // Overview: its rows (design 2026-12-08 §6), nothing set up on a demo launch.
-            if page == .overview { expect("Cloud transcription", in: image, on: name) }
-            // AI Apps: the four apps' rows; a demo launch reads and writes no config.
-            if page == .aiApps { expect("Claude Desktop", in: image, on: name) }
+            expect(smokeWord(on: page), in: image, on: name)
+            if page == .aiAndKeys { expect(belowTheFold, in: image, on: name, isShown: false) }
         }
+        // A jump: another page, then down to the section it names. A demo
+        // launch reads and writes no AI app's settings.
+        SettingsRouting.shared.go(to: .aiAndKeys, anchor: .aiApps)
+        await hold(1.5)
+        let jump = "Settings · to the AI apps"
+        let landed = shot(jump)
+        expect("Claude Desktop", in: landed, on: jump)
+        expect(belowTheFold, in: landed, on: jump)
         return failures
+    }
+
+    /// Words that stand on the page itself, near its top, and neither in the
+    /// sidebar nor in the title bar.
+    private func smokeWord(on page: SettingsPage) -> String {
+        switch page {
+        case .overview: "Cloud transcription"
+        // The recorder's placeholder comes from KeyboardShortcuts' own
+        // bundle: without it the row shows the key, "record_shortcut" (#22).
+        // A fresh demo copy has no shortcut set, so the placeholder shows.
+        case .general: "Record Shortcut"
+        case .meetings: "Offer to record calls"
+        case .summaries: "Use personal context"
+        case .dictation: "fn and shift to dictate"
+        case .aiAndKeys: "ElevenLabs API key"
+        case .automations: "Write a note for each meeting"
+        case .permissions: "Accessibility"
+        }
     }
 
     /// The capture's pixels, hashed: two screens alike to the byte hash alike.

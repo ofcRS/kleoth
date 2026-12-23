@@ -253,12 +253,25 @@ final class DictationController: ObservableObject {
     /// Trust loss is handled by the monitor's own health timer (`stop()` → `.abort`),
     /// so this only has to mirror `isRunning` back into the published flag.
     func refreshTrust() {
+        // On a demo launch: what `showInDemo` set, and never a monitor.
+        guard !DemoMode.isOn else { return }
         let trusted = AccessibilityPermission.isTrusted
         if isTrusted != trusted { isTrusted = trusted }
         if trusted, isEnabled, !monitor.isRunning {
             installMonitorIfPossible()
         }
         if isMonitoring != monitor.isRunning { isMonitoring = monitor.isRunning }
+    }
+
+    /// What Settings shows in a demo picture. Nothing is written, no hotkey is installed.
+    func showInDemo(settings: KleothCore.Settings, isTrusted: Bool) {
+        guard DemoMode.isOn else { return }
+        isEnabled = settings.dictationEnabled
+        self.isTrusted = isTrusted
+        dictationModel = settings.dictationModel
+        polishAlways = settings.dictationPolishAlways
+        contextEnabled = settings.dictationContext
+        inputDeviceId = settings.inputDeviceId
     }
 
     /// Esc / pill ✕ / external. Drops whatever is live: an armed or listening
@@ -321,6 +334,8 @@ final class DictationController: ObservableObject {
     func setEnabled(_ on: Bool) {
         guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationEnabled) else { return }
         isEnabled = on
+        // A demo launch shows the switch: no hotkey, no permission prompt.
+        guard !DemoMode.isOn else { return }
         if on {
             ensureEventLoop()
             if !AccessibilityPermission.isTrusted {
@@ -1493,6 +1508,11 @@ final class DictationController: ObservableObject {
             // so the responder-chain selector is the only route — don't "fix" it.
             // This is the one place on the dictation path where stealing focus
             // is intended.
+            // Without a key, to the key's field; else the last page. While the
+            // settings can't be read there is no telling, and the window says so.
+            if Keychain.isAvailable, (AppConfig.credentials().elevenLabsKey ?? "").isEmpty {
+                SettingsRouting.shared.go(to: .aiAndKeys, anchor: .keys)
+            }
             NSApp.activate(ignoringOtherApps: true)
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             pill.dismiss()

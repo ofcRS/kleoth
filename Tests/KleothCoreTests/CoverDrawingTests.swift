@@ -496,7 +496,7 @@ private final class HangingSceneClient: ChatCompleting, @unchecked Sendable {
         #expect(message(CoverError.http(status: 401, body: ""), .localServer)
             == prefix + "The local server answered HTTP 401")
         #expect(message(CoverError.dataPolicy(model: "m"))
-            == prefix + "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Meetings")
+            == prefix + "OpenRouter's data policy on this account allows no endpoint for m — pick another image model in Settings → Summaries")
         #expect(message(CoverError.refused("x")) == prefix + "The image model refused this scene — try New Cover")
         #expect(message(CoverError.sceneUnreadable("x")) == prefix + "The scene came back unreadable")
         // The scene step's HTTP failure: the same error type whether the scene

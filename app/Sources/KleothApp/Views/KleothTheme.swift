@@ -46,6 +46,16 @@ enum KleothMetrics {
     static let hairline: CGFloat = 1
 }
 
+// MARK: - Fonts
+
+/// Settings' two sizes besides the system's 13 pt.
+enum KleothFont {
+    /// A section's title.
+    static let section = Font.system(size: 15, weight: .semibold)
+    /// The line under a row's title.
+    static let small = Font.system(size: 12)
+}
+
 // MARK: - Palette
 
 /// Semantic colors. Built on the *system accent* and a small curated set so the

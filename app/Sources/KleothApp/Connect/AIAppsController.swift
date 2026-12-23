@@ -3,7 +3,7 @@ import Foundation
 import KleothCore
 import os
 
-/// Settings → AI Apps (design 2026-12-08 §3): each AI app's state and its
+/// Settings → AI and Keys, the AI apps (design 2026-12-08 §3): each AI app's state and its
 /// Connect / Disconnect, through `AIAppConnector` (KleothCore). The server
 /// it writes is the tool inside THIS running app, so a moved or updated app
 /// shows "connected to an old path" until Connect is pressed again.
@@ -69,7 +69,8 @@ final class AIAppsController: ObservableObject {
     /// about a second).
     func refresh() {
         guard !DemoMode.isOn else {
-            states = Dictionary(uniqueKeysWithValues: AIApp.allCases.map { ($0, .notConnected) })
+            // Else what `showInDemo` set.
+            if states.isEmpty { states = Dictionary(uniqueKeysWithValues: AIApp.allCases.map { ($0, .notConnected) }) }
             return
         }
         guard let launch else { return }
@@ -86,6 +87,13 @@ final class AIAppsController: ObservableObject {
             self.states = states
             self.isRefreshing = false
         }
+    }
+
+    /// What Settings shows in a demo picture. No app's settings are read or written.
+    func showInDemo(states: [AIApp: AIAppConnection], notes: [AIApp: Note] = [:]) {
+        guard DemoMode.isOn else { return }
+        self.states = states
+        self.notes = notes
     }
 
     func connect(_ app: AIApp) {

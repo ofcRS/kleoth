@@ -25,11 +25,11 @@ are pasted as heard.
 | **OpenRouter** | an API key; any model on openrouter.ai | ✓ | ✓ |
 | **Apple on-device** | macOS 26 with Apple Intelligence on | — | ✓ |
 
-**Automatic** (the default, in Settings → Accounts → AI provider) picks, per job, the first one
+**Automatic** (the default, in Settings → AI and Keys → AI provider) picks, per job, the first one
 available in that order: local server → Claude Code → Codex → OpenRouter → Apple. Pick one yourself
 and Kleoth uses it; a pick that can't do a job (Codex for dictation, Apple for summaries) falls
 through the same order for that job only. The summary and clean-up models are chosen on the
-Meetings and Dictation pages of Settings, from the models the provider actually offers.
+Summaries and Dictation pages of Settings, from the models the provider actually offers.
 
 ### Claude Code and Codex: use the subscription you already pay for
 

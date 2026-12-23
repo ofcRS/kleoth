@@ -57,7 +57,7 @@ Every dictation is logged in `~/Kleoth/dictations/<yyyy-MM-dd>.json`: the raw an
 the app it went to, the language and the models used. The **Dictations** tab of the History window
 lets you browse and search it, and the pill menu can paste the last one again. The personal
 dictionary is a plain JSON array at `~/.config/kleoth/dictionary.json`, editable in Settings →
-Dictation. The first 100 terms are used.
+Summaries or Dictation, **Names and spellings**. The first 100 terms are used.
 
 ## What leaves your Mac
 
@@ -70,9 +70,10 @@ Dictation. The first 100 terms are used.
 ## Set up
 
 1. Install Kleoth ([latest release](https://github.com/ofcRS/kleoth/releases/latest)).
-2. Settings → Dictation → turn dictation on and grant **Accessibility**. Kleoth needs it to watch
+2. Settings → Dictation → turn dictation on and allow **Accessibility**. Kleoth needs it to watch
    for the fn+shift chord system-wide and to send the ⌘V that pastes.
-3. Settings → Accounts → add an ElevenLabs API key with the `speech_to_text` permission.
+3. Without an ElevenLabs API key it asks for one. The key needs the `speech_to_text` permission; it is
+   kept in Settings → AI and Keys.
 4. Optional: pick an AI provider for the clean-up (Automatic finds one for you).
 
 ## Honest limits

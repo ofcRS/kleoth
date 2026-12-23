@@ -92,6 +92,12 @@ final class SettingsAccess: ObservableObject {
         writeFailure = nil
     }
 
+    /// What Settings shows in a demo run. Nothing is read or written.
+    func showInDemo(_ availability: SettingsAvailability) {
+        guard DemoMode.isOn else { return }
+        self.availability = availability
+    }
+
     /// Runs `work` once the settings are read: now if they are, else right
     /// after the read that gets through (after every controller reloaded).
     /// Launch work that needs the user's settings — the meetings folder's

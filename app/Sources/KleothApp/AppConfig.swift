@@ -24,7 +24,8 @@ enum AppConfig {
         guard Keychain.isAvailable else {
             return base.withholdingStoredOptIns(outputDir: lastSeenOutputDir)
         }
-        return mergeSettingsFromKeychain(base)
+        let merged = mergeSettingsFromKeychain(base)
+        return DemoMode.isOn ? demoLimits(merged) : merged
     }
 
     /// config.json's settings; the defaults on a demo launch, which never opens the file.
@@ -228,20 +229,30 @@ enum AppConfig {
         // Chains `ModelCatalog.migrating` and the retired polish defaults
         // (`DictationDefaults.retiredPolishModels`).
         merged.dictationModel = DictationDefaults.migratingPolishModel(merged.dictationModel)
-        // Demo mode: every folder is the demo folder and nothing starts on its
-        // own. Covers stay Off, so no cover is ever drawn;
-        // `CoverController.showsCovers` still shows the pictures the folder holds.
-        if DemoMode.isOn {
-            merged.outputDir = DemoMode.outputDir
-            merged.dictationEnabled = false
-            merged.autoTranscribe = false
-            merged.coverSettings = CoverSettings()
-            merged.meetingDetection = false      // no controller runs on a demo launch anyway
-            merged.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
-            merged.personalContext = false           // no summary runs on a demo launch either
-            merged.afterMeeting = AfterMeetingSettings()   // no action runs or asks for access
-        }
         return merged
+    }
+
+    /// Demo mode: every folder is the demo folder and nothing starts on its
+    /// own. Covers stay Off, so no cover is ever drawn;
+    /// `CoverController.showsCovers` still shows the pictures the folder holds.
+    private static func demoLimits(_ settings: KleothCore.Settings) -> KleothCore.Settings {
+        var limited = settings
+        limited.outputDir = DemoMode.outputDir
+        limited.dictationEnabled = false
+        limited.autoTranscribe = false
+        limited.coverSettings = CoverSettings()
+        limited.meetingDetection = false      // no controller runs on a demo launch anyway
+        limited.liveCheck = LiveCheckSettings()   // nothing leaves a demo launch
+        limited.personalContext = false           // no summary runs on a demo launch either
+        limited.afterMeeting = AfterMeetingSettings()   // no action runs or asks for access
+        return limited
+    }
+
+    /// What a normal launch would make of the values stored now, for the
+    /// `settings` script's check of them. Nothing that runs gets these.
+    static var demoStored: (settings: KleothCore.Settings, credentials: Credentials)? {
+        guard DemoMode.isOn else { return nil }
+        return (mergeSettingsFromKeychain(fileSettings()), mergeCredentialsFromKeychain(Credentials()))
     }
 
     // MARK: - Personal context
@@ -381,16 +392,23 @@ enum AppConfig {
             localTransport: CoverEngineFactory.localTransport)
     }
 
-    /// One status line per engine for Settings → Meetings → Covers (§3.1).
+    /// What `coverStatus` looks at in a demo picture; nil: nothing is known.
+    @MainActor static var demoCoverFacts: (snapshot: ProviderSnapshot, settings: Settings)?
+
+    /// Each engine's state for Settings → Summaries → Covers (§3.1).
     /// Read from the shared detector's snapshot, so it runs no probes of its
     /// own while the cache is warm. OpenRouter and Codex show their provider
     /// rows as they are; the local server's row names the image model instead
     /// of the server's model count.
     static func coverStatus() async -> [CoverEngine: ProviderAvailability] {
-        // A demo launch probes nothing; Settings is never filmed.
-        if DemoMode.isOn { return [:] }
+        // A demo launch probes nothing.
+        if DemoMode.isOn { return await demoCoverFacts.map { coverStatus($0.snapshot, settings: $0.settings) } ?? [:] }
         let settings = settings()
         let snapshot = await detector.snapshot(settings: settings.effectiveProviderSettings, openRouterKey: credentials().openRouterKey)
+        return coverStatus(snapshot, settings: settings)
+    }
+
+    private static func coverStatus(_ snapshot: ProviderSnapshot, settings: Settings) -> [CoverEngine: ProviderAvailability] {
         var status: [CoverEngine: ProviderAvailability] = [:]
         status[.openRouter] = snapshot[.openRouter] ?? .unavailable(reason: "No API key")    // "API key set" / "No API key"
         status[.codex] = snapshot[.codex] ?? .unavailable(reason: "Not installed")           // "Codex 0.153.4 · signed in" / "Not installed" / "Not signed in"

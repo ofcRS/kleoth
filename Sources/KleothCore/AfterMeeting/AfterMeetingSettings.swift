@@ -260,6 +260,14 @@ public struct AfterMeetingSettings: Sendable, Equatable {
         AfterMeetingCommand.executableURL(path: commandPath)
     }
 
+    /// Where the webhook sends, as Settings shows it: the host, and its port.
+    /// Never the user, path or query, which can hold a token.
+    public var webhookHost: String? {
+        guard let url = URL(string: webhookURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url.port.map { "\(host):\($0)" } ?? host
+    }
+
     /// The notes folder, `~` expanded; nil when none is set or it is not a
     /// full path.
     public var notesFolderURL: URL? {
@@ -272,7 +280,7 @@ public struct AfterMeetingSettings: Sendable, Equatable {
     /// path); nil when it can be tried.
     public var notesFolderProblem: String? {
         let typed = notesFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !typed.isEmpty else { return "No notes folder is set: choose one in Settings → After a Meeting." }
+        guard !typed.isEmpty else { return "No notes folder is set: choose one in Settings → Automations." }
         guard notesFolderURL != nil else { return "The notes folder must be a full path (\(typed))." }
         return nil
     }

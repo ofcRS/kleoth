@@ -736,11 +736,7 @@ public final class RecordingController: ObservableObject {
     /// store, no prompt) — at launch, when the popover opens and after a
     /// request. Access can change in System Settings while Kleoth runs.
     public func refreshCalendarStatus() {
-        guard !DemoMode.isOn else {
-            calendarAuthorized = false
-            calendarAccessUndetermined = false
-            return
-        }
+        guard !DemoMode.isOn else { return }    // no access, or what `showInDemo` set
         let status = EKEventStore.authorizationStatus(for: .event)
         if calendarAuthorized != (status == .fullAccess) { calendarAuthorized = (status == .fullAccess) }
         if calendarAccessUndetermined != (status == .notDetermined) { calendarAccessUndetermined = (status == .notDetermined) }
@@ -749,7 +745,10 @@ public final class RecordingController: ObservableObject {
 
     /// Calendar access was asked for and refused (or is restricted): Settings
     /// offers System Settings instead of a request that can no longer prompt.
-    public var calendarAccessRefused: Bool { !DemoMode.isOn && !calendarAuthorized && !calendarAccessUndetermined }
+    public var calendarAccessRefused: Bool {
+        DemoMode.isOn ? demoCalendarRefused : !calendarAuthorized && !calendarAccessUndetermined
+    }
+    private var demoCalendarRefused = false
 
     /// Reloads `upcomingEvents` off the main actor (the rest of today, read
     /// from the app's one store on its queue). Empty without access.
@@ -1056,7 +1055,8 @@ public final class RecordingController: ObservableObject {
     /// state in the onboarding UI without triggering a prompt. `nonisolated` so a
     /// view can read it synchronously off the main actor.
     nonisolated public static func microphoneStatus() -> AVAuthorizationStatus {
-        AVCaptureDevice.authorizationStatus(for: .audio)
+        if let demoMicrophoneStatus { return demoMicrophoneStatus }
+        return AVCaptureDevice.authorizationStatus(for: .audio)
     }
 
     /// Triggers the one-time System Audio Recording permission prompt by creating
@@ -1123,11 +1123,10 @@ public final class RecordingController: ObservableObject {
         providerSettingsChanged()
     }
 
-    /// Persists the local OpenAI-compatible server's API root (empty or
-    /// unparseable falls back to `ProviderSettings.defaultLocalServerURL`).
+    /// Persists the local OpenAI-compatible server's API root (empty is
+    /// the default; one that can't be used changes nothing, and Settings says so).
     public func updateLocalServerURL(_ raw: String) {
-        let url = ProviderSettings.normalizeServerURL(raw) ?? ProviderSettings.defaultLocalServerURL
-        guard Keychain.set(url.absoluteString, Keychain.Account.localServerURL) else { return }
+        guard let url = ProviderSettings.typedServerURL(raw), Keychain.set(url.absoluteString, Keychain.Account.localServerURL) else { return }
         settings.providerSettings.localServerURL = url
         providerSettingsChanged()
     }
@@ -1145,7 +1144,7 @@ public final class RecordingController: ObservableObject {
     /// copy held in memory: one model changes, every other stays as stored.
     /// With nothing stored, the base is config.json's map, as before.
     public func updateProviderModel(_ model: String, for task: AIProvider.Task, on provider: AIProvider) {
-        let nothingStored = KleothCore.Settings.load().providerSettings.models
+        let nothingStored = AppConfig.fileSettings().providerSettings.models
         guard let merged = Keychain.update(Keychain.Account.aiModels, { stored in
             ProviderSettings.modelsJSON(stored: stored, nothingStored: nothingStored,
                                         settingModel: model, for: task, on: provider)
@@ -1164,6 +1163,7 @@ public final class RecordingController: ObservableObject {
     /// its result is dropped before it can be shown — `ProviderDetector`
     /// likewise refuses to cache a snapshot taken under cancellation.
     private func providerSettingsChanged() {
+        guard !DemoMode.isOn else { return }    // `refreshProviderStatus`'s rule
         providerRefreshTask?.cancel()
         providerRefreshTask = Task {
             await AppConfig.detector.refresh()
@@ -1240,7 +1240,7 @@ public final class RecordingController: ObservableObject {
     /// Persists the image model for `engine` (empty = the engine's default),
     /// merged into the map the item holds now (`updateProviderModel`'s rule).
     public func updateCoverModel(_ model: String, for engine: CoverEngine) {
-        let nothingStored = KleothCore.Settings.load().coverSettings.models
+        let nothingStored = AppConfig.fileSettings().coverSettings.models
         // "{}" when empty: a non-empty write keeps the key.
         guard let merged = Keychain.update(Keychain.Account.coverModels, { stored in
             CoverSettings.modelsJSON(stored: stored, nothingStored: nothingStored,
@@ -2129,6 +2129,26 @@ public final class RecordingController: ObservableObject {
         case .transcribeOnDevice where meeting.isProcessed: await transcribeOnDevice(meeting, receiver: receiver)
         case .transcribeOnDevice: await transcribeSaved(meeting, receiver: receiver)
         }
+    }
+
+    /// Set only by `showInDemo`, on the main actor, before the pictures that show it.
+    nonisolated(unsafe) private static var demoMicrophoneStatus: AVAuthorizationStatus?
+
+    /// What Settings shows in a demo picture. `calendar`: allowed, refused or
+    /// (nil) never asked. Nothing is written, and nothing gets the invented
+    /// keys: what runs asks `AppConfig`, which has none on a demo launch.
+    func showInDemo(
+        settings: KleothCore.Settings?, credentials: Credentials?, providerStatus: ProviderStatus?,
+        calendar: Bool? = nil, microphone: AVAuthorizationStatus? = nil
+    ) {
+        guard DemoMode.isOn else { return }
+        if let settings { self.settings = settings }
+        if let credentials { self.credentials = credentials }
+        calendarAuthorized = calendar == true
+        demoCalendarRefused = calendar == false
+        Self.demoMicrophoneStatus = microphone
+        self.providerStatus = providerStatus
+        objectWillChange.send()
     }
 
     /// The states of a demo film's meetings (`work` and `messages` by standardized path).

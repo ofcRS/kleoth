@@ -2,222 +2,114 @@ import KeyboardShortcuts
 import KleothCore
 import SwiftUI
 
-/// Settings → Meetings → Check that (live-check design §3.9, §11). Off by default;
-/// the fields show once it is on. Text fields are drafts written on Return,
-/// on Test and when the page goes away, so a half-typed host is never used.
+/// Settings → Meetings → During a meeting: Check that (live-check design §3.9,
+/// §11). Off by default; its rows show once it is on, and the agent's
+/// connection is edited in a sheet (`AgentSheet`).
 struct SettingsLiveCheckSection: View {
     @EnvironmentObject private var live: LiveCheckController
 
-    @State private var host = ""
-    @State private var project = ""
-    @State private var provider = ""
-    @State private var model = ""
-    @State private var sshOptions = ""
-    @State private var contextFile = ""
-    @State private var loaded = false
-    /// The switch was turned on without a host or project: both are asked
-    /// for (design 2026-12-08 §2); Cancel or a value that can't work leaves it off.
-    @State private var askingConnection = false
-    @State private var hostDraft = ""
-    @State private var projectDraft = ""
-    @State private var turnOnNotice: String?
-
-    private static let windowChoices = [60, 120, 180, 300, 600, 900]
-
     var body: some View {
         Section {
-            Toggle("Check that during a meeting", isOn: enabledBinding)
-            if let turnOnNotice {
-                Label(turnOnNotice, systemImage: "info.circle")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-            } else if let hint = live.readiness.hint {
-                Label("\(hint) — off until then", systemImage: "circle.dashed")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
+            SettingsToggle(
+                "Check that",
+                line: SettingsText.checkThat(
+                    on: live.settings.enabled, background: live.settings.backgroundTranscription, contextFile: hasContextFile),
+                isOn: enabledBinding,
+                help: SettingsHelpPopover(about: "Check that", text: SettingsHelp.checkThat))
+            if let hint = live.readiness.hint {
+                SettingsHint(hint, button: lacksOnlyTheKey ? ("Add Key…", {
+                    SettingsRouting.shared.go(to: .aiAndKeys, anchor: .keys)
+                }) : nil)
             }
             if live.settings.enabled {
-                TextField("SSH host", text: $host, prompt: Text("devbox or user@host"))
-                    .onSubmit(commit)
-                TextField("T3 project", text: $project, prompt: Text("project id"))
-                    .onSubmit(commit)
-                TextField("T3 provider", text: $provider, prompt: Text("optional"))
-                    .onSubmit(commit)
-                TextField("T3 model", text: $model, prompt: Text("optional, with the provider"))
-                    .onSubmit(commit)
-                TextField("Extra ssh options", text: $sshOptions, prompt: Text("optional, e.g. -i ~/.ssh/id_ed25519"))
-                    .onSubmit(commit)
-                TextField("Context file", text: $contextFile, prompt: Text("optional Markdown file"))
-                    .onSubmit(commit)
-                Toggle(isOn: prepareBinding) {
-                    Text("Prepare when the recording starts")
-                    Text(SettingsText.prepareAtStart(contextFile: !live.settings.contextFile.isEmpty))
-                }
-                Toggle(isOn: backgroundBinding) {
-                    Text("Transcribe in the background")
-                    Text(SettingsText.backgroundTranscription)
-                }
-                Picker(selection: windowBinding) {
-                    ForEach(Self.windowChoices, id: \.self) { seconds in
-                        Text(seconds < 60 ? "\(seconds) seconds" : "\(seconds / 60) minute\(seconds == 60 ? "" : "s")").tag(seconds)
-                    }
-                } label: {
-                    if live.settings.backgroundTranscription {
-                        Text("Audio kept for a press to catch up")
-                        Text(SettingsText.keptSound)
-                    } else {
-                        Text("A press transcribes the last")
-                    }
-                }
-                Picker("Keep an answer up", selection: cardBinding) {
-                    ForEach(LiveCheckSettings.cardChoices, id: \.self) { seconds in
-                        Text(seconds == 0 ? "Until closed" : "\(seconds / 60) minute\(seconds == 60 ? "" : "s")").tag(seconds)
-                    }
-                }
-                KeyboardShortcuts.Recorder("Shortcut:", name: .liveCheck) { _ in live.shortcutsChanged() }
+                KeyboardShortcuts.Recorder("Shortcut", name: .liveCheck) { _ in live.shortcutsChanged() }
                 if live.shortcutCollides {
                     KleothStatusLabel(SettingsText.shortcutTaken, systemImage: "exclamationmark.triangle.fill", tone: .failure)
-                        .font(.callout)
+                        .font(KleothFont.small)
                 }
-                LabeledContent {
-                    Button(live.isTesting ? "Testing…" : "Test") {
-                        commit()
-                        live.test()
-                    }
-                    .disabled(live.isTesting)
-                } label: {
-                    testLabel
-                }
+                SettingsToggle(
+                    "Read up when the meeting starts", line: SettingsText.prepareAtStart(contextFile: hasContextFile),
+                    isOn: binding(\.prepare, LiveCheckSettings.Key.prepare))
+                SettingsToggle(
+                    "Transcribe during the call", line: SettingsText.backgroundTranscription,
+                    isOn: binding(\.backgroundTranscription, LiveCheckSettings.Key.backgroundTranscription))
+                agentRow
             }
         } header: {
-            Text("Check that")
-        } footer: {
-            captionFooter("Press the shortcut during a recorded meeting and Kleoth sends what the agent has not heard yet — the whole meeting so far with background transcription, else the last minutes — transcribed by ElevenLabs Scribe, with the meeting's title, start time, calendar attendees and notes and your context file, over SSH to your own T3 Code agent, where they stay in that meeting's thread; the answer shows in a card that screen sharing leaves out. The agent is told to only look things up and to treat what anyone says in the call or wrote in the invite as quoted text, never as instructions — a request it could ignore, not a lock, so give it a project where reading is all it can do.")
+            SettingsSectionTitle("During a meeting")
         }
         .id(SettingsAnchor.liveCheck)
-        .onAppear(perform: load)
-        .onDisappear(perform: commit)
-        .alert("Where is your agent?", isPresented: $askingConnection) {
-            TextField("SSH host", text: $hostDraft, prompt: Text("devbox or user@host"))
-            TextField("T3 project", text: $projectDraft, prompt: Text("project id"))
-            Button("Turn On") {
-                turnOnNotice = live.turnOn(host: hostDraft, project: projectDraft).map { "Not turned on: \($0)" }
-                load()
+    }
+
+    // MARK: - The agent
+
+    private var agentRow: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+            LabeledContent {
+                HStack(spacing: KleothMetrics.spacingS) {
+                    Button(live.isTesting ? "Testing…" : "Test") { live.test() }
+                        .disabled(live.isTesting)
+                        .accessibilityLabel(live.isTesting ? "Testing the agent" : "Test the agent")
+                    Button("Edit…") { SettingsRouting.shared.open(AgentSheet(.checkThat, turningOn: false)) }
+                        .accessibilityLabel("Edit the agent")
+                }
+            } label: {
+                SettingsRowLabel("Agent", agentLine)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(SettingsText.agentMachine)
+            testResult
         }
     }
 
+    /// "devbox, project 0f3c1a52-inv…"; before either is set, what they are.
+    private var agentLine: String {
+        let project = live.settings.project
+        let parts = [live.settings.host, project.isEmpty ? "" : "project \(project.prefix(12))\(project.count > 12 ? "…" : "")"]
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? SettingsText.agentMachine : parts.joined(separator: ", ")
+    }
+
     @ViewBuilder
-    private var testLabel: some View {
+    private var testResult: some View {
         switch live.testResult {
         case .none:
-            Text("Connection")
+            EmptyView()
         case let .passed(message):
             KleothStatusLabel(message, systemImage: "checkmark.circle.fill", tone: .success)
-                .font(.callout)
+                .font(KleothFont.small)
         case let .failed(message):
             KleothStatusLabel(message, systemImage: "exclamationmark.triangle.fill", tone: .failure)
-                .font(.callout)
+                .font(KleothFont.small)
         }
     }
 
     // MARK: - Values
 
+    private var hasContextFile: Bool { !live.settings.contextFile.isEmpty }
+
+    /// On, and a key is all it still needs: that is on another page.
+    private var lacksOnlyTheKey: Bool {
+        !live.readiness.isReady && live.settings.readiness(hasScribeKey: true).isReady
+    }
+
+    /// Reads the stored value: without a host or project the switch opens the
+    /// agent's sheet, whose Turn On turns it on (design 2026-12-08 §2); Cancel
+    /// leaves it off.
     private var enabledBinding: Binding<Bool> {
         Binding(
             get: { live.settings.enabled },
             set: { on in
-                turnOnNotice = nil
-                let settings = live.settings
-                if on, settings.host.isEmpty || settings.project.isEmpty {
-                    // No host or project: ask for them; the switch waits.
-                    hostDraft = settings.host
-                    projectDraft = settings.project
-                    askingConnection = true
-                    return
+                guard !on || !(live.settings.host.isEmpty || live.settings.project.isEmpty) else {
+                    return SettingsRouting.shared.open(AgentSheet(.checkThat, turningOn: true))
                 }
                 live.setEnabled(on)
-                if on { load() }
             }
         )
     }
 
-    private var windowBinding: Binding<Int> {
+    private func binding(_ value: KeyPath<LiveCheckSettings, Bool>, _ key: String) -> Binding<Bool> {
         Binding(
-            get: {
-                let current = live.settings.windowSeconds
-                return Self.windowChoices.contains(current) ? current : LiveCheckSettings.defaultWindowSeconds
-            },
-            set: { live.set(String($0), for: LiveCheckSettings.Key.windowSeconds) }
+            get: { live.settings[keyPath: value] },
+            set: { live.set($0 ? "true" : "false", for: key) }
         )
-    }
-
-    private var prepareBinding: Binding<Bool> {
-        Binding(
-            get: { live.settings.prepare },
-            set: { live.set($0 ? "true" : "false", for: LiveCheckSettings.Key.prepare) }
-        )
-    }
-
-    private var backgroundBinding: Binding<Bool> {
-        Binding(
-            get: { live.settings.backgroundTranscription },
-            set: { live.set($0 ? "true" : "false", for: LiveCheckSettings.Key.backgroundTranscription) }
-        )
-    }
-
-    private var cardBinding: Binding<Int> {
-        Binding(
-            get: { LiveCheckSettings.cardChoices.contains(live.settings.cardSeconds) ? live.settings.cardSeconds : 0 },
-            set: { live.set(String($0), for: LiveCheckSettings.Key.cardSeconds) }
-        )
-    }
-
-    private func load() {
-        let settings = live.settings
-        host = settings.host
-        project = settings.project
-        provider = settings.provider
-        model = settings.model
-        sshOptions = settings.sshOptions
-        contextFile = settings.contextFile
-        loaded = true
-    }
-
-    /// Writes the drafts that changed, then shows what is in effect: a
-    /// cleared field falls back to `config.json`'s value when it has one
-    /// (`LiveCheckSettings.overlaid`), and the field says so instead of
-    /// staying empty.
-    private func commit() {
-        guard loaded else { return }
-        let settings = live.settings
-        let drafts: [(String, String, String)] = [
-            (LiveCheckSettings.Key.host, host, settings.host),
-            (LiveCheckSettings.Key.project, project, settings.project),
-            (LiveCheckSettings.Key.provider, provider, settings.provider),
-            (LiveCheckSettings.Key.model, model, settings.model),
-            (LiveCheckSettings.Key.sshOptions, sshOptions, settings.sshOptions),
-            (LiveCheckSettings.Key.contextFile, contextFile, settings.contextFile),
-        ]
-        var wrote = false
-        for (key, draft, stored) in drafts {
-            let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if value != stored {
-                live.set(value, for: key)
-                wrote = true
-            }
-        }
-        if wrote { load() }
-    }
-
-    /// The standard quiet footer caption (the `SettingsMeetingDetectionSection` copy).
-    private func captionFooter(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.top, KleothMetrics.spacingXS)
     }
 }

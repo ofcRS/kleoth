@@ -29,8 +29,9 @@ public struct ProviderStatus: Sendable, Equatable {
             if let from = selection.fellThroughFrom { text += " (\(from.displayName) cannot \(verb))" }
             return text
         case let .failure(error):
-            // Shown in Accounts, so without the way to it.
-            return "\(task): \(error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription)"
+            // Shown in AI and Keys, so without the way to it, and as plain text: no backticks.
+            let what = error == .noProvider ? SettingsText.noAISetUp : error.localizedDescription
+            return "\(task): \(what.replacingOccurrences(of: "`", with: ""))"
         }
     }
 }
@@ -41,7 +42,7 @@ public enum AIModelRow: Sendable, Equatable {
     /// The AIs are still looked up.
     case checking
     case model(AIProvider)
-    /// The AI and its state, as Accounts shows it ("Not signed in").
+    /// The AI and its state, as AI and Keys shows it ("Not signed in").
     case notUsable(AIProvider, String)
     case notSetUp
 

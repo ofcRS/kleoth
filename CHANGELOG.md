@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Permissions shows what macOS allows, and General has your name.
+- The Overview in Settings also shows covers, dictation and macOS permissions.
+
+### Changed
+
+- Settings has eight pages, and the window can be made higher (macOS 15 and later).
+- Summary model, personal context and covers are on Summaries, after-meeting actions on Automations, keys, AI apps and usage on AI and Keys, and the microphone on General.
+- Settings: details of how something works are behind How this works.
+- Agent, webhook, command, prompt, and names and spellings (the personal dictionary) are edited in their own small window.
+- The meetings folder is chosen, not typed.
+- Turning on dictation without an ElevenLabs key asks for it.
+- A pasted key is saved when you leave the field.
+
+### Removed
+
+- Settings' buttons that opened History or the recordings folder. The menu and History have them.
+
+### Fixed
+
+- The agent's connection can be changed when Check that is off.
+- A model typed for one AI could be saved for another.
+- A server address that can't be used replaced the stored one with the default.
+
 ## [0.10.0] — 2026-12-23
 
 ### Added

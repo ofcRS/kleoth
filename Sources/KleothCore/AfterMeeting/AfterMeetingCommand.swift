@@ -70,7 +70,7 @@ public enum AfterMeetingCommand {
     /// Why the command at `path` (as typed) cannot be run; nil when it can.
     public static func problem(path: String) -> String? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "No command is set: choose one in Settings → After a Meeting." }
+        guard !trimmed.isEmpty else { return "No command is set: choose one in Settings → Automations." }
         guard let url = executableURL(path: trimmed) else { return "The command must be a full path (\(trimmed))." }
         return problem(with: url)
     }
@@ -78,7 +78,7 @@ public enum AfterMeetingCommand {
     /// Why `url` cannot be run, in the words the page shows; nil when it is an
     /// absolute path to an executable regular file (a link to one is fine).
     public static func problem(with url: URL?) -> String? {
-        guard let url else { return "No command is set: choose one in Settings → After a Meeting." }
+        guard let url else { return "No command is set: choose one in Settings → Automations." }
         let path = url.path
         guard path.hasPrefix("/") else { return "The command must be a full path (\(path))." }
         var isDirectory: ObjCBool = false

@@ -198,6 +198,11 @@ public enum Keychain {
         store.update(account, transform)
     }
 
+    /// The item as a demo launch last wrote it, never the real one: the
+    /// `settings` script checks with it that looking at Settings writes
+    /// nothing. Written on the write queue; read it after `flushWrites()`.
+    nonisolated(unsafe) static var demoItem: Data?
+
     /// Waits (at most `timeout`) for the writes already made to reach the
     /// item: the quit, so a change made just before it is not lost. Behind
     /// the queued writes it writes once more if the item is still behind
@@ -277,14 +282,20 @@ private struct SecItemSettingsKeychain: SettingsKeychain {
     }
 
     func add(account: String, data: Data) -> Int32 {
-        if demo { return errSecSuccess }
+        if demo {
+            Keychain.demoItem = data
+            return errSecSuccess
+        }
         var query = query(account)
         query[kSecValueData as String] = data
         return SecItemAdd(query as CFDictionary, nil)
     }
 
     func update(account: String, data: Data) -> Int32 {
-        if demo { return errSecSuccess }
+        if demo {
+            Keychain.demoItem = data
+            return errSecSuccess
+        }
         return SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
     }
 

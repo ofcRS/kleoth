@@ -123,7 +123,7 @@ folders, and so do the Raycast extension and the `kleoth://` URL scheme.
   one, by email address). On Automatic
   that is the first one found (local server, Claude Code, Codex, OpenRouter). With no local server
   running and the Claude Code or Codex CLI signed in, that means Anthropic's or OpenAI's servers,
-  under your account. To keep transcripts on the Mac, pick a local server in Settings → Accounts.
+  under your account. To keep transcripts on the Mac, pick a local server in Settings → AI and Keys.
 - **Covers**, if you turn them on: your AI provider writes a scene from the summary, with your
   comments on earlier covers, and only that scene goes to the image engine you pick: to OpenAI
   through Codex, or to OpenRouter. It can name the meeting's products, projects, companies and

@@ -2,12 +2,10 @@ import SwiftUI
 import KleothCore
 import KleothPillUI
 
-/// Settings → Meetings, under Calendar: call detection (meetings-in-the-pill
-/// design §3.2.7). Off by default — the toggle is the only way to turn the
-/// offers on. Under it, the reason the watcher can't start when the
-/// controller reports one, then one row per "Never for …" answer with Remove
-/// (hidden when there are none), and a footer that says what is watched, what
-/// is read, and that nothing new is asked for.
+/// Settings → Meetings → Starting a meeting: call detection (meetings-in-the-pill
+/// design §3.2.7), off by default, and the calendar that names meetings. Under
+/// the switch the reason the watcher can't start, when the controller reports
+/// one, then one row per "Never for …" answer with Remove.
 ///
 /// Reads `MeetingDetectionController` through `@EnvironmentObject` (injected
 /// into the Settings scene only), so every change — a "Never for …" clicked on
@@ -17,34 +15,32 @@ struct SettingsMeetingDetectionSection: View {
 
     var body: some View {
         Section {
-            Toggle("Offer to record calls", isOn: enabledBinding)
+            SettingsToggle(
+                "Offer to record calls", line: SettingsText.offerCalls, isOn: enabledBinding,
+                help: SettingsHelpPopover(about: "Offer to record calls", text: SettingsHelp.calls))
 
             // Only while something wants the watcher (this toggle, or a
             // meeting recording) and Core Audio refused it; cleared otherwise.
             if let reason = detection.unavailableReason {
                 Text(reason)
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(.secondary)
             }
 
             ForEach(neverRows) { row in
                 LabeledContent {
                     Button("Remove") { detection.unignore(key: row.key) }
+                        .accessibilityLabel("Remove: \(row.label)")
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.label)
-                        if let note = row.note {
-                            Text(note)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    SettingsRowLabel(row.label, row.note)
                 }
             }
+
+            SettingsPermissionRow(
+                .calendar, title: "Name meetings from your calendar",
+                help: SettingsHelpPopover(about: "Name meetings from your calendar", text: SettingsHelp.calendar))
         } header: {
-            Text("Call detection")
-        } footer: {
-            captionFooter("Kleoth notices which apps are using the microphone — no audio is read. When Zoom, Teams, Slack, FaceTime, Google Meet or another app starts using it, the pill asks whether to record, and when the call app lets go of it, the pill suggests stopping. Nothing is recorded until you click Record, and Kleoth never stops a recording on its own. With Screen Recording or Accessibility already allowed, it reads the call window's title to tell a meeting tab from other sites (a title that names no meeting is never saved); with calendar naming on, an offer for a call names the event. No new permission is asked for. Whether this is on or off, each meeting you record notes which app it happened in.")
+            SettingsSectionTitle("Starting a meeting")
         }
     }
 
@@ -87,17 +83,5 @@ struct SettingsMeetingDetectionSection: View {
             )
         }
         .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-    }
-
-    // MARK: - Section helpers
-
-    /// The standard quiet footer caption used under each Settings section.
-    /// Duplicated from `SettingsView` on purpose — that one is `private` to
-    /// its own type (the `SettingsScreenRecordingSection` idiom).
-    private func captionFooter(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.top, KleothMetrics.spacingXS)
     }
 }
