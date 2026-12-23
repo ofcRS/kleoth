@@ -7,6 +7,134 @@ import SwiftUI
 /// every page in five states, then the window's own states, light then dark.
 /// Names, hosts and keys are invented.
 extension DemoDirector {
+    /// What only a real sheet can show, on a window out of sight: a request for
+    /// a page waits while it is open, whichever way it ends, Kleoth can quit, and
+    /// its buttons write what they should. The sheets get what the Settings
+    /// window has, from the view that opens them.
+    private func checkSheets(_ recording: RecordingController, _ dictation: DictationController) async {
+        let routing = SettingsRouting.shared
+        let flags = SheetFlags()
+        func failed(_ message: String) {
+            Self.report("settings failed: \(message)")
+            exit(1)
+        }
+        func wait(for met: () -> Bool) async -> Bool {
+            for _ in 0..<40 where !met() { try? await Task.sleep(for: .milliseconds(100)) }
+            return met()
+        }
+        /// A window with `sheet` open.
+        func open(_ sheet: some View, _ name: String, holdsPage: Bool = true) async -> NSWindow {
+            let window = NSWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 780, height: 560), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            flags.page = true
+            window.contentView = NSHostingView(rootView: SheetHost(flags: flags, sheet: AnyView(sheet))
+                .environmentObject(recording).environmentObject(dictation).environmentObject(LiveCheckController.sharedInstance())
+                .environmentObject(AfterMeetingController.sharedInstance()))
+            window.orderBack(nil)
+            flags.sheet = true
+            if await !wait(for: { window.attachedSheet != nil && routing.sheetIsOpen == holdsPage }) {
+                failed("the \(name) sheet did not open, or a page request does not wait for it")
+            }
+            window.attachedSheet?.alphaValue = 0
+            // macOS 26 crashes when the page goes away while its sheet is still opening.
+            try? await Task.sleep(for: .milliseconds(700))
+            return window
+        }
+        func close(_ window: NSWindow) {
+            flags.sheet = false
+            window.close()
+            window.contentView = nil
+        }
+
+        func press(_ key: String, in window: NSWindow) {
+            guard let sheet = window.attachedSheet, let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: sheet.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == "\r" ? 36 : 53) else { return }
+            _ = sheet.performKeyEquivalent(with: event)
+        }
+
+        let sheets: [(String, AnyView)] = [
+            ("agent", AnyView(AgentSheet(.checkThat, turningOn: true))), ("agent of the automation", AnyView(AgentSheet(.automation, turningOn: true))),
+            ("webhook", AnyView(WebhookSheet(turningOn: true))), ("command", AnyView(CommandSheet(turningOn: true))),
+            ("prompt", AnyView(PromptSheet(turningOn: true))), ("key", AnyView(ElevenLabsKeySheet(turnOn: { _ in }))),
+        ]
+        for (name, sheet) in sheets {
+            for end in ["closed", "window closed", "page gone"] {
+                let window = await open(sheet, name)
+                routing.go(to: .general)
+                let request = routing.request
+                if routing.pending != nil { failed("\(name): a request was followed while the sheet was open") }
+                if window.attachedSheet?.preventsApplicationTerminationWhenModal != false { failed("\(name): the sheet keeps Kleoth from quitting") }
+                switch end {
+                case "closed": flags.sheet = false
+                case "window closed": window.close()
+                default: flags.page = false
+                }
+                if await !wait(for: { routing.pending == request && window.attachedSheet == nil }) {
+                    failed("\(name), \(end): the request still waits")
+                }
+                if let request { routing.markHandled(request) }
+                close(window)
+            }
+        }
+
+        // The buttons: Esc is Cancel, Return is Save or Turn On.
+        let stored = WebhookDraft(AfterMeetingSettings(webhookURL: "https://hooks.example.test/a", webhookSecret: "invented"))
+        let new = "https://hooks.example.test/b"
+        let change = [SettingsChange(key: AfterMeetingSettings.Key.webhookURL, value: new)]
+        let cases: [(name: String, turningOn: Bool, url: String?, key: String, writes: [SettingsChange]?, closes: Bool)] = [
+            ("Cancel after typing", false, new, "\u{1b}", nil, true),
+            ("Cancel instead of Turn On", true, new, "\u{1b}", nil, true),
+            ("Save", false, new, "\r", change, true),
+            ("Save without a change", false, nil, "\r", nil, true),
+            ("Turn On with what is stored", true, nil, "\r", [], true),
+            ("Turn On after typing", true, new, "\r", change, true),
+            ("Turn On with a problem", true, "http://hooks.example.test/b", "\r", nil, false),
+        ]
+        for test in cases {
+            var state = SettingsSheetState(stored, turningOn: test.turningOn)
+            if let url = test.url { state.draft.url = url }
+            var written: [SettingsChange]?
+            let window = await open(WebhookForm(state: state) { written = $0 }, test.name)
+            press(test.key, in: window)
+            let closed = await wait(for: { window.attachedSheet == nil })
+            if closed != test.closes { failed("\(test.name): the sheet \(closed ? "closed" : "stays open")") }
+            if written != test.writes { failed("\(test.name): it did not write what it should") }
+            close(window)
+        }
+        for (key, expected) in [("\u{1b}", nil), ("\r", "invented")] as [(String, String?)] {
+            var given: String?
+            let window = await open(ElevenLabsKeySheet(key: " invented\n") { given = $0 }, "key")
+            press(key, in: window)
+            if await !wait(for: { window.attachedSheet == nil }) || given != expected { failed("the key sheet gave the wrong key") }
+            close(window)
+        }
+
+        // The list: opening it writes nothing, here over a file that can't be read.
+        let file = DemoMode.outputDir.appendingPathComponent("dictionary.json")
+        let before = try? Data(contentsOf: file)
+        let unreadable = Data("not a list".utf8)
+        try? unreadable.write(to: file)
+        let text = Binding(get: { flags.text }, set: { flags.text = $0 })
+        let window = await open(SpellingsSheet(text: text, readers: []), "spellings", holdsPage: false)
+        flags.text = "Loaded late"
+        try? await Task.sleep(for: .seconds(1))
+        if (try? Data(contentsOf: file)) != unreadable { failed("the list was written without typing") }
+        guard let editor = window.attachedSheet?.contentView.flatMap(Self.textView) else { return failed("the list has no editor") }
+        editor.insertText("Northwind", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        press("\u{1b}", in: window)
+        if AppConfig.dictionaryStore.load() != ["Northwind"] { failed("Done did not save the list") }
+        close(window)
+        try? FileManager.default.removeItem(at: file)
+        try? before?.write(to: file)
+    }
+
+    private static func textView(in view: NSView) -> NSTextView? {
+        view as? NSTextView ?? view.subviews.lazy.compactMap(textView).first
+    }
+
     func settingsScript(
         _ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController
     ) async {
@@ -15,6 +143,7 @@ extension DemoDirector {
         let detection = MeetingDetectionController.sharedInstance()
         let access = SettingsAccess.shared
         guard let covers = CoverController.shared else { return }
+        await checkSheets(recording, dictation)
 
         func show(_ state: SettingsState) {
             recording.userName = state.userName
@@ -73,7 +202,62 @@ extension DemoDirector {
                 await draw(SettingsUnavailableContent(availability: availability, isReading: availability == .loading, retry: {}),
                            560, "unreadable settings, \(name)")
             }
+
+            // The sheets, each at its own size.
+            func sheet(_ content: some View, _ caption: String) async {
+                let whole = content.environmentObject(recording).environmentObject(dictation).environmentObject(live)
+                let size = NSHostingView(rootView: whole.environmentObject(after)).fittingSize
+                await still(whole, size, "\(look) · sheet, \(caption)", appearance, wait: 0.5, keyWindow: true)
+            }
+            for (state, name) in [(SettingsState.off(folder: DemoMode.outputDir), "empty"), (.on(folder: DemoMode.outputDir), "filled")] {
+                show(state)
+                let isEmpty = name == "empty"
+                for (place, title) in [(AgentDraft.Place.checkThat, "agent, Check that"), (.automation, "agent, automation")] {
+                    await sheet(AgentSheet(place, turningOn: isEmpty), "\(title), \(name)")
+                }
+                await sheet(WebhookSheet(turningOn: isEmpty), "webhook, \(name)")
+                await sheet(CommandSheet(turningOn: isEmpty), "command, \(name)")
+                await sheet(PromptSheet(turningOn: isEmpty), "prompt, \(name)")
+                await sheet(ElevenLabsKeySheet(key: isEmpty ? "" : "invented-key", turnOn: { _ in }), "key, \(name)")
+                await sheet(SpellingsSheet(text: .constant(isEmpty ? "" : "Northwind\nInes Falk\nfog signal"),
+                                           readers: isEmpty ? [.notSetUp] : [.named(.codex), .named(.claudeCode)]), "spellings, \(name)")
+            }
+            func wrong<Draft>(_ loaded: Draft, turningOn: Bool = false, _ type: (inout Draft) -> Void) -> SettingsSheetState<Draft> {
+                var state = SettingsSheetState(loaded, turningOn: turningOn)
+                type(&state.draft)
+                return state
+            }
+            let (settings, none) = (live.settings, AfterMeetingSettings())
+            await sheet(AgentForm(state: wrong(AgentDraft(.checkThat, liveCheck: settings, afterMeeting: none)) { $0.host = "dev box" },
+                                  background: true, showsMore: true, save: { _ in }), "agent, Check that, a problem and More")
+            await sheet(AgentForm(state: wrong(AgentDraft(.automation, liveCheck: LiveCheckSettings(), afterMeeting: none), turningOn: true) { $0.host = "devbox" },
+                                  background: true, save: { _ in }), "agent, automation, a problem")
+            await sheet(WebhookForm(state: wrong(WebhookDraft(none), turningOn: true) { $0.url = "http://hooks.example.test/kleoth" }, save: { _ in }),
+                        "webhook, a problem")
+            await sheet(CommandForm(state: wrong(CommandDraft(none), turningOn: true) { $0.path = "/tmp/no-such-script.sh" }, save: { _ in }), "command, a problem")
+            await sheet(PromptForm(state: wrong(PromptDraft(none), turningOn: true) { $0.name = "Risks" }, ai: .named(.claudeCode), save: { _ in }), "prompt, a problem")
+            SettingsRouting.shared.sheetIsOpen = false    // a picture never ends as a sheet does
         }
+    }
+}
+
+@MainActor
+private final class SheetFlags: ObservableObject {
+    @Published var sheet = false
+    @Published var page = true
+    @Published var text = ""
+}
+
+/// A page that opens `sheet`, as a Settings page does.
+private struct SheetHost: View {
+    @ObservedObject var flags: SheetFlags
+    let sheet: AnyView
+
+    var body: some View {
+        ZStack {
+            if flags.page { Color.clear.sheet(isPresented: $flags.sheet) { sheet } }
+        }
+        .frame(width: 780, height: 560)
     }
 }
 
