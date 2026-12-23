@@ -13,6 +13,9 @@ import SwiftUI
     /// There is sound that can be played.
     @Published private(set) var canPlay = false
 
+    /// The page opened last, for a demo's pictures and checks.
+    static weak var demoShown: MeetingPageModel?
+
     // The page watches none of these: each would lay the whole transcript out again.
     let ticks: MeetingTicksModel
     let drawing = TranscriptDrawing()
@@ -40,6 +43,7 @@ import SwiftUI
 
     /// `sound`: nil while it is saved, or without any.
     func open(sound: URL?) {
+        if DemoMode.isOn { Self.demoShown = self }
         load(sound: sound)
         readTranscript()
     }
@@ -105,33 +109,39 @@ import SwiftUI
 
     // MARK: - Keys
 
-    /// The focus is on the page.
-    var hasKeys = false
-    /// One closure for the page's whole life: `onKeyPress` puts it into the environment, and a new one at every change
-    /// of the page would lay the whole transcript out again.
+    /// Has the focus when the page has it (`MeetingPageFocus`).
+    fileprivate weak var keyView: NSView?
+    var hasKeys: Bool { keyView.map { $0.window?.firstResponder === $0 } ?? false }
+
+    func takeKeys() { keyView?.window?.makeFirstResponder(keyView) }
+
+    /// With words selected. One closure for the page's whole life: `onKeyPress` puts it into the environment, and a new
+    /// one at every change of the page would lay the whole transcript out again.
     private(set) lazy var press: (KeyPress) -> KeyPress.Result = { [weak self] press in
-        MainActor.assumeIsolated { self?.handle(press) ?? .ignored }
+        MainActor.assumeIsolated {
+            guard let self, self.scroll.hasSelectedWords else { return .ignored }
+            return self.handle(press.key, press.modifiers, isRepeat: press.phase == .repeat) ? .handled : .ignored
+        }
     }
 
     /// Only with the focus on the page or on selected words: text fields, the list and a focused button keep their keys.
-    private func handle(_ press: KeyPress) -> KeyPress.Result {
-        guard hasKeys || scroll.hasSelectedWords else { return .ignored }
-        let modifiers = press.modifiers.intersection([.command, .option, .control, .shift])
+    fileprivate func handle(_ key: KeyEquivalent, _ modifiers: EventModifiers, isRepeat: Bool) -> Bool {
+        let modifiers = modifiers.intersection([.command, .option, .control, .shift])
         if canPlay {
-            switch (press.key, modifiers) {
+            switch (key, modifiers) {
             case (.space, []):
-                if press.phase == .down { togglePlaying() }
-                return .handled
+                if !isRepeat { togglePlaying() }
+                return true
             case (.leftArrow, .option):
                 player.skip(-15)
-                return .handled
+                return true
             case (.rightArrow, .option):
                 player.skip(15)
-                return .handled
+                return true
             default: break
             }
         }
-        return modifiers.isEmpty && scroll.scroll(by: press.key) ? .handled : .ignored
+        return modifiers.isEmpty && scroll.scroll(by: key)
     }
 
     // MARK: -
@@ -154,8 +164,6 @@ struct MeetingDetailView: View {
     @StateObject private var page: MeetingPageModel
     /// The cover in the Quick Look panel.
     @State private var previewURL: URL?
-    /// Space and the arrow keys are the page's.
-    @FocusState private var hasKeys: Bool
 
     private let meeting: RecentMeeting
 
@@ -197,11 +205,7 @@ struct MeetingDetailView: View {
         }
         .background {
             // Behind the page, not the page itself: that would take Space from a text field in it.
-            Color.clear
-                .focusable()
-                .focusEffectDisabled()
-                .focused($hasKeys)
-                .accessibilityHidden(true)
+            MeetingPageFocus(page: page)
             // The menu's item has no shortcut before the menu was opened.
             Button("Copy Summary") { summaryMarkdown.map(page.clipboard.copy) }
                 .keyboardShortcut(MeetingCopyMenu.shortcut)
@@ -210,7 +214,6 @@ struct MeetingDetailView: View {
                 .accessibilityHidden(true)
         }
         .onKeyPress(phases: [.down, .repeat], action: page.press)
-        .onChange(of: hasKeys) { _, hasKeys in page.hasKeys = hasKeys }
         .frame(minWidth: 440, minHeight: 320)
         .navigationTitle(meeting.title)
         .toolbar {
@@ -298,7 +301,7 @@ struct MeetingDetailView: View {
     }
 
     private func player(isNarrow: Bool) -> some View {
-        MeetingPlayerBar(player: page.player, isNarrow: isNarrow, toggle: page.togglePlaying) { hasKeys = true }
+        MeetingPlayerBar(player: page.player, isNarrow: isNarrow, toggle: page.togglePlaying) { page.takeKeys() }
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
     }
@@ -376,11 +379,41 @@ struct MeetingDetailView: View {
 
     private func play(from seconds: Double) {
         page.play(from: seconds)
-        hasKeys = true
+        page.takeKeys()
     }
 
     private func renameSpeakers(_ speakerId: String?) {
         guard let transcript else { return }
         MeetingDialogs.shared.renameSpeakers(of: transcript, in: meeting.directory, startingWith: speakerId)
+    }
+}
+
+/// Has the focus for the page, behind it. An AppKit view: SwiftUI's `focusable` takes the focus too, but its `FocusState`
+/// is told so only for the first meeting opened in a window, and Space did nothing for every other one.
+private struct MeetingPageFocus: NSViewRepresentable {
+    let page: MeetingPageModel
+
+    func makeNSView(context: Context) -> KeyView {
+        let view = KeyView()
+        view.page = page
+        page.keyView = view
+        return view
+    }
+
+    func updateNSView(_ view: KeyView, context: Context) {}
+
+    final class KeyView: NSView {
+        weak var page: MeetingPageModel?
+
+        override var acceptsFirstResponder: Bool { true }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func keyDown(with event: NSEvent) {
+            guard let key = event.charactersIgnoringModifiers?.first, let page else { return super.keyDown(with: event) }
+            var modifiers: EventModifiers = []
+            for (flag, modifier) in [(NSEvent.ModifierFlags.command, EventModifiers.command), (.option, .option), (.control, .control), (.shift, .shift)]
+            where event.modifierFlags.contains(flag) { modifiers.insert(modifier) }
+            if !page.handle(KeyEquivalent(key), modifiers, isRepeat: event.isARepeat) { super.keyDown(with: event) }
+        }
     }
 }
