@@ -8,7 +8,6 @@ struct MeetingStateLabel: View {
 
     /// See `KleothPill`: white over the focused selection's accent fill.
     @Environment(\.backgroundProminence) private var backgroundProminence
-    @Environment(\.colorScheme) private var colorScheme
 
     init(_ condition: MeetingCondition) { self.condition = condition }
 
@@ -48,10 +47,11 @@ struct MeetingStateLabel: View {
     private var symbol: some View {
         switch condition.state {
         case .saving, .transcribing, .summarizing:
-            ProgressView().controlSize(.mini)
-                // White on the accent fill: the spinner takes no color of its own.
-                .colorScheme(prominent ? .dark : colorScheme)
-                .brightness(prominent ? 1 : 0)
+            if prominent {
+                WhiteSpinner()
+            } else {
+                ProgressView().controlSize(.mini)
+            }
         case .recording: image("record.circle", KleothPalette.recordingTint)
         case .waiting: image("clock", .secondary)
         case .failed: image("exclamationmark.triangle.fill", KleothPalette.failureTint)
@@ -65,5 +65,28 @@ struct MeetingStateLabel: View {
         Image(systemName: name)
             .imageScale(.small)
             .foregroundStyle(prominent ? .white : tint)
+    }
+}
+
+/// The mini spinner in white, for the accent fill: the system's own takes no
+/// color, and is hardly seen there.
+private struct WhiteSpinner: View {
+    private static let spokes = 8
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
+            let head = Int(timeline.date.timeIntervalSinceReferenceDate * 10) % Self.spokes
+            ZStack {
+                ForEach(0..<Self.spokes, id: \.self) { spoke in
+                    let age = (head - spoke + Self.spokes) % Self.spokes
+                    Capsule()
+                        .fill(.white.opacity(max(0.35, 1 - Double(age) * 0.13)))
+                        .frame(width: 1.5, height: 3.25)
+                        .offset(y: -3.25)
+                        .rotationEffect(.degrees(Double(spoke) * 360 / Double(Self.spokes)))
+                }
+            }
+            .frame(width: 10, height: 10)   // the system's size
+        }
     }
 }
