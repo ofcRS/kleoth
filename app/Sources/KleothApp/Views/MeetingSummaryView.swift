@@ -3,7 +3,7 @@ import KleothCore
 
 /// Renders a meeting's structured `MeetingSummary` (and optional `Transcript`)
 /// as native SwiftUI — not a Markdown string. The deliberate, lean reading
-/// order: TL;DR → Summary (detailed overview) → Action Items → Per-Speaker
+/// order: TL;DR → Summary (detailed overview) → Tasks → Per-Speaker
 /// Highlights → Transcript. Empty sections are omitted entirely so a sparse
 /// summary doesn't show a wall of "None" placeholders.
 ///
@@ -48,7 +48,7 @@ struct MeetingSummaryView: View {
                 }
 
                 if !validActionItems(summary.actionItems).isEmpty {
-                    section("Action Items", systemImage: "checklist") {
+                    section("Tasks", systemImage: "checklist") {
                         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
                             ForEach(Array(validActionItems(summary.actionItems).enumerated()), id: \.offset) { _, item in
                                 actionItemRow(item)
@@ -62,13 +62,16 @@ struct MeetingSummaryView: View {
                     section("Per-Speaker Highlights", systemImage: "person.2.wave.2") {
                         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
                             ForEach(Array(highlights.enumerated()), id: \.offset) { _, highlight in
+                                // The summary has the speaker's name; the color goes by the id.
+                                let id = SpeakerDisplay.id(named: highlight.speaker, in: transcript) ?? highlight.speaker
+                                let name = SpeakerDisplay.name(id: id, name: highlight.speaker)
                                 VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
                                     HStack(spacing: KleothMetrics.spacingS) {
                                         SpeakerDot(
-                                            color: KleothPalette.speakerColor(forSpeakerId: highlight.speaker, name: highlight.speaker),
-                                            speakerName: highlight.speaker
+                                            color: KleothPalette.speakerColor(forSpeakerId: id, name: highlight.speaker),
+                                            speakerName: name
                                         )
-                                        Text(highlight.speaker)
+                                        Text(name)
                                             .font(.subheadline.weight(.semibold))
                                             .lineLimit(1)
                                             .truncationMode(.tail)
@@ -133,7 +136,7 @@ struct MeetingSummaryView: View {
     private func actionItemRow(_ item: ActionItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             if let owner = trimmed(item.owner) {
-                KleothPill(owner, systemImage: "person", tint: .accentColor)
+                KleothPill(SpeakerDisplay.name(id: owner, name: nil), systemImage: "person", tint: .accentColor)
             }
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                 Text(item.task)
@@ -149,21 +152,20 @@ struct MeetingSummaryView: View {
     }
 
     /// A single transcript line in the "polished speaker card" layout: a colored
-    /// speaker dot + the speaker name (semibold) + a monospaced `m:ss` timestamp
-    /// on one line, with the utterance text below. You/Them are color-coded
+    /// speaker dot + the speaker name (semibold) + a monospaced timestamp
+    /// on one line, with the utterance text below. The dots are color-coded
     /// consistently via `KleothPalette.speakerColor`.
     private func utteranceRow(_ utterance: Utterance) -> some View {
         let color = KleothPalette.speakerColor(forSpeakerId: utterance.speakerId, name: utterance.speakerName)
-        let name = utterance.speakerName ?? utterance.speakerId
+        let name = SpeakerDisplay.name(id: utterance.speakerId, name: utterance.speakerName)
         return VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             HStack(spacing: KleothMetrics.spacingS) {
                 SpeakerDot(color: color, speakerName: name)
                 Text(name)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(color)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(Self.timestamp(utterance.start))
+                Text(utterance.start.map(ClockTime.text) ?? "--")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -200,14 +202,5 @@ struct MeetingSummaryView: View {
             guard !bullets.isEmpty else { return nil }
             return SpeakerHighlight(speaker: highlight.speaker, highlights: bullets)
         }
-    }
-
-    // MARK: - Formatting
-
-    /// Formats a start time in seconds as `m:ss`; a nil time renders as `--`.
-    private static func timestamp(_ seconds: Double?) -> String {
-        guard let seconds, seconds >= 0 else { return "--" }
-        let total = Int(seconds.rounded(.down))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }

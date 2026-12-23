@@ -63,19 +63,20 @@ struct SpeakerRenameView: View {
     // MARK: - Rows
 
     private func speakerRow(_ speakerId: String) -> some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+        let number = SpeakerDisplay.name(id: speakerId, name: nil)
+        return VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             HStack(spacing: KleothMetrics.spacingS) {
                 SpeakerDot(
                     color: KleothPalette.speakerColor(forSpeakerId: speakerId, name: names[speakerId]),
-                    speakerName: names[speakerId] ?? speakerId
+                    speakerName: SpeakerDisplay.name(id: speakerId, name: names[speakerId])
                 )
                 TextField(
-                    speakerId,
+                    number,
                     text: Binding(
                         get: { names[speakerId] ?? "" },
                         set: { names[speakerId] = $0 }
                     ),
-                    prompt: Text("Name for \(speakerId)")
+                    prompt: Text("Name for \(number)")
                 )
                 .textFieldStyle(.roundedBorder)
             }

@@ -94,20 +94,21 @@ struct HistorySearchSnippet: View {
             .accessibilityLabel("\(place): \(hit.snippet)")
     }
 
-    /// "12:34 · Alice", "Summary", "Action item · Bob", …
+    /// "12:34 · Alice", "Summary", "Task · Bob", …
     private var place: String {
         switch hit.kind {
         case .transcript:
-            let time = hit.start.map { MeetingSearchTime.text($0) }
-            return [time, hit.speaker].compactMap { $0 }.joined(separator: " · ")
+            return [hit.start.map(ClockTime.text), speaker].compactMap { $0 }.joined(separator: " · ")
         case .title: return "Title"
         case .people: return "People"
         case .tldr: return "TL;DR"
         case .overview: return "Summary"
-        case .actionItem: return ["Action item", hit.speaker].compactMap { $0 }.joined(separator: " · ")
-        case .highlight: return ["Highlight", hit.speaker].compactMap { $0 }.joined(separator: " · ")
+        case .actionItem: return ["Task", speaker].compactMap { $0 }.joined(separator: " · ")
+        case .highlight: return ["Highlight", speaker].compactMap { $0 }.joined(separator: " · ")
         }
     }
+
+    private var speaker: String? { hit.speaker.map { SpeakerDisplay.name(id: $0, name: nil) } }
 
     private var attributed: AttributedString {
         var result = AttributedString(place.isEmpty ? "" : place + "  ")
@@ -125,14 +126,5 @@ struct HistorySearchSnippet: View {
         }
         result += AttributedString(String(characters[position...]))
         return result
-    }
-}
-
-enum MeetingSearchTime {
-    /// "4:05" or "1:02:05".
-    static func text(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds))
-        let hours = total / 3600, minutes = (total % 3600) / 60, rest = total % 60
-        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
     }
 }

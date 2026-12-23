@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import KleothCore
 
 /// A compact, native audio transport for a meeting recording: play/pause, a
 /// draggable scrubber, and elapsed / remaining time. Backed by `AVAudioEngine`
@@ -61,14 +62,7 @@ struct MeetingAudioPlayer: View {
     }
 
     /// Formats seconds as `m:ss` (or `h:mm:ss` for long recordings).
-    static func time(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded(.down))
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
-        return h > 0
-            ? String(format: "%d:%02d:%02d", h, m, s)
-            : String(format: "%d:%02d", m, s)
-    }
+    static func time(_ seconds: Double) -> String { ClockTime.text(seconds) }
 }
 
 /// Engine-backed player model exposed as observable state. Main-actor confined;
