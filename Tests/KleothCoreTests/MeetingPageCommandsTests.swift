@@ -72,4 +72,17 @@ import Testing
         #expect(all(sound: true) == [.transcribeOnDevice, .transcribeInCloud, .showInFinder, .moveToTrash])
         #expect(all(sound: false) == [.showInFinder, .moveToTrash])
     }
+
+    @Test func whatWasRead() {
+        func transcript(_ texts: String...) -> MeetingPageContent.Part<Transcript> {
+            .value(Transcript(utterances: texts.map { Utterance(speakerId: "speaker_1", text: $0) }, languageCode: nil, durationSecs: nil))
+        }
+        #expect(Part(transcript: transcript("", "Good morning.")) == .readable)
+        #expect(Part(transcript: transcript()) == .empty && Part(transcript: transcript(" ", "\n")) == .empty)
+        #expect(Part(transcript: nil) == .unread && Part(transcript: .missing) == .missing)
+        #expect(Part(transcript: .unreadable(savedText: "Good morning.")) == .unreadable)
+        let summary = MeetingSummary(tldr: "The lamp is late.", overview: "", actionItems: [], perSpeakerHighlights: [])
+        #expect(Part(summary: .value(summary)) == .readable && Part(summary: .missing) == .missing)
+        #expect(Part(summary: .unreadable(savedText: nil)) == .unreadable)
+    }
 }

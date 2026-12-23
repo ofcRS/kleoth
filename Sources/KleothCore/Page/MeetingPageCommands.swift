@@ -14,7 +14,28 @@ public struct MeetingPageCommands: Sendable, Equatable {
     }
 
     /// A file of the meeting. `unread`: not loaded yet; `empty`: no words in it.
-    public enum Part: Sendable { case missing, unread, unreadable, empty, readable }
+    public enum Part: Sendable {
+        case missing, unread, unreadable, empty, readable
+
+        /// Nil: not read yet.
+        public init(transcript: MeetingPageContent.Part<Transcript>?) {
+            switch transcript {
+            case nil: self = .unread
+            case .missing?: self = .missing
+            case .unreadable?: self = .unreadable
+            case .value(let transcript)?:
+                self = transcript.utterances.contains { !$0.text.allSatisfy(\.isWhitespace) } ? .readable : .empty
+            }
+        }
+
+        public init(summary: MeetingPageContent.Part<MeetingSummary>) {
+            switch summary {
+            case .missing: self = .missing
+            case .unreadable: self = .unreadable
+            case .value: self = .readable
+            }
+        }
+    }
 
     /// In the menu's order.
     public var items: [Item]

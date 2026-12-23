@@ -124,19 +124,19 @@ struct MeetingStateCards: View {
                 if retry == .summarize, summaryAI == .notSetUp {
                     noAI(SettingsText.noAISetUp)
                 } else {
-                    tryAgain(retry)
+                    tryAgain(retry, title: note.button)
                 }
             }
         }
     }
 
-    private func tryAgain(_ retry: MeetingRetry) -> some View {
+    private func tryAgain(_ retry: MeetingRetry, title: String) -> some View {
         // As drawn: the click sends to nobody the lines don't name.
         let receiver = shownReceiver
         let isOff = retry.obstacle(summary: controller.providerStatus?.summary,
                                    pick: controller.settings.effectiveProviderSettings.pick, hasCloudKey: controller.hasElevenLabsKey) != nil
         return sending(retry == .transcribeInCloud ? (controller.hasElevenLabsKey ? .again : .offered(hasKey: false)) : nil) {
-            Button("Try Again") {
+            Button(title) {
                 guard !DemoMode.isOn else { return }
                 Task { await controller.retry(retry, meeting, receiver: receiver) }
             }

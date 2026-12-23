@@ -72,12 +72,15 @@ import Testing
         var status = MeetingStatus(outdatedSummary: true)
         let note = MeetingNote(kind: .outdatedSummary, title: "Summary out of date", detail: "It is from the earlier transcript.", retry: .summarize)
         #expect(condition(status).notes == [note])
+        // Nothing failed there.
+        #expect(note.button == "New Summary")
         #expect(condition(status).state == .ready && condition(status).rowText == "Summary out of date")
         #expect(condition(status, work: .summarizing).notes.isEmpty)
         #expect(condition(status, summary: false).notes.isEmpty)
         #expect(condition(status, hides: true).notes.isEmpty)
         status.failure = failure(.summary).failure
         #expect(condition(status).notes.map(\.retry) == [.summarize, nil])
+        #expect(condition(status).notes[0].button == "Try Again")
         status.failure = failure(.summary, dismissed: true).failure
         #expect(condition(status).notes == [note])
         status.failure = failure(.transcription, engine: .cloud).failure

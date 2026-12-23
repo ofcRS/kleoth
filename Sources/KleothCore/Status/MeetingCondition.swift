@@ -88,7 +88,7 @@ public struct MeetingNote: Sendable, Equatable, Identifiable {
     public var title: String
     /// The card's second line.
     public var detail: String?
-    /// Nil = no Try Again.
+    /// Nil = no button.
     public var retry: MeetingRetry?
 
     public init(kind: Kind, title: String, detail: String? = nil, retry: MeetingRetry? = nil) {
@@ -97,6 +97,9 @@ public struct MeetingNote: Sendable, Equatable, Identifiable {
         self.detail = detail
         self.retry = retry
     }
+
+    /// What the button of `retry` says.
+    public var button: String { kind == .outdatedSummary ? "New Summary" : "Try Again" }
 
     public var id: String { "\(kind.rawValue) \(title)" }
 }
