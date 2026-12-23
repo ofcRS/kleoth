@@ -23,6 +23,7 @@ import Testing
             (.init(hasTranscript: false, hasSummary: false, status: failure(.transcription)), .failed("No credit left"), "No credit left"),
             (.init(hasTranscript: false, hasSummary: false, status: failure(.audio)), .failed("No credit left"), "No credit left"),
             (.init(hasTranscript: false, hasSummary: false, status: failure(.summary)), .notTranscribed, "Not transcribed"),
+            (.init(hasTranscript: true, hasSummary: false, status: failure(.transcription)), .noSummary, "No summary"),
             (.init(hasTranscript: false, hasSummary: false, status: failure(.transcription, dismissed: true)), .notTranscribed, "Not transcribed"),
         ]
         for (facts, state, words) in cases {
