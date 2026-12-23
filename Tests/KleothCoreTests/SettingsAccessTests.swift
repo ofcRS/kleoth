@@ -287,6 +287,55 @@ import Foundation
         let defaults = SettingsFormValues(outputDir: "/Users/x/Kleoth", defaultModel: "z/default")
         #expect(SettingsFormValues.changedFields(loaded: nil, current: defaults).isEmpty)
     }
+
+    @Test func aSecondCommitAfterASheetSaveWritesNothing() {
+        let opened = SettingsFormValues(outputDir: "/tmp/invented")
+        var now = opened; now.elevenLabsKey = "invented-key"; now.openRouterKey = "typed"
+        let sheet = SettingsFormValues.commit([.elevenLabsKey], current: now, baseline: opened)
+        #expect(sheet.write == [.elevenLabsKey])
+        let page = SettingsFormValues.commit(current: now, baseline: sheet.baseline)
+        #expect(page.write == [.openRouterKey])                 // typed, not saved yet
+        #expect(SettingsFormValues.commit(current: now, baseline: page.baseline).write.isEmpty)
+        now.elevenLabsKey = ""
+        #expect(SettingsFormValues.commit(current: now, baseline: page.baseline).write == [.elevenLabsKey])
+        let unread = SettingsFormValues.commit(current: now, baseline: nil)
+        #expect(unread.write.isEmpty)
+        #expect(unread.baseline == nil)                         // still nothing to compare with
+    }
+
+    @Test func aModelOfTheOldAIIsNotWrittenForTheNewOne() {
+        var opened = SettingsFormValues(); opened.summaryModel = .init(owner: "claude-code", text: "sonnet")
+        var now = opened; now.summaryModel.owner = "codex"
+        let switched = SettingsFormValues.commit(current: now, baseline: opened)
+        #expect(switched.write.isEmpty)
+        now.summaryModel.text = "gpt-x"
+        #expect(SettingsFormValues.commit(current: now, baseline: switched.baseline).write == [.summaryModel])
+    }
+
+    /// Saving another field leaves the model for the next commit, whoever it belongs to.
+    @Test func aModelNotAskedForKeepsItsBaseline() {
+        var opened = SettingsFormValues(); opened.coverModel = .init(owner: "openrouter", text: "a/b")
+        var now = opened; now.coverModel.text = "c/d"; now.userName = "Dana"
+        let name = SettingsFormValues.commit([.userName], current: now, baseline: opened)
+        #expect(name.write == [.userName])
+        #expect(name.baseline?.coverModel == opened.coverModel)
+        #expect(SettingsFormValues.commit(current: now, baseline: name.baseline).write == [.coverModel])
+    }
+
+    @Test func aNewNameIsOneChangedField() {
+        var now = loaded; now.userName = "Dana"
+        #expect(SettingsFormValues.changedFields(loaded: loaded, current: now) == [.userName])
+        #expect(SettingsFormValues.commit(current: now, baseline: loaded).write == [.userName])
+    }
+
+    /// Models are stored trimmed, so a stray space is no edit.
+    @Test func aModelThatDiffersOnlyBySpacesIsNoChange() {
+        var opened = SettingsFormValues(); opened.cleanUpModel = .init(owner: "local", text: "qwen3")
+        var now = opened; now.cleanUpModel.text = " qwen3 "
+        #expect(SettingsFormValues.commit(current: now, baseline: opened).write.isEmpty)
+        now.cleanUpModel.text = ""
+        #expect(SettingsFormValues.commit(current: now, baseline: opened).write == [.cleanUpModel])
+    }
 }
 
 @Suite struct SettingsModelMapMergeTests {
