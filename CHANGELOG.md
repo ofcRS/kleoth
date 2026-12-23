@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
+- A meeting says when it waits, what it is doing and why it failed, also after a restart.
+- Failed transcriptions and summaries have Try Again, with a line saying what is sent and to whom.
+- A meeting recorded without your microphone keeps saying so.
+- A summary from an earlier transcript is marked, and after-meeting actions wait for a new one.
+
+### Changed
+
+- Remove Transcription asks first.
+- Settings and welcome texts are shorter and name who gets what.
+- Action items are called tasks in the app.
+- Lengths of an hour or more read "1h 10m".
+
+### Fixed
+
+- Quitting while a summary was being written lost the new transcript.
+- A new title or speaker names given while a summary was being written were undone.
+- A recording that could not start by shortcut now says why in the menu and the History window.
+- Settings said the OpenRouter models listed are the ones your account's rules allow. Kleoth never reads those rules.
+- The welcome window said that nothing leaves your Mac. It now names the AI that gets the transcript.
+- Speakers keep their colour, and one without a name is Speaker 3.
+- With Reduce Motion, the pill's bars follow your voice.
+
 ## [0.9.1] — 2026-12-23
 
 ### Changed

@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1455 + 23 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1535 + 24 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -50,6 +50,7 @@ app/.build/debug/pillsandbox --film <dir> [--start-delay s] [--start-block s] --
 bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-content --motion on`: fails on a settled EMPTY pill, a stuck transition, a capture with no bar; --quick = CI's 4 (~45 s)
 bash app/branding-src/demo/make-demos.sh                          # README demo GIFs from the real pill → docs/assets/demo-*.gif
 bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + viewer GIFs, screenshot-detail.png: a KleothDemo.app copy (-KleothDemo) films its own window
+bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
 bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public pitch: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
@@ -64,7 +65,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 **Root package** (macOS 13, dep: swift-argument-parser)
 - `KleothCore`: Models, `HTTPTransport` seam, `Transcription/` (`Transcriber` protocol, `ScribeClient`,
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
-  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Config/` (Settings, Credentials, Keychain,
+  SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
+  meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingProblem` = where a failure is said), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -92,7 +94,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   one attempt recorded, `AfterMeetingMeeting` + `AfterMeetingLink` (`kleoth://meeting/<id>`), `AfterMeetingSample`,
   `AfterMeetingScan`, `AfterMeetingSetup` = readiness (`readyActions`, legacy "not set" failures), `AfterMeetingQuoted`
   = the meeting as fenced blocks, `AfterMeetingPrompt` + `AfterMeetingPromptPreset`, `AfterMeetingAgent` +
-  `AfterMeetingAgentLink`), `Setup/` (`FeatureReadiness`, `SetupOverview` = the Overview's rows), `Connect/`
+  `AfterMeetingAgentLink`), `Setup/` (`FeatureReadiness`, `SetupOverview` = the Overview's rows, `SettingsText` = the short texts of Settings,
+  welcome and notices), `Connect/`
   (`AIAppConnector` = status/connect/disconnect per AI app, `MCPJSONConfig`, `AIAppEnvironment` = injected paths).
 - `kleoth` CLI: `transcribe`, `summarize` (`--no-context`), `rename`, `render`, `illustrate`, `list`, `show`, `search`, `mcp`,
   `context preview|people`, `actions status|run|test`. `KleothCoreTests`; `KleothCLITests`
@@ -136,7 +139,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 `docs/plans/2026-09-24-meetings-in-the-pill.md`, `docs/plans/2026-11-16-updater.md`, `docs/plans/2026-12-03-live-check.md`,
 `docs/plans/2026-12-06-meetings-mcp.md`, `docs/plans/2026-12-06-personal-context.md`, `docs/plans/2026-12-06-after-meeting.md`,
 `docs/plans/2026-12-07-unfinished-meetings.md` (quit/crash/kill during a meeting), `docs/plans/2026-12-08-connect-ai.md`
-(AI apps, readiness + Overview, Your prompt, Your agent).
+(AI apps, readiness + Overview, Your prompt, Your agent), `docs/plans/2026-12-23-redesign.md` (the new window, stages 1–8) +
+`…-stage-2-plan.md` (states and words; its last table = what differs from the design).
 
 ## Data on disk
 - Meeting = `~/Kleoth/meeting-yyyy-MM-dd-HHmmss/`: `mic.m4a`, `system.m4a`, `meeting.m4a`,
@@ -145,7 +149,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   participants, consent, `context` = app/service/origin/mic seconds/calendar event/a window title that named a
   meeting; since `feature/personal-context` also `calendar_event_id`/`calendar_series_key`/`calendar_name`/
   `calendar_attendees`/`calendar_organizer` (`{name, email, is_user, status}`)/`calendar_notes` ≤ 4,000); no
-  `transcript.json` = "Untranscribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
+  `transcript.json` = "Not transcribed"; a meeting recorded before 0.5.1 may still lack `meta.json`.
   While it records (since `fix/quit-during-meeting`): `mic.recording.aac`/`system.recording.aac` (ADTS) and a hidden
   `.recording` marker (`{"host": 16 hex of SHA-256 of the hardware UUID}`), flock'd by the recording process; the stop
   turns them into the usual files and removes the marker. A folder still holding either is finished by the launch pass
@@ -158,6 +162,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   folders the pass handed to transcription (once each; `<path>#again` = the one more once a lane was finished later).
   Keys `meeting_detection` (`"true"` opt-in) and `meeting_detection_ignored` (a JSON object STRING, key → name;
   keys `app:`/`site:`/`webcall:`/`browser:` + bundle id or service id).
+- `status.json` in a meeting folder (none = nothing to say): `version` 1; `failure` {`step` summary/transcription/audio,
+  `message` ≤ 300 characters, one scrubbed line, `engine` cloud/on_device, `at`, `dismissed_at`}, one per meeting, the newest;
+  `missing_lanes` (only `"mic"`); `outdated_summary` (the summary is from an earlier transcript). Only the app records a
+  failure or the microphone, never in demo mode; `MeetingStore.save` (CLI too) clears a failure whose file is new
+  (`summaryIsNew: false` for a rewrite) and sets or clears the flag; a version put away keeps its flag and failed summary in
+  `variant.json`, written before the files move. A failure older than its step's file is ignored. Writes hold `.status.lock`,
+  keep unknown keys, never go through a link or over a file that isn't a JSON object. Limits: ≤ 0.9.1 ignores the flag;
+  `kleoth summarize` during a rerun in the app can remove it.
 - Personal context: `<output dir>/context/me.md` (the user's; template once, comments never sent),
   `context/people/<slug>-<8 hex>.md` (hash = FNV-1a of `MeetingAttendee.identityKey`; Kleoth's part between the WHOLE
   LINES `<!-- kleoth:begin … -->`/`<!-- kleoth:end -->`, the rest the user's; no markers = no notes sent, the next
@@ -299,7 +311,16 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   nil is the retreat). Whole-app SCK exclusion keeps Kleoth's windows out of frame. Recordings are not
   meetings; they auto-transcribe on device with word timestamps after save.
 - **UI wording:** tier badges say "On-device" / "Cloud". Money appears only in Settings → Usage.
-  History deletes go to Trash without confirmation (Finder norm). No illustration in Settings or forms.
+  History deletes go to Trash without confirmation (Finder norm); Remove Transcription asks (every version goes). No
+  illustration in Settings or forms. "Tasks", "Not transcribed", "Screen recording" on screen; stored keys, CLI, MCP, prompts
+  and Markdown keep "action items". A caption is ≤ 14 words, ≤ 30 when something is sent, naming what and to whom: new ones go
+  into `SettingsText` and its test.
+- **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
+  `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
+  status line). The transcript is saved BEFORE the summary is asked for; a title or names given meanwhile are kept. Try Again
+  repeats the engine that failed and names what is sent to whom; `SummaryReceiver` carries that to the click: another AI
+  by then gets nothing. It is off, with the reason, where it could only fail. No AI set up is said on the page, not kept as
+  a failure. An outdated summary holds after-meeting actions (`.waitsForSummary`: nothing recorded; CLI exit 75).
 - **AI providers (2026-09-16):** `ChatCompleting` is the seam under `Summarizer`/`DictationPolisher`;
   backends = OpenRouter, local OpenAI-compatible server, Claude Code CLI (`claude -p` with settings/MCP
   isolation + `--system-prompt`, prompt on stdin), Codex CLI (summaries only), Apple on-device (dictation
@@ -568,6 +589,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   another cdhash with no UI got -25293 here) must read as unavailable, never empty: an empty read once opened
   onboarding and Settings' close wrote defaults over the user's keys. Never add a Keychain read that bypasses
   `Keychain.isAvailable`, and never read it on main. Probe only with a throwaway service, never `dev.kleoth`.
+- A demo launch (`make-app-demos.sh`, `smoke-test.sh`) runs under `app/branding-src/demo/demo.sb`: touching ~/Documents, Desktop,
+  Downloads, ~/Kleoth, ~/.config/kleoth or any `.env` kills it. New code must not read them in demo mode
+  (`DemoMode.isOn`, `AppConfig.fileSettings()`, `LocalTranscriber.staysOutOfDocuments`). A crash, a hang or a missing picture
+  fails the script.
 - `AppDelegate` → `@MainActor` controllers: use `MainActor.assumeIsolated`, never a `Task` hop
   (`applicationWillTerminate` may exit first).
 - Any AVFoundation call that can raise (`installTap`, `connect`) goes through `catchingObjCExceptions`;
@@ -879,5 +904,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (§11.2): a list named after a product is a list (any service word), lettering never becomes "someone". Verified: core
   1455, red first, 17 more mutations all red, all three probe files (but the one), the owner's 225 attendee entries
   read as before. Not yet: the cached rating row by eye.
+- Unreleased (`feature/redesign-2-words`, 2026-12-23): redesign stage 2, states and words. Verified: core 1535 / CLI 24 /
+  capture 123, both builds, the release smoke test, every state and Settings page as pictures. Not yet: a real failure after
+  a restart, clicks on Try Again/✕/Remove, a failed start by shortcut, VoiceOver, the open panels.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
