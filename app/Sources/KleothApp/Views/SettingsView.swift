@@ -165,6 +165,13 @@ struct SettingsView: View {
         )
     }
 
+    private let height: CGFloat
+
+    /// `height` is the window's; another one only for pictures.
+    init(height: CGFloat = 560) {
+        self.height = height
+    }
+
     var body: some View {
         // A flat two-column layout — deliberately NOT a `NavigationSplitView`.
         // On macOS 26 a split view inside the Settings scene renders its sidebar
@@ -189,7 +196,7 @@ struct SettingsView: View {
                     .navigationTitle("Settings")
             }
         }
-        .frame(width: 780, height: 560)
+        .frame(width: 780, height: height)
         .onAppear {
             loadFromController()
             refreshModelStatus()

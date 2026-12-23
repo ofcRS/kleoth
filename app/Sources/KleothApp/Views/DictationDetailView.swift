@@ -35,6 +35,12 @@ struct DictationDetailView: View {
     @State private var showsRaw = false
     @State private var showsReplaced = false
 
+    /// `refusal` is a "Try again" that has already failed: only for pictures.
+    init(entry: DictationLogEntry, refusal: String? = nil) {
+        self.entry = entry
+        _runNote = State(initialValue: refusal.map(RunNote.failed))
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingL) {

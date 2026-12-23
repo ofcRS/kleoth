@@ -679,7 +679,9 @@ struct OnboardingView: View {
     /// The first word of the macOS full name ("Anna Smith" → "Anna"), used as a
     /// friendly default for the name field. Empty if the system name is unset.
     private static func defaultFirstName() -> String {
-        String(NSFullUserName().split(separator: " ").first ?? "")
+        // Never this Mac's user in a demo picture.
+        if DemoMode.isOn { return "Wren" }
+        return String(NSFullUserName().split(separator: " ").first ?? "")
     }
 
     // MARK: - Welcome chime

@@ -2138,9 +2138,14 @@ public final class RecordingController: ObservableObject {
         }
     }
 
-    /// The states of a demo film's meetings (`work` by standardized path).
-    func showInDemo(work: [String: MeetingWork], startFailure: String?, providerStatus: ProviderStatus?) {
+    /// The states of a demo film's meetings (`work` and `messages` by standardized path).
+    func showInDemo(
+        work: [String: MeetingWork] = [:], messages: [String: String] = [:], uploaded: Double? = nil,
+        startFailure: String? = nil, providerStatus: ProviderStatus?
+    ) {
         guard DemoMode.isOn else { return }
+        meetingErrors = messages
+        transcriptionProgress = uploaded
         meetingWork = work
         processingPaths = Set(work.keys)
         isProcessing = !work.isEmpty
