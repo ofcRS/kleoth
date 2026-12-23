@@ -123,6 +123,30 @@ import Testing
         #expect(try sends(.transcribeInCloud, .named(.openRouter)) == "Sends the sound to ElevenLabs again. The transcript goes to OpenRouter.")
     }
 
+    /// Said in place of the receiver, on a Try Again that is off.
+    @Test func aRetryThatCanOnlyFailSaysWhy() {
+        typealias Found = Result<ProviderFactory.Selection, ProviderError>
+        func obstacle(_ retry: MeetingRetry, _ summary: Found?, pick: AIProvider? = nil, key: Bool = true) -> String? {
+            retry.obstacle(summary: summary, pick: pick, hasCloudKey: key)
+        }
+        let works = Found.success(.init(provider: .codex, model: "", fellThroughFrom: nil))
+        #expect(obstacle(.summarize, works) == nil)
+        #expect(obstacle(.summarize, nil, pick: .codex) == nil)     // still looking
+        #expect(obstacle(.summarize, works, key: false) == nil)
+        for (error, pick, text) in [
+            (ProviderError.noProvider, .openRouter, "OpenRouter has no API key. Add it in Settings → Accounts."),
+            (.noProvider, nil, "No AI is set up."),
+            (.notSignedIn(tool: "Codex"), .codex, "Codex is not signed in. Open a terminal, run `codex login`, and sign in."),
+            (.from(provider: .claudeCode, reason: "Did not answer", url: URL(fileURLWithPath: "/")), .claudeCode, "Claude Code did not answer."),
+        ] as [(ProviderError, AIProvider?, String)] {
+            #expect(obstacle(.summarize, .failure(error), pick: pick) == text)
+            // The transcript is worth having without a summary.
+            #expect(obstacle(.transcribeOnDevice, .failure(error), pick: pick, key: false) == nil)
+            #expect(obstacle(.transcribeInCloud, .failure(error), pick: pick) == nil)
+        }
+        #expect(obstacle(.transcribeInCloud, works, key: false) == SettingsText.cloudKeyMissing)
+    }
+
     /// Everything the list, the page and the popover say about it (the
     /// title, the row, VoiceOver, the card): a note, not a failure.
     @Test func aMeetingThatOnlyLacksItsMicrophoneNeverSaysFailed() throws {

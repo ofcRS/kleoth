@@ -38,7 +38,7 @@ public enum MeetingProblem: Sendable, Equatable {
         case .summaryFailed(let reason):
             return .keep(.summary, AfterMeetingText.line(reason), nil)
         case .noSummaryAI(.noProvider, _, let asked):
-            return asked ? .statusLine("No AI is set up.") : .nothing
+            return asked ? .statusLine(SettingsText.noAISetUp) : .nothing
         case .noSummaryAI(let error, let picked, let asked):
             return picked || asked ? .keep(.summary, AfterMeetingText.line(Self.reason(for: error)), nil) : .nothing
         case .transcriptionFailed(let reason, let engine):

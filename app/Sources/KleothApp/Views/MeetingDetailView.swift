@@ -337,12 +337,18 @@ struct MeetingDetailView: View {
         let isBusy = controller.isProcessingMeeting(meeting.directory)
         switch controller.providerStatus?.summary {
         case let .failure(error)?:
-            return (false, error.localizedDescription)
+            return (false, obstacle(to: .summarize) ?? error.localizedDescription)
         case let .success(selection)?:
             return (!isBusy, "Summarize with \(selection.provider.displayName)")
         case nil:
             return (!isBusy, "Summarize")
         }
+    }
+
+    /// Why this Try Again could only fail now.
+    private func obstacle(to retry: MeetingRetry) -> String? {
+        retry.obstacle(summary: controller.providerStatus?.summary,
+                       pick: controller.settings.effectiveProviderSettings.pick, hasCloudKey: controller.hasElevenLabsKey)
     }
 
     /// The tier badge as a menu when more than one transcript variant exists on
@@ -447,7 +453,7 @@ struct MeetingDetailView: View {
                 if let retry = note.retry {
                     Group {
                         // Try Again could only fail.
-                        if retry == .summarize, summaryAI == .notSetUp { noAILine("No AI is set up.") } else { tryAgain(retry) }
+                        if retry == .summarize, summaryAI == .notSetUp { noAILine(SettingsText.noAISetUp) } else { tryAgain(retry) }
                     }
                     .padding(.top, KleothMetrics.spacingXS)
                 }
@@ -477,14 +483,17 @@ struct MeetingDetailView: View {
     }
 
     private func tryAgain(_ retry: MeetingRetry) -> some View {
-        HStack(spacing: KleothMetrics.spacingS) {
+        let obstacle = obstacle(to: retry)
+        let localServer = controller.settings.effectiveProviderSettings.localServerURL
+        return HStack(spacing: KleothMetrics.spacingS) {
             Button("Try Again") {
                 Task { await controller.retry(retry, meeting) }
             }
             .controlSize(.small)
             .fixedSize()
-            if let sends = retry.sends(summaryAI: summaryAI, localServer: controller.settings.effectiveProviderSettings.localServerURL) {
-                Text(sends)
+            .disabled(obstacle != nil)
+            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
+                Text(line)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

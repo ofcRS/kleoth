@@ -20,6 +20,20 @@ extension MeetingRetry {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /// Why a click could only fail now; nil while the AI is still looked up.
+    /// `summary`: what the lookup came to, `pick`: the AI the user chose.
+    public func obstacle(summary: Result<ProviderFactory.Selection, ProviderError>?, pick: AIProvider?,
+                         hasCloudKey: Bool) -> String? {
+        switch self {
+        case .transcribeOnDevice: return nil
+        case .transcribeInCloud: return hasCloudKey ? nil : SettingsText.cloudKeyMissing
+        case .summarize:
+            guard case .failure(let error)? = summary else { return nil }
+            guard error == .noProvider else { return error.localizedDescription }
+            return pick == .openRouter ? SettingsText.openRouterKeyMissing : SettingsText.noAISetUp
+        }
+    }
+
     private static func isThisMac(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         if ["localhost", "::1", "[::1]"].contains(host) { return true }

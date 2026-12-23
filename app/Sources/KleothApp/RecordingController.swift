@@ -1084,6 +1084,7 @@ public final class RecordingController: ObservableObject {
     public func updateElevenLabsKey(_ key: String) {
         guard Keychain.set(key, Keychain.Account.elevenLabsKey) else { return }
         credentials.elevenLabsKey = key.isEmpty ? nil : key
+        objectWillChange.send()     // an open meeting's cloud buttons follow the key
     }
 
     /// Persists the OpenRouter API key and updates the in-memory credentials.
