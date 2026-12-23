@@ -142,7 +142,7 @@ public enum SettingsText {
         case .openRouter: AIInUse.named(.openRouter).name
         }
         let reads = "\(sentenceStart(writer)) gets the title, summary, tasks, nearby covers and your comments"
-        let scene = "the scene, with product and company names."
+        let scene = "the scene, with product, project and company names."
         // One AI for both has read the names in the title and summary: they are taken out of the scene only.
         guard let drawer, drawer != writer else {
             return "\(reads), and \(scene) Only the scene has participants' names taken out."
