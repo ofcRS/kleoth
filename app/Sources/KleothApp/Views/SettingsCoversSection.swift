@@ -36,11 +36,13 @@ struct SettingsCoversSection: View {
 
     var body: some View {
         Section {
-            Picker("Covers", selection: $coverEngine) {
+            Picker(selection: $coverEngine) {
                 Text("Off").tag(CoverEngine.offValue)
                 ForEach(CoverEngine.allCases) { engine in
                     Text(engine.displayName).tag(engine.rawValue)
                 }
+            } label: {
+                SettingsRowLabel("Covers", line)
             }
             // `SettingsView` fills the model field for the new engine, after it
             // wrote what was typed for the old one.
@@ -84,8 +86,7 @@ struct SettingsCoversSection: View {
                         Text(style.displayName).tag(style.rawValue)
                     }
                 } label: {
-                    Text("Look")
-                    if coverStyle == CoverSettings.randomStyleValue { Text(SettingsText.randomLook) }
+                    SettingsRowLabel("Look", coverStyle == CoverSettings.randomStyleValue ? SettingsText.randomLook : nil)
                 }
                 .onChange(of: coverStyle) { _, newValue in
                     guard newValue != stored.styleStorageValue else { return }
@@ -101,9 +102,7 @@ struct SettingsCoversSection: View {
                 }
             }
         } header: {
-            Text("Covers")
-        } footer: {
-            captionFooter(captions)
+            SettingsSectionTitle("Covers")
         }
     }
 
@@ -123,24 +122,12 @@ struct SettingsCoversSection: View {
         }
     }
 
-    // MARK: - Caption
+    // MARK: - Line
 
     /// Who reads what (covers looks and rating design §5) and what the picked
     /// engine spends. Never a price: money appears only in AI and Keys, Usage.
-    private var captions: [String] {
-        guard let engine = pickedEngine else { return [SettingsText.coversOff] }
-        return [SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary)), SettingsText.coverEngine(engine)]
-    }
-
-    /// The standard quiet footer caption used under each Settings section, one
-    /// text under the other. Duplicated from `SettingsView` on purpose, as the
-    /// other section files do: that one is `private` to its own type.
-    private func captionFooter(_ texts: [String]) -> some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            ForEach(texts, id: \.self) { Text($0) }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.top, KleothMetrics.spacingXS)
+    private var line: String {
+        guard let engine = pickedEngine else { return SettingsText.coversOff }
+        return SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary)) + "\n" + SettingsText.coverEngine(engine)
     }
 }

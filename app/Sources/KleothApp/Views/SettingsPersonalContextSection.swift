@@ -2,89 +2,71 @@ import SwiftUI
 import AppKit
 import KleothCore
 
-/// Settings → Summaries → Personal context (design 2026-12-06): the opt-in
-/// switch, whose caption says what goes where; the profile (`me.md`: Edit,
+/// Settings → Summaries → What it knows, personal context (design 2026-12-06):
+/// the opt-in switch, whose line says what goes to whom; the profile (`me.md`: Edit,
 /// its size); the people files (how many, Rebuild); the folder; and a preview
 /// of exactly what the next summary would carry. No illustration.
-struct SettingsPersonalContextSection: View {
+struct SettingsPersonalContextRows: View {
     @EnvironmentObject private var controller: RecordingController
-
-    /// The provider summaries resolve to now (nil until the first status lands).
-    let provider: AIProvider?
 
     @State private var enabled = false
     @State private var profileCharacters: Int?
     @State private var peopleFiles = 0
     @State private var isRebuilding = false
-    @State private var preview: PreviewContent?
 
     var body: some View {
-        Section {
-            Toggle("Use personal context in summaries", isOn: Binding(
+        SettingsToggle(
+            "Use personal context in summaries",
+            line: SettingsText.personalContext(summaryAI: controller.aiInUse(.summary)),
+            isOn: Binding(
                 get: { enabled },
                 set: { on in
                     enabled = on
                     controller.updatePersonalContext(on)
                     refresh()
                 }
-            ))
+            ),
+            help: SettingsHelpPopover(
+                about: "Use personal context in summaries", text: SettingsHelp.personalContext(folder: contextFolderLabel)))
             .disabled(DemoMode.isOn)
+            // On the row that is always there: a modifier on them all would
+            // apply to each.
+            .onAppear {
+                enabled = controller.settings.personalContext
+                refresh()
+            }
 
-            if enabled {
-                LabeledContent("Profile") {
-                    HStack(spacing: KleothMetrics.spacingM) {
-                        Text(profileLabel)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                        Button("Edit Profile") { editProfile() }
-                    }
-                }
-                LabeledContent("People") {
-                    HStack(spacing: KleothMetrics.spacingM) {
-                        Text(peopleFiles == 1 ? "1 file" : "\(peopleFiles) files")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                        Button(isRebuilding ? "Rebuilding…" : "Rebuild") { rebuildPeople() }
-                            .disabled(isRebuilding)
-                            .help(SettingsText.peopleFiles)
-                    }
-                }
-                LabeledContent("Folder") {
-                    HStack(spacing: KleothMetrics.spacingM) {
-                        Button("Show in Finder") { showFolder() }
-                        Button("Preview…") { showPreview() }
-                            .help("Exactly what the next summary of your newest meeting would carry")
-                    }
+        if enabled {
+            LabeledContent("Profile") {
+                HStack(spacing: KleothMetrics.spacingM) {
+                    Text(profileLabel)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Button("Edit Profile") { editProfile() }
                 }
             }
-        } header: {
-            Text("Personal context")
-        } footer: {
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, KleothMetrics.spacingXS)
-        }
-        .onAppear {
-            enabled = controller.settings.personalContext
-            refresh()
-        }
-        .sheet(item: $preview) { content in
-            PersonalContextPreviewSheet(content: content)
+            LabeledContent {
+                HStack(spacing: KleothMetrics.spacingM) {
+                    Text(peopleFiles == 1 ? "1 file" : "\(peopleFiles) files")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Button(isRebuilding ? "Rebuilding…" : "Rebuild") { rebuildPeople() }
+                        .disabled(isRebuilding)
+                }
+            } label: {
+                SettingsRowLabel("People", SettingsText.peopleFiles)
+            }
+            LabeledContent("Folder") {
+                HStack(spacing: KleothMetrics.spacingM) {
+                    Button("Show in Finder") { showFolder() }
+                    Button("Preview…") { showPreview() }
+                        .help("Exactly what the next summary of your newest meeting would carry")
+                }
+            }
         }
     }
 
     // MARK: - Words
-
-    private var caption: String {
-        let destination: String
-        switch provider {
-        case .localServer?: destination = "your local server"
-        case let provider?: destination = "\(provider.displayName), a cloud service"
-        case nil: destination = "your summary provider"
-        }
-        return "Off by default. On: each summary request also carries your profile (me.md), what Kleoth knows about the meeting's people and your notes in their files, the calendar event's notes, and the TL;DR and tasks of up to three earlier meetings that everyone in this one was in — at most 6,000 characters, quoted as data. It goes only to the summary provider, now \(destination). Before it goes, Kleoth removes e-mail addresses, link passwords and passcode or PIN lines from it; anything else you or an invite wrote goes as written. Everything is a plain file in \(contextFolderLabel), and each meeting's context.json shows what its summary was sent."
-    }
 
     private var contextFolderLabel: String {
         (files.directory.path as NSString).abbreviatingWithTildeInPath
@@ -145,43 +127,37 @@ struct SettingsPersonalContextSection: View {
             let result = await Task.detached(priority: .userInitiated) {
                 PersonalContext(outputDir: outputDir).preview()
             }.value
-            preview = PreviewContent(block: result.block)
+            SettingsRouting.shared.open(PersonalContextPreviewSheet(block: result.block))
         }
     }
 }
 
-/// What the preview sheet shows.
-struct PreviewContent: Identifiable {
-    let id = UUID()
-    let block: PersonalContextBlock?
-}
-
 /// The block as the next summary would carry it, with its sources.
 private struct PersonalContextPreviewSheet: View {
-    let content: PreviewContent
+    let block: PersonalContextBlock?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
             Text("Personal context preview")
-                .font(.headline)
-            if content.block != nil {
+                .font(KleothFont.section)
+            if block != nil {
                 Text(SettingsText.previewSample)
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(.secondary)
             }
             ScrollView {
-                Text(content.block?.text ?? SettingsText.previewEmpty)
-                    .font(.system(.caption, design: .monospaced))
+                Text(block?.text ?? SettingsText.previewEmpty)
+                    .font(KleothFont.small.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(KleothMetrics.spacingS)
             }
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            if let block = content.block {
+            if let block {
                 Text(sourcesLine(block))
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

@@ -34,111 +34,87 @@ struct SettingsSummariesPage: View {
     }
 
     var body: some View {
-        summarizationSection
-        SettingsPersonalContextSection(provider: provider)
-        SettingsDictionarySection(text: $dictionaryText)
+        writerSection
+        Section {
+            SettingsPersonalContextRows()
+            SettingsSpellingsRow(text: $dictionaryText)
+        } header: {
+            SettingsSectionTitle("What it knows")
+        }
         SettingsCoversSection(
             coverEngine: $coverEngine, coverAutomatic: $coverAutomatic, coverStyle: $coverStyle, coverModel: $coverModel)
             .id(SettingsAnchor.covers)
     }
 
-    /// The AI that writes the summaries now; nil while there is none that can.
-    private var provider: AIProvider? {
-        if case .model(let provider) = models.row { return provider }
-        return nil
-    }
-
-    private var summarizationSection: some View {
+    /// The AI in use, which AI and Keys sets, and its model.
+    private var writerSection: some View {
         Section {
+            LabeledContent {
+                HStack(spacing: KleothMetrics.spacingS) {
+                    Text(writer)
+                        .foregroundStyle(.secondary)
+                    Button("Change…") { SettingsRouting.shared.go(to: .aiAndKeys, anchor: .provider) }
+                        .accessibilityLabel("Change who writes summaries")
+                }
+            } label: {
+                SettingsRowLabel("Written by", SettingsText.summaryModel(controller.aiInUse(.summary)))
+            }
             AIModelControl(title: "Model", row: models.row, task: .summary,
                            model: $providerModel, serverModels: models.server) {
-                Picker("Default model", selection: $selectedModel) {
-                    ForEach(models.catalog, id: \.self) { model in
-                        Text(model == ModelCatalog.defaultModel ? "\(model)  (default)" : model).tag(model)
+                LabeledContent("Model") {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        if models.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        SettingsRefreshButton(
+                            label: "Refresh model list", help: "Refresh the model list from OpenRouter", action: refreshModels)
+                            .disabled(models.isRefreshing)
+                        Picker("Model", selection: $selectedModel) {
+                            ForEach(models.catalog, id: \.self) { model in
+                                Text(model == ModelCatalog.defaultModel ? "\(model)  (default)" : model).tag(model)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .onChange(of: selectedModel) { _, newValue in
+                            guard newValue != controller.settings.defaultModel else { return }
+                            controller.updateDefaultModel(newValue)
+                        }
                     }
-                }
-                .onChange(of: selectedModel) { _, newValue in
-                    guard newValue != controller.settings.defaultModel else { return }
-                    controller.updateDefaultModel(newValue)
                 }
             }
         } header: {
-            HStack(spacing: KleothMetrics.spacingS) {
-                Text("Summarization")
-                if models.row == .model(.openRouter) {
-                    if models.isRefreshing {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    SettingsRefreshButton(
-                        label: "Refresh model list", help: "Refresh the model list from OpenRouter", action: refreshModels)
-                        .disabled(models.isRefreshing)
-                }
-            }
-        } footer: {
-            SettingsFooter(SettingsText.summaryModel(controller.aiInUse(.summary)))
+            SettingsSectionTitle("Who writes")
+        }
+    }
+
+    private var writer: String {
+        switch models.row {
+        case .model(let provider), .notUsable(let provider, _): provider.displayName
+        case .notSetUp: "None"
+        case .checking: "…"
         }
     }
 }
 
-/// The personal dictionary as text, one term a line, with the count and who
-/// gets it. On two pages: Summaries and Dictation.
-struct SettingsDictionarySection: View {
+/// Names and spellings: how many, and the list in a sheet, which says who gets
+/// it. On two pages: Summaries and Dictation.
+struct SettingsSpellingsRow: View {
     @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var dictation: DictationController
 
     /// Owned by `SettingsView`, which writes what is still pending when the
     /// page changes or the window closes.
     @Binding var text: String
-    @State private var saveTask: Task<Void, Never>?
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-                Text("Personal dictionary")
-                    .font(.callout)
-                TextEditor(text: typed)
-                    .font(.callout.monospaced())
-                    .frame(minHeight: 90)
-                    .scrollContentBackground(.hidden)
-                    .padding(KleothMetrics.spacingXS)
-                    .background(
-                        Color(nsColor: .textBackgroundColor),
-                        in: RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusControl, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusControl, style: .continuous)
-                            .strokeBorder(KleothPalette.hairlineStroke, lineWidth: KleothMetrics.hairline)
-                    )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(count)
-                    Text(SettingsText.namesAndSpellings(readers))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, KleothMetrics.spacingXS)
+        LabeledContent {
+            Button("Edit…") { SettingsRouting.shared.open(SpellingsSheet(text: $text, readers: readers)) }
+                .accessibilityLabel("Edit names and spellings")
+        } label: {
+            SettingsRowLabel("Names and spellings", count)
         }
-    }
-
-    /// Saves 0.5 s after the last key: once per key would rewrite
-    /// `dictionary.json` a hundred times a line. In the setter, which runs
-    /// only for typing: the window's own load must write nothing.
-    private var typed: Binding<String> {
-        Binding(
-            get: { text },
-            set: { newValue in
-                guard newValue != text else { return }
-                text = newValue
-                saveTask?.cancel()
-                saveTask = Task {
-                    try? await Task.sleep(for: .seconds(0.5))
-                    guard !Task.isCancelled else { return }
-                    dictation.saveDictionaryTerms(PersonalDictionaryStore.parse(text: newValue))
-                }
-            }
-        )
     }
 
     private var count: String {
