@@ -536,11 +536,11 @@ final class AfterMeetingController: ObservableObject {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// What Settings shows in a demo picture. Nothing is written.
+    /// What Settings and a meeting's page show in a demo picture. Nothing is written.
     func showInDemo(
         settings: AfterMeetingSettings, liveCheck: LiveCheckSettings, remindersAccess: ReminderStore.Access,
         reminderLists: [ReminderList] = [], lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:],
-        testResult: TestResult? = nil
+        testResult: TestResult? = nil, records: [URL: AfterMeetingRecord] = [:]
     ) {
         guard DemoMode.isOn else { return }
         self.settings = settings
@@ -549,6 +549,7 @@ final class AfterMeetingController: ObservableObject {
         self.reminderLists = reminderLists
         self.lastResults = lastResults
         self.testResult = testResult
+        self.records = Dictionary(uniqueKeysWithValues: records.map { (Self.key($0.key), $0.value) })
     }
 
     // MARK: - Helpers

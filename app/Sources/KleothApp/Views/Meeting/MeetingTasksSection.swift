@@ -3,12 +3,14 @@ import KleothCore
 import SwiftUI
 
 /// A meeting's ticks. A click shows at once; reads and writes go one after the other on a queue of their own, and a read
-/// that began before the last click is dropped (`MeetingTicksState`). A demo writes nothing.
+/// that began before the last click is dropped (`MeetingTicksState`). A demo writes nothing, but for its own check.
 @MainActor final class MeetingTicksModel: ObservableObject {
     @Published private var state: MeetingTicksState
     private let directory: URL
     /// One for all pages: a page opened again reads after what the last one wrote.
     private static let queue = DispatchQueue(label: "dev.kleoth.ticks", qos: .userInitiated)
+    /// Only the `page` script sets it, over a copy of invented meetings.
+    static var savesInDemo = false
 
     var ticks: MeetingTicks { state.ticks }
     /// Why the last tick wasn't saved.
@@ -30,7 +32,7 @@ import SwiftUI
     }
 
     func set(_ done: Bool, for item: ActionItem) {
-        guard let click = state.click(done, item), !DemoMode.isOn else { return }
+        guard let click = state.click(done, item), !DemoMode.isOn || Self.savesInDemo else { return }
         let directory = directory
         Self.queue.async {
             let store = MeetingTaskStore()

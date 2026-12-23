@@ -12,8 +12,8 @@ import os
 /// A cover is decoration, so this controller never touches the meeting's own
 /// state: it never marks a meeting as processing (rename, re-transcribe,
 /// Remove Transcription and delete stay available), writes no status line and
-/// posts no notification. A failure shows only on the meeting page's cover
-/// chip and at the top of the cover menu, from `failures`, which is memory only.
+/// posts no notification. A failure shows only in the line under the meeting
+/// page's facts and at the top of the cover menu, from `failures`, which is memory only.
 ///
 /// Two queues, one per kind of cost:
 /// - a local-server cover joins `RecordingController`'s pipeline queue,
@@ -41,7 +41,7 @@ final class CoverController: ObservableObject {
     /// holds are shown, so the films can show the page as it looks with them.
     var showsCovers: Bool { engine != nil || DemoMode.isOn }
     /// Standardized meeting paths with a cover job queued or running — the
-    /// spinner on the row tile, the page chip and the band. Not
+    /// spinner on the row tile and in the line under the page's facts. Not
     /// `processingPaths`: a cover never blocks the meeting.
     @Published private(set) var busyPaths: Set<String> = []
     /// Standardized meeting path → the §5 line ("Couldn't draw a cover — …").
@@ -415,7 +415,7 @@ final class CoverController: ObservableObject {
     }
 
     /// Resolves the scene provider and the image engine, then draws. Every
-    /// failure becomes the meeting's cover line (the page chip and the menu)
+    /// failure becomes the meeting's cover line (on the page and in the menu)
     /// through `fail(_:in:error:)`; the copy is §5's, from
     /// `CoverDrawing.message(for:engine:)`, except the one line that names no
     /// engine because no scene could be written at all.
@@ -474,7 +474,7 @@ final class CoverController: ObservableObject {
         }
     }
 
-    /// Pins `line` on `dir`'s cover chip and menu and logs `error` — unless
+    /// Pins `line` on `dir`'s page and cover menu and logs `error` — unless
     /// the job was cancelled (Covers → Off: §5 shows nothing, and a stale line
     /// must not land on a job queued after it) or the meeting is gone (deleted
     /// mid-draw: "a deleted meeting shows nothing", and `forget` has already
