@@ -115,6 +115,31 @@ public enum SettingsText {
         }
     }
 
+    /// The engine in the picker. One that can't draw says why, before it is
+    /// picked; the server's address stays out, it is in `coverEngineState`.
+    public static func coverEngineChoice(_ engine: CoverEngine, _ availability: ProviderAvailability?) -> String {
+        guard case .unavailable(let reason)? = availability else { return engine.displayName }
+        let short = engine == .localServer ? "no server" : reason.prefix(1).lowercased() + reason.dropFirst()
+        return "\(engine.displayName) (\(short))"
+    }
+
+    /// The picked engine's state in the detector's words, and what to do when
+    /// it can't draw. A missing key has a button beside it instead.
+    public static func coverEngineState(_ engine: CoverEngine, _ availability: ProviderAvailability?) -> String {
+        switch availability {
+        case nil: return "…"
+        case .available(let detail, _)?: return detail
+        case .unavailable(let reason)?:
+            switch (engine, reason) {
+            case (.openRouter, _): return "\(reason)."
+            case (.localServer, _): return "\(reason). Start it, or change the address."
+            case (.codex, "Not installed"): return "\(reason). Install Codex and sign in."
+            case (.codex, "Not signed in"): return "\(reason). Run codex login in Terminal."
+            case (.codex, _): return "\(reason). Try codex login status in Terminal."
+            }
+        }
+    }
+
     // MARK: - Something is sent
 
     public static let backgroundTranscription = "Sends the whole call's sound to ElevenLabs, also when you never press."
@@ -212,7 +237,7 @@ public enum SettingsText {
 
     public static func summaryModel(_ ai: AIInUse) -> String {
         guard let name = ai.name else { return "No AI is set up. Choose one in AI and Keys." }
-        return "The transcript goes to \(name). Choose the AI in AI and Keys."
+        return "The transcript goes to \(name)."
     }
 
     /// The summary AI writes the scene, the engine draws it.

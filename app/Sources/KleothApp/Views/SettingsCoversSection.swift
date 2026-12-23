@@ -5,8 +5,8 @@ import KleothCore
 /// `2026-09-24-meeting-illustrations.md` §3.1 and
 /// `2026-12-16-covers-looks-and-rating.md` §2, §5). The engine picker is the
 /// opt-in — Off by default, because every engine spends money, plan quota or
-/// GPU memory — with a live status line per engine; once an engine is picked,
-/// the automatic toggle, the look and (for the HTTP engines) the image model.
+/// GPU memory. An engine that can't draw says so in the picker; the picked one's
+/// state is under it, with what to do. Once an engine is picked, the automatic toggle, the look and (for the HTTP engines) the image model.
 /// Plain rows and short captions: no artwork in Settings, and no
 /// prices, since money stays in AI and Keys, Usage.
 ///
@@ -36,13 +36,9 @@ struct SettingsCoversSection: View {
 
     var body: some View {
         Section {
-            Picker(selection: $coverEngine) {
-                Text("Off").tag(CoverEngine.offValue)
-                ForEach(CoverEngine.allCases) { engine in
-                    Text(engine.displayName).tag(engine.rawValue)
-                }
-            } label: {
-                SettingsRowLabel("Covers", line)
+            VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
+                enginePicker
+                if let engine = pickedEngine { state(of: engine) }
             }
             // `SettingsView` fills the model field for the new engine, after it
             // wrote what was typed for the old one.
@@ -50,7 +46,7 @@ struct SettingsCoversSection: View {
                 guard newValue != stored.engineStorageValue else { return }
                 controller.updateCoverEngine(CoverEngine(rawValue: newValue))
             }
-            // Keep the status lines honest while the window is open. Cheap: the
+            // Keep the states honest while the window is open. Cheap: the
             // shared detector caches for 10 min, so this only picks up changes.
             // It rides on the always-present picker row, not the Section — a
             // `Form` should see an unmodified `Section` (the provider section's
@@ -59,14 +55,6 @@ struct SettingsCoversSection: View {
                 while !Task.isCancelled {
                     status = await AppConfig.coverStatus()
                     try? await Task.sleep(for: .seconds(5))
-                }
-            }
-
-            ForEach(CoverEngine.allCases) { engine in
-                LabeledContent(engine.displayName) {
-                    Text(statusText(engine))
-                        .foregroundStyle(isAvailable(engine) ? Color.primary : Color.secondary)
-                        .multilineTextAlignment(.trailing)
                 }
             }
 
@@ -106,20 +94,63 @@ struct SettingsCoversSection: View {
         }
     }
 
-    // MARK: - Status
+    // MARK: - Engine
 
-    private func isAvailable(_ engine: CoverEngine) -> Bool {
-        status[engine]?.isAvailable ?? false
+    /// The closed picker shows only the name where macOS allows it (15): the
+    /// reason stands right under it.
+    @ViewBuilder
+    private var enginePicker: some View {
+        if #available(macOS 15, *) {
+            Picker(selection: $coverEngine) {
+                engineChoices
+            } label: {
+                SettingsRowLabel("Drawn by", line)
+            } currentValueLabel: {
+                Text(pickedEngine?.displayName ?? "Off")
+            }
+        } else {
+            Picker(selection: $coverEngine) {
+                engineChoices
+            } label: {
+                SettingsRowLabel("Drawn by", line)
+            }
+        }
     }
 
-    /// The engine's status line; "…" until the first status lands, as the AI
-    /// provider rows read while the detector is still checking.
-    private func statusText(_ engine: CoverEngine) -> String {
-        switch status[engine] {
-        case let .available(detail, _): return detail
-        case let .unavailable(reason): return reason
-        case nil: return "…"
+    @ViewBuilder
+    private var engineChoices: some View {
+        Text("Off").tag(CoverEngine.offValue)
+        ForEach(CoverEngine.allCases) { engine in
+            Text(SettingsText.coverEngineChoice(engine, status[engine])).tag(engine.rawValue)
         }
+    }
+
+    private func state(of engine: CoverEngine) -> some View {
+        let text = SettingsText.coverEngineState(engine, status[engine])
+        return HStack(spacing: KleothMetrics.spacingS) {
+            switch status[engine] {
+            case nil:
+                Text(text)
+                    .foregroundStyle(.secondary)
+            case .available?:
+                // No check mark: a server that is up may still lack the model,
+                // and then this line says what to run.
+                Text(text)
+            case .unavailable?:
+                KleothStatusLabel(text, systemImage: "exclamationmark.triangle.fill", tone: .failure)
+                Spacer(minLength: KleothMetrics.spacingS)
+                switch engine {
+                case .openRouter:
+                    Button("Add Key…") { SettingsRouting.shared.go(to: .aiAndKeys, anchor: .keys) }
+                case .localServer:
+                    Button("Change…") { SettingsRouting.shared.go(to: .aiAndKeys, anchor: .provider) }
+                        .accessibilityLabel("Change the server's address")
+                case .codex:
+                    EmptyView()
+                }
+            }
+        }
+        .font(KleothFont.small)
     }
 
     // MARK: - Line

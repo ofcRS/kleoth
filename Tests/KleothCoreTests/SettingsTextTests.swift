@@ -33,7 +33,51 @@ import Testing
          SettingsText.noMeetings, SettingsText.userName, SettingsText.offerCalls, SettingsText.modelNotDownloaded,
          SettingsText.elevenLabsKey, SettingsText.automations, SettingsText.command, SettingsText.microphoneAccess,
          SettingsText.callAudio, SettingsText.callAudioState, SettingsText.remindersAccess]
-            + CoverEngine.allCases.map(SettingsText.coverEngine)
+            + CoverEngine.allCases.map(SettingsText.coverEngine) + coverStates
+    }
+
+    /// What `ProviderDetector` says of an engine that can't draw.
+    static let engineProblems: [(CoverEngine, String)] = [
+        (.openRouter, "No API key"), (.codex, "Not installed"), (.codex, "Not signed in"), (.codex, "Did not answer"),
+        (.localServer, "No server at http://localhost:11434"), (.localServer, "Not detected"),
+    ]
+
+    static var coverStates: [String] {
+        engineProblems.map { SettingsText.coverEngineState($0, .unavailable(reason: $1)) }
+    }
+
+    /// The state keeps the detector's words whole and says what to do; the
+    /// picker's item is short.
+    @Test func anEngineThatCannotDrawSaysWhyAndWhatToDo() {
+        #expect(Self.coverStates == [
+            "No API key.",      // beside Add Key…
+            "Not installed. Install Codex and sign in.",
+            "Not signed in. Run codex login in Terminal.",
+            "Did not answer. Try codex login status in Terminal.",
+            "No server at http://localhost:11434. Start it, or change the address.",
+            "Not detected. Start it, or change the address.",
+        ])
+        #expect(Self.engineProblems.map { SettingsText.coverEngineChoice($0, .unavailable(reason: $1)) } == [
+            "OpenRouter (no API key)", "Codex (not installed)", "Codex (not signed in)", "Codex (did not answer)",
+            "Local server (no server)", "Local server (no server)",
+        ])
+    }
+
+    @Test func anEngineThatCanDrawKeepsItsDetail() {
+        for engine in CoverEngine.allCases {
+            let ready = ProviderAvailability.available(detail: "Ollama at gpu-box:11434 · run ollama pull x/flux2-klein")
+            #expect(SettingsText.coverEngineState(engine, ready) == "Ollama at gpu-box:11434 · run ollama pull x/flux2-klein")
+            #expect(SettingsText.coverEngineChoice(engine, ready) == engine.displayName)
+            // Still being looked up: nothing is claimed.
+            #expect(SettingsText.coverEngineChoice(engine, nil) == engine.displayName)
+        }
+        #expect(SettingsText.coverEngineState(.codex, nil) == "…")
+    }
+
+    /// The button beside "Written by" leads to AI and Keys; only without an AI does the line say so.
+    @Test func writtenByNamesTheReceiverOnly() {
+        #expect(SettingsText.summaryModel(.named(.claudeCode)) == "The transcript goes to Claude Code.")
+        #expect(SettingsText.summaryModel(.notSetUp) == "No AI is set up. Choose one in AI and Keys.")
     }
 
     static let messages: [String] = [
@@ -280,7 +324,8 @@ import Testing
                          SettingsText.modelNotDownloaded],
             "Summaries": [SettingsText.summaryModel(local), SettingsText.personalContext(summaryAI: local),
                           SettingsText.peopleFiles, SettingsText.covers(engine: .openRouter, summaryAI: local),
-                          SettingsText.coverEngine(.openRouter), SettingsText.randomLook],
+                          SettingsText.coverEngine(.openRouter), SettingsText.randomLook,
+                          SettingsText.coverEngineState(.localServer, .unavailable(reason: "No server at http://localhost:11434"))],
             "Dictation": [SettingsText.dictation(ai: local, localServer: there), SettingsText.accessibility,
                           SettingsText.shortcutSilent, SettingsText.fnKey, SettingsText.shortDictations,
                           SettingsText.textAround(ai: local)],

@@ -28,7 +28,7 @@ struct AIModelControl<Catalog: View>: View {
 }
 
 /// The model control for a non-OpenRouter provider (OpenRouter keeps its
-/// catalog picker in `SettingsView` / `SettingsDictationSection`). What it
+/// catalog picker in `SettingsSummariesPage` / `SettingsDictationPage`). What it
 /// renders follows `AIProvider.modelChoice`.
 ///
 /// **Everything committed from here is a user edit.** `model` is also written

@@ -190,7 +190,7 @@ struct SettingsAccessibilityRow: View {
                         Text("Accessibility access")
                             .font(.callout)
                         Text(SettingsText.accessibility)
-                            .font(.caption)
+                            .font(KleothFont.small)
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: KleothMetrics.spacingM)
@@ -198,7 +198,7 @@ struct SettingsAccessibilityRow: View {
                     Button("Open System Settings") { AccessibilityPermission.openSystemSettings() }
                 }
                 Text(SettingsText.shortcutSilent)
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(.secondary)
             }
         }
@@ -261,7 +261,7 @@ struct SettingsFooter: View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             ForEach(texts, id: \.self) { Text($0) }
         }
-        .font(.caption)
+        .font(KleothFont.small)
         .foregroundStyle(.secondary)
         .padding(.top, KleothMetrics.spacingXS)
     }

@@ -39,7 +39,7 @@ struct SettingsAIProviderSection: View {
             // detector caches for 10 min, so this only picks up changes. It
             // rides on the always-present picker row rather than the Section
             // itself — a `Form` should see an unmodified `Section` (the same
-            // reason `SettingsDictationSection` polls from its toggle row).
+            // reason `SettingsDictationPage` polls from its toggle row).
             .task {
                 while !Task.isCancelled {
                     await controller.refreshProviderStatus()

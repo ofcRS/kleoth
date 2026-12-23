@@ -56,7 +56,7 @@ protocol DictationHotkeyMonitoring: AnyObject {
 }
 
 // MARK: How views reach the controller
-// Every SwiftUI view that touches dictation (`SettingsDictationSection`, `DictationsListView`,
+// Every SwiftUI view that touches dictation (`SettingsDictationPage`, `DictationsListView`,
 // `DictationDetailView`, the optional `MenuView` button) declares
 //     @EnvironmentObject private var dictation: DictationController
 // and NOTHING else — never `DictationController.shared`: reading `@Published` through a plain

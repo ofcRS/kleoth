@@ -381,16 +381,23 @@ enum AppConfig {
             localTransport: CoverEngineFactory.localTransport)
     }
 
-    /// One status line per engine for Settings → Meetings → Covers (§3.1).
+    /// What `coverStatus` looks at in a demo picture; nil: nothing is known.
+    @MainActor static var demoCoverFacts: (snapshot: ProviderSnapshot, settings: Settings)?
+
+    /// Each engine's state for Settings → Summaries → Covers (§3.1).
     /// Read from the shared detector's snapshot, so it runs no probes of its
     /// own while the cache is warm. OpenRouter and Codex show their provider
     /// rows as they are; the local server's row names the image model instead
     /// of the server's model count.
     static func coverStatus() async -> [CoverEngine: ProviderAvailability] {
-        // A demo launch probes nothing; Settings is never filmed.
-        if DemoMode.isOn { return [:] }
+        // A demo launch probes nothing.
+        if DemoMode.isOn { return await demoCoverFacts.map { coverStatus($0.snapshot, settings: $0.settings) } ?? [:] }
         let settings = settings()
         let snapshot = await detector.snapshot(settings: settings.effectiveProviderSettings, openRouterKey: credentials().openRouterKey)
+        return coverStatus(snapshot, settings: settings)
+    }
+
+    private static func coverStatus(_ snapshot: ProviderSnapshot, settings: Settings) -> [CoverEngine: ProviderAvailability] {
         var status: [CoverEngine: ProviderAvailability] = [:]
         status[.openRouter] = snapshot[.openRouter] ?? .unavailable(reason: "No API key")    // "API key set" / "No API key"
         status[.codex] = snapshot[.codex] ?? .unavailable(reason: "Not installed")           // "Codex 0.153.4 · signed in" / "Not installed" / "Not signed in"

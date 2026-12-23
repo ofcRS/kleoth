@@ -19,6 +19,7 @@ extension DemoDirector {
             recording.userName = state.userName
             recording.showInDemo(settings: state.settings, credentials: state.credentials, providerStatus: state.status,
                                  calendar: state.isAllowed, microphone: state.isAllowed.map { $0 ? .authorized : .denied })
+            AppConfig.demoCoverFacts = (state.status.snapshot, state.settings)
             dictation.showInDemo(settings: state.settings, isTrusted: state.isAllowed == true)
             detection.showInDemo(isEnabled: state.settings.meetingDetection, ignored: state.settings.meetingDetectionIgnored,
                                  unavailableReason: state.detectionProblem)
@@ -60,6 +61,12 @@ extension DemoDirector {
                     open(page)
                     await draw(SettingsView(height: 900), 900, "\(state.name), \(page.title)", grows: { SettingsView(height: $0) })
                 }
+            }
+
+            for state in SettingsState.coverEngines(folder: DemoMode.outputDir) {
+                show(state)
+                open(.summaries)
+                await draw(SettingsView(height: 900), 900, "covers, \(state.name)", grows: { SettingsView(height: $0) })
             }
 
             // The prompt's text is there, the AI isn't.
@@ -246,6 +253,28 @@ private struct SettingsState {
             .openRouter: .available(detail: "API key set"),
         ])
         return state
+    }
+
+    /// Covers by each engine, in each of its states.
+    static func coverEngines(folder: URL) -> [SettingsState] {
+        let ollama = ProviderAvailability.available(detail: "localhost:11434 · 1 model", models: ["qwen3:14b"])
+        let states: [(String, CoverEngine, ProviderSnapshot)] = [
+            ("Codex ready", .codex, [.codex: .available(detail: "Codex 0.153.4 · signed in")]),
+            ("Codex not signed in", .codex, [.codex: .unavailable(reason: "Not signed in")]),
+            ("Codex not installed", .codex, [:]),
+            ("Codex did not answer", .codex, [.codex: .unavailable(reason: "Did not answer")]),
+            ("no OpenRouter key", .openRouter, [.openRouter: .unavailable(reason: "No API key")]),
+            ("no image model on the server", .localServer, [.localServer: ollama]),
+            ("no server", .localServer, [.localServer: .unavailable(reason: "No server at http://localhost:11434")]),
+        ]
+        return states.map { name, engine, known in
+            var state = on(folder: folder)
+            state.name = name
+            state.settings.coverSettings.engine = engine
+            state.status = ProviderStatus(snapshot: state.status.snapshot.merging(known) { $1 },
+                                          summary: state.status.summary, dictation: state.status.dictation)
+            return state
+        }
     }
 
     private static func switchedOn(folder: URL) -> KleothCore.Settings {
