@@ -108,7 +108,7 @@ struct DictationsListView: View {
                 )
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
     }
 
     @ViewBuilder

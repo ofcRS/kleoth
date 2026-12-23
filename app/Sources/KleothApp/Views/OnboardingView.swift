@@ -434,7 +434,7 @@ struct OnboardingView: View {
 
     /// The persistent footer: a Skip affordance on welcome, the step-dot indicator,
     /// and the Back/Continue (or finish) controls. The primary action is the single
-    /// glass/prominent element per step.
+    /// prominent element per step.
     private var footer: some View {
         HStack(spacing: KleothMetrics.spacingM) {
             leadingFooterControl

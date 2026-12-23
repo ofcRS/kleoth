@@ -24,7 +24,7 @@ With full Xcode active, `swift test` (in the repo root) also runs without the ex
 swift run --package-path app KleothApp     # compiles and launches the executable
 ```
 
-This runs the executable directly. To behave as a proper **menu-bar agent** (no Dock icon, persistent) it must be wrapped in an `.app` bundle (next step).
+This runs the executable directly, with the controls from before macOS 26: SwiftPM names the minimum macOS as the SDK. `app/make-app.sh` builds the current look. To behave as a proper **menu-bar agent** (no Dock icon, persistent) it must be wrapped in an `.app` bundle (next step).
 
 > **Package-identity note:** SwiftPM derives a path dependency's identity from the directory's basename. The repo directory is `kleoth-app`, so `app/Package.swift` references the core product as `.product(name: "KleothCore", package: "kleoth-app")`. If you rename the repo directory to `kleoth`, update that `package:` string to match.
 

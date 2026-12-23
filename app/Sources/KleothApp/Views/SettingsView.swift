@@ -1177,7 +1177,13 @@ private struct SidebarMaterial: NSViewRepresentable {
         let view = NSVisualEffectView()
         view.material = .sidebar
         view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
+        if #available(macOS 26, *) {
+            // Solid: the see-through backdrop of an active window leaves the
+            // grey selection of an unfocused list almost invisible.
+            view.state = .inactive
+        } else {
+            view.state = .followsWindowActiveState
+        }
         return view
     }
 

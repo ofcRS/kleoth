@@ -11,9 +11,10 @@ import KleothCore
 //
 // Direction: system materials (`.regularMaterial` / `.thinMaterial`), SF Pro,
 // the user's *system accent* (`Color.accentColor` — never a hardcoded brand
-// hue), hairline strokes, and rounded cards. Liquid Glass is reserved for the
-// single hero element (the record button, see `MeetingFormatting.swift`); all
-// content here sits on materials, per Apple's HIG. macOS 26 niceties are gated
+// hue), hairline strokes, and rounded cards. Glass comes from the
+// system (sidebars and toolbars on macOS 26); our own is the pill and the
+// Check that card. All content here sits on materials, per Apple's HIG.
+// macOS 26 niceties are gated
 // behind `if #available(macOS 26, *)` and degrade gracefully below.
 
 // MARK: - Metrics
@@ -121,7 +122,8 @@ extension View {
     /// Wraps content in the standard Kleoth content card: interior padding, a
     /// `.regularMaterial` fill clipped to a rounded rect, and a hairline border.
     /// This is the primary container shape for grouped content — material, *not*
-    /// glass (glass is reserved for the record button).
+    /// glass (that is the system's sidebars and toolbars, the pill and the
+    /// Check that card).
     ///
     /// - Parameter padding: Interior padding. Defaults to `KleothMetrics.spacingL`.
     func kleothCard(padding: CGFloat = KleothMetrics.spacingL) -> some View {

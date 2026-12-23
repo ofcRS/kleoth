@@ -471,10 +471,11 @@ struct SettingsAfterMeetingSection: View {
 
     private func chooseCommand(turningOn: Bool) {
         let panel = NSOpenPanel()
+        // First: with the macOS 27 SDK it resets the two "can choose" flags.
+        panel.treatsFilePackagesAsDirectories = true
+        panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = true
         panel.prompt = turningOn ? "Turn On" : "Choose"
         panel.message = "A program or script (with its #! line, made executable) that Kleoth runs after each meeting."
         guard panel.runModal() == .OK, let url = panel.url else { return }

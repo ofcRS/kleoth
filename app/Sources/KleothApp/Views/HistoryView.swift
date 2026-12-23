@@ -48,7 +48,6 @@ struct HistoryScopePicker: View {
         .labelsHidden()
         .padding(.horizontal, KleothMetrics.spacingS)
         .padding(.vertical, KleothMetrics.spacingS)
-        .background(.bar)
     }
 }
 
@@ -259,7 +258,7 @@ struct HistoryView: View {
                 )
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { HistoryScopePicker(scope: $scope) }
+        .kleothSidebarHeader { HistoryScopePicker(scope: $scope) }
     }
 
     /// Context-menu body for a right-clicked set of rows. Rename only offers

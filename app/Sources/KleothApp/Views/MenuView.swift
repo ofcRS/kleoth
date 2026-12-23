@@ -7,7 +7,7 @@ import KleothCore
 /// window (opened from here), not in this cramped popover.
 ///
 /// Visual direction is the shared "refined native macOS 26 Tahoe" system: the
-/// record button is the single Liquid Glass hero (`kleothProminentButton`),
+/// record button is the single prominent button (`kleothProminentButton`),
 /// everything else sits on system materials and pulls spacing, color, and
 /// building blocks from `KleothTheme` so the popover reads as one product with
 /// the History/Detail windows.
@@ -260,7 +260,7 @@ struct MenuView: View {
 
     // MARK: - Record control
 
-    /// The hero record button (the single glass element) and the transient
+    /// The hero record button (the single prominent one) and the transient
     /// status / model-download lines, grouped on one card so the popover's
     /// primary action reads as a distinct block. Deliberately money-free —
     /// provider usage lives in Settings → Usage, nowhere else.
@@ -321,7 +321,7 @@ struct MenuView: View {
 
     /// Start / stop / finalizing — the `dictationAccessNotice` look: a plain
     /// caption-sized label row, not a second hero button (the meeting record
-    /// button is the popover's single glass element and stays that way).
+    /// button is the popover's single prominent one and stays that way).
     @ViewBuilder
     private var screenRecordingRow: some View {
         if screenRecording.machineState == .saving {

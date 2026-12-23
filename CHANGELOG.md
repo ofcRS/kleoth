@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Windows and controls use the current macOS look on macOS 26 and 27.
+- Webhooks and AI servers on https at an IP address, localhost or a .local name need TLS 1.2 or newer. Others already did.
+
+### Fixed
+
+- The History window can be made shorter when nothing is selected.
+
 ## [0.9.0] — 2026-12-17
 
 ### Changed
@@ -64,6 +73,7 @@
 
 - After a meeting, Kleoth can write a note, add reminders, call a webhook or run a command. All off by default.
 - The webhook sends the summary to your URL. The transcript is sent only if you turn that on too.
+- Summarizing an old meeting again also runs the actions you turned on since, the webhook included.
 - Notes, reminders and webhooks leave out e-mail addresses.
 - Reminders asks for access when you turn it on.
 - Failures such as no network are retried for about 8 hours, then shown on the meeting.
