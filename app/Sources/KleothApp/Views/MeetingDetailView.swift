@@ -190,28 +190,38 @@ struct MeetingDetailView: View {
 
     var body: some View {
         let commands = commands
+        let cover = covers.showsCovers ? meeting.coverImageURL.map { MeetingCover($0, modifiedAt: meeting.coverModifiedAt) } : nil
+        let head = cover?.head ?? .none
+        let _ = page.scroll.head = head
         // Also keeps the split view from asking for the page's ideal size, which lays out the whole transcript.
         GeometryReader { pane in
             let isNarrow = pane.size.width < MeetingPageMetrics.narrow
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        let picture = covers.showsCovers ? meeting.coverImageURL : nil
-                        if let picture {
-                            MeetingCoverBand(
-                                meeting: meeting, picture: picture, width: pane.size.width, hasSummary: summary != nil,
-                                previewURL: $previewURL, scrollToRating: page.scroll.showRating)
+                        MeetingCoverBox(head: head) {
+                            if let cover {
+                                MeetingCoverBand(
+                                    meeting: meeting, picture: cover.file, width: pane.size.width, hasSummary: summary != nil,
+                                    previewURL: $previewURL, scrollToRating: page.scroll.showRating)
+                            }
                         }
                         parts(commands, isNarrow: isNarrow, isWide: pane.size.width > 640)
                             .frame(maxWidth: MeetingPageMetrics.column, alignment: .leading)
                             .padding(.horizontal, isNarrow ? MeetingPageMetrics.narrowSidePadding : MeetingPageMetrics.sidePadding)
-                            .padding(.top, picture == nil ? 0 : KleothMetrics.spacingL)
+                            .padding(.top, cover == nil ? 0 : KleothMetrics.spacingL)
                             .padding(.bottom, MeetingPageMetrics.bottomPadding)
                             .frame(maxWidth: .infinity)
+                            // A short page rests too.
+                            .frame(
+                                minHeight: pane.size.height + pane.safeAreaInsets.top - CoverPlace(width: pane.size.width, head: head).band,
+                                alignment: .top)
                     }
                     .background { MeetingPageMarker(part: .page, scroll: page.scroll) }
                     .background { MeetingPageScroller(scroll: page.scroll, proxy: proxy) }
                 }
+                // From the window's top: the picture lies under the toolbar.
+                .ignoresSafeArea(edges: .top)
                 .kleothSoftScrollEdge()
                 .mask { fade.ignoresSafeArea() }
             }
@@ -260,13 +270,22 @@ struct MeetingDetailView: View {
 
     // MARK: - The parts, in order
 
-    @ViewBuilder
     private func parts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
-        let content = page.content
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
-            MeetingPageHeader(meeting: meeting, content: content, editor: page.title, userNames: userNames)
-            cards(.underFacts)
-            switch content.summary {
+            VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
+                MeetingPageHeader(meeting: meeting, content: page.content, editor: page.title, scroll: page.scroll, userNames: userNames)
+                cards(.underFacts)
+            }
+            texts(commands, isNarrow: isNarrow, isWide: isWide)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // What is read stays where it is when something above it changes.
+                .background(alignment: .top) { MeetingPageMarker(part: .text, scroll: page.scroll) }
+        }
+    }
+
+    private func texts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
+            switch page.content.summary {
             case .missing:
                 EmptyView()
             case .unreadable(let savedText):
@@ -279,7 +298,7 @@ struct MeetingDetailView: View {
                 MeetingRating(meeting: meeting, isWide: isWide)
                     .id(MeetingPageScroll.ratingID)
             }
-            MeetingChecksSection(content.checks, canPlay: page.canPlay) { play(from: $0) }
+            MeetingChecksSection(page.content.checks, canPlay: page.canPlay) { play(from: $0) }
             if let summary {
                 if let overview = MeetingPageFacts.overview(summary.overview) {
                     MeetingOverviewSection(first: overview.first, rest: overview.rest)

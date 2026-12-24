@@ -66,13 +66,13 @@ import SwiftUI
     /// The meeting page's own scroll view, never another one.
     var scroll: NSScrollView? { DemoDirector.meetingScrollView(in: window) }
 
-    /// From the top of the page at rest.
-    var offset: CGFloat? { scroll.map { $0.contentView.bounds.minY + $0.contentInsets.top } }
+    /// 0 is the top of the whole picture, or of a page without one.
+    var offset: CGFloat? { scroll?.contentView.bounds.minY }
 
     func scroll(to offset: CGFloat) {
         guard let scroll, let document = scroll.documentView else { return }
         let end = document.frame.height - scroll.contentView.bounds.height
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(-scroll.contentInsets.top, min(end, offset - scroll.contentInsets.top))))
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, min(end, offset))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 

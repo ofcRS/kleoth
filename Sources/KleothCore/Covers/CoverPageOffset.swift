@@ -32,11 +32,14 @@ public struct CoverPageOffset: Sendable, Equatable {
 
     public init() {}
 
-    /// The clip moved. `text`: where the first text under the title is in the document.
-    public mutating func moved(to offset: CGFloat, _ shape: Shape, text: CGFloat?) {
+    /// The clip moved. `text`: where the first text under the title is in the document. False: not the reader, the page has
+    /// a shape that wasn't settled yet.
+    @discardableResult
+    public mutating func moved(to offset: CGFloat, _ shape: Shape, text: CGFloat?) -> Bool {
+        guard shape == self.shape else { return false }
         // Under half a point it is AppKit, which puts the page on whole pixels.
-        guard shape == self.shape, abs(offset - last) >= 0.5 else { return }
-        note(offset, shape, text)
+        if abs(offset - last) >= 0.5 { note(offset, shape, text) }
+        return true
     }
 
     /// The page was laid out. Nil: it is where it belongs.

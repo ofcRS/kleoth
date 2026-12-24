@@ -164,8 +164,6 @@ struct MeetingCoverBand: View {
     private static let bandPixelSize = 2048
 
     var body: some View {
-        let height = CoverHeroGeometry.bandHeight(forWidth: width)
-        let pictureHeight = CoverHeroGeometry.pictureHeight(bandHeight: height)
         // The band always sits in the meeting page's scroll view, which
         // `.scrollView` measures. Under Reduce Motion `CoverHeroGeometry`
         // returns no offset and no stretch (its rule is the only gate).
@@ -182,24 +180,12 @@ struct MeetingCoverBand: View {
         // picture rides on it as an overlay, so it can never widen the page.
         Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: height)
             .overlay {
                 if let image {
                     Image(nsImage: image)
                         .resizable()
                         .interpolation(.high)
                         .scaledToFill()
-                        // At least the band's width (fill) and taller than the
-                        // band by the reveal on each side, centred on it, so the
-                        // slide below never uncovers the background — whatever the
-                        // picture's aspect (a dropped-in `cover.png` need not be square).
-                        .frame(height: pictureHeight)
-                        // The picture's own top sits `reveal` above the band's, so
-                        // the band's minY is the picture's plus the reveal.
-                        .visualEffect { content, proxy in
-                            content.offset(y: CoverHeroGeometry.pictureOffset(
-                                minY: proxy.frame(in: .scrollView).minY + CoverHeroGeometry.reveal, reduceMotion: still))
-                        }
                 } else {
                     // The file is there but unreadable (a damaged drop-in, or it
                     // went to the Trash between the list reload and this render):
@@ -208,11 +194,6 @@ struct MeetingCoverBand: View {
                 }
             }
             .clipped()
-            // Pulled past the top: grow about the bottom edge to fill the gap.
-            .visualEffect { content, proxy in
-                content.scaleEffect(CoverHeroGeometry.stretchScale(
-                    minY: proxy.frame(in: .scrollView).minY, bandHeight: height, reduceMotion: still), anchor: .bottom)
-            }
             .contentShape(Rectangle())
             .onTapGesture { previewURL = picture }
             // The picture is one button to VoiceOver, with the click's action.

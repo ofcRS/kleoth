@@ -806,15 +806,14 @@ final class DemoDirector {
 
     // MARK: - Scrolling the meeting
 
-    // Every offset below is measured from the page AT REST: 0 is the page as
-    // it first appears, whatever the clip's raw origin. The meeting page's
-    // scroll view runs under the toolbar with a top content inset (52 pt on
-    // macOS 26), so at rest its clip bounds start at y = -inset, and a raw
-    // y = 0 would already be scrolled by the inset. What the page shows
-    // (`visibleHeight`) is the clip less its insets.
+    // Every offset below is measured from the document's top. A meeting's page
+    // starts there with its whole picture, under the toolbar, and has no inset;
+    // it opens at `MeetingPageScroll.rest`. A Settings page has the toolbar's
+    // height as an inset, so at rest its clip starts at y = -inset. What a page
+    // shows (`visibleHeight`) is the clip less its insets.
 
-    /// How far down the meeting each section header sits, in points from the
-    /// top of the page at rest — measured before the camera rolls.
+    /// How far down the meeting each section header sits, measured before the
+    /// camera rolls.
     private var sectionOffsets: [String: CGFloat] = [:]
 
     /// Pages through the meeting and reads the headers off its own window
@@ -843,7 +842,8 @@ final class DemoDirector {
                     // window's own orientation.
                     let top = box.maxY * window.frame.height
                     let fromTop = pageTop - top
-                    guard fromTop >= 0, fromTop < visible, box.minX * window.frame.width > visibleRect.minX + insets(of: scrollView).left else { continue }
+                    // Not what lies under the toolbar: the bar's title.
+                    guard fromTop >= CoverPlace.bar, fromTop < visible, box.minX * window.frame.width > visibleRect.minX + insets(of: scrollView).left else { continue }
                     for title in titles where sectionOffsets[title] == nil
                         && Self.isHeader(text, titled: title) {
                         sectionOffsets[title] = offset + fromTop
@@ -853,7 +853,7 @@ final class DemoDirector {
             if titles.allSatisfy({ sectionOffsets[$0] != nil }) || offset >= maxOffset { break }
             offset = min(maxOffset, offset + visible * 0.6)
         }
-        setOffsetFromTop(0, clip: clip, document: document, in: scrollView)
+        setOffsetFromTop(MeetingPageModel.demoShown?.scroll.rest ?? 0, clip: clip, document: document, in: scrollView)
         try? await Task.sleep(for: .milliseconds(300))
         for title in titles where sectionOffsets[title] == nil { failures.append("did not find the \(title) header") }
     }
@@ -875,7 +875,7 @@ final class DemoDirector {
     }
 
     /// Eases the meeting's scroll view until the section titled `title` sits
-    /// just below the top; without a measured header, a fixed step.
+    /// just below the toolbar; without a measured header, a fixed step.
     private func scroll(toSection title: String, over seconds: Double) async {
         guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
             return failures.append("no scroll view of a meeting's page")
@@ -884,7 +884,7 @@ final class DemoDirector {
         let visible = visibleHeight(of: scrollView)
         let maxOffset = maxScrollOffset(of: scrollView, document: document)
         let current = offsetFromTop(clip: clip, document: document, in: scrollView)
-        let target = min(maxOffset, max(0, sectionOffsets[title].map { $0 - 14 } ?? current + visible * 0.8))
+        let target = min(maxOffset, max(0, sectionOffsets[title].map { $0 - CoverPlace.bar - 14 } ?? current + visible * 0.8))
         let steps = max(1, Int(seconds * 60))
         for step in 1...steps {
             let p = Double(step) / Double(steps)

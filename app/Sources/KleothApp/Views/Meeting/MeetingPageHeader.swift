@@ -75,20 +75,23 @@ struct MeetingPageHeader: View {
     private let content: MeetingPageContent
     private let userNames: Set<String>
     @ObservedObject private var editor: MeetingTitleEditor
+    private let scroll: MeetingPageScroll
 
     @State private var showsInfo = false
     @FocusState private var isFocused: Bool
 
-    init(meeting: RecentMeeting, content: MeetingPageContent, editor: MeetingTitleEditor, userNames: Set<String>) {
+    init(meeting: RecentMeeting, content: MeetingPageContent, editor: MeetingTitleEditor, scroll: MeetingPageScroll, userNames: Set<String>) {
         self.meeting = meeting
         self.content = content
         self.userNames = userNames
         self.editor = editor
+        self.scroll = scroll
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             title
+                .background { MeetingPageMarker(part: .title, scroll: scroll) }
             if let refusal = editor.refusal {
                 Text(refusal)
                     .font(KleothFont.small)
