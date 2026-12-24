@@ -176,7 +176,9 @@ extension DemoDirector {
             await hold(0.2)
             let before = model?.demoOpened.count ?? 0
             await window.click(fromTop(y))
-            check(model?.demoOpened.count == before + 1, "a click \(name) opens the cover")
+            for _ in 0..<10 where model?.demoOpened.count == before { await hold(0.1) }
+            let opened = (model?.demoOpened.count ?? 0) - before
+            check(opened == 1, "a click \(name) opens the cover (\(opened) times)")
         }
         let height = page.place.height
         window.scroll(to: height - CoverPlace.bar)

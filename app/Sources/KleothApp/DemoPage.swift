@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor final class DemoPage {
     let window: NSWindow
     private let hasSidebar: Bool
+    /// The mouse's down and up of one click have one number.
+    private var clicks = 0
 
     init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, hasSidebar: Bool = false) {
         self.hasSidebar = hasSidebar
@@ -111,6 +113,10 @@ import SwiftUI
     // MARK: - Mouse and keys
 
     func click(_ point: CGPoint) async {
+        // Where the views are drawn is where they take a click: not yet right after a scroll.
+        CATransaction.flush()
+        _ = capture()
+        clicks += 1
         // The app isn't active, and a view may swallow the click that would activate it.
         if let hit = window.contentView?.superview?.hitTest(point) {
             let yes: @convention(block) (AnyObject, NSEvent?) -> Bool = { _, _ in true }
@@ -135,7 +141,7 @@ import SwiftUI
     private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            windowNumber: window.windowNumber, context: nil, eventNumber: clicks, clickCount: 1, pressure: 1)!
     }
 
     struct Key {
