@@ -139,13 +139,20 @@ import SwiftUI
     }
 
     /// The names in a row's menu, which is not opened: it would be on the user's screen.
-    func menu(ofRow row: Int) -> [String] {
-        guard let table, let point = point(inRow: row) else { return [] }
+    func menu(ofRow row: Int) async -> [String] {
+        guard let table, let point = await point(inRow: row) else { return [] }
         return table.menu(for: mouse(.rightMouseDown, point))?.items.map(\.title).filter { !$0.isEmpty } ?? []
     }
 
-    /// Of the list, near its left edge and top.
-    func point(inRow row: Int, x: CGFloat = 40) -> CGPoint? {
+    /// Of the list, near its left edge and top. Rows get their heights as they are drawn: the place is asked for until it stays.
+    func point(inRow row: Int, x: CGFloat = 40) async -> CGPoint? {
+        for _ in 0..<20 {
+            guard let table, row >= 0, row < table.numberOfRows else { return nil }
+            let was = table.convert(table.rect(ofRow: row), to: nil)
+            _ = capture()
+            try? await Task.sleep(for: .seconds(0.05))
+            if table === self.table, table.convert(table.rect(ofRow: row), to: nil) == was { break }
+        }
         guard let table, row >= 0, row < table.numberOfRows else { return nil }
         let frame = table.rect(ofRow: row)
         return table.convert(CGPoint(x: frame.minX + x, y: table.isFlipped ? frame.minY + 16 : frame.maxY - 16), to: nil)

@@ -138,9 +138,9 @@ question. At 0 not transcribed the window goes to Meetings.
 
 **They are marked together.** Every mark reads the folder and draws the list. Measured with 602 meetings, 50 of them to transcribe:
 
-| | One by one | Together |
+| | The folder read for each | Read once |
 |---|---|---|
-| All marked "Waiting" | 16.8 s, the app stands still | 0.4 s |
+| All marked "Waiting" | 10.9 s, the app stands still | 0.4 s |
 | Each time one is done | 0.7 s in all, 0.3 s at a time | the same: as today for one meeting |
 
 **macOS 14 and 15 are not here.** In the old look every place is right, and the clicks on bar, filter and dictations work. The

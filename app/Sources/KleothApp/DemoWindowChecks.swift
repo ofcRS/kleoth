@@ -223,12 +223,12 @@ extension DemoDirector {
         window.table?.scrollRowToVisible(0)
         await hold(0.3)
         for (title, keys) in [("Call with Ines", NSEvent.ModifierFlags()), ("Paint for the winter", .command), (newest.title, .command)] {
-            guard let point = window.point(inRow: row(title)) else { return failures.append("no row to click") }
+            guard let point = await window.point(inRow: row(title)) else { return failures.append("no row to click") }
             await window.click(point, keys)
         }
         check(Set(selected()) == ["Call with Ines", "Paint for the winter", newest.title], "Command-clicks take three (\(selected()))")
         check(words().contains("3 meetings"), "and the page says so")
-        let menu = window.menu(ofRow: row("Call with Ines"))
+        let menu = await window.menu(ofRow: row("Call with Ines"))
         check(menu.contains("Show in Finder") && menu.contains("Move 3 to Trash"), "the menu is about them (\(menu))")
         // A folder that goes, as Move to Trash takes it.
         func away(_ meeting: RecentMeeting, _ body: () async -> Void) async {
@@ -447,7 +447,7 @@ extension DemoDirector {
         check(table.numberOfRows == all.count, "every dictation has a row (\(all.count))")
         // On the text, or on the time.
         func click(_ row: Int, _ modifiers: NSEvent.ModifierFlags = [], onText: Bool = true) async {
-            guard let point = window.point(inRow: row, x: onText ? table.frame.width / 2 : 190) else { return failures.append("no row \(row)") }
+            guard let point = await window.point(inRow: row, x: onText ? table.frame.width / 2 : 190) else { return failures.append("no row \(row)") }
             await window.click(point, modifiers)
         }
         let rows = all.indices.filter { !all[$0].isPending }
@@ -496,7 +496,7 @@ extension DemoDirector {
         await hold(0.4)
         isOpen(nil, "and nothing opens in its place")
         check(main.selectedDictations.isEmpty, "nothing is selected in its place")
-        let menu = window.menu(ofRow: rows[1] - 1)
+        let menu = await window.menu(ofRow: rows[1] - 1)
         check(menu.contains("Copy") && menu.contains("Show Day File in Finder") && menu.contains("Delete…"), "a dictation's menu (\(menu))")
     }
 

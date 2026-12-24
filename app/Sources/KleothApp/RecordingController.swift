@@ -2877,7 +2877,7 @@ public final class RecordingController: ObservableObject {
     }
 
     /// Several, one after another. What has a transcript by then is left alone. They are marked together: every mark reads
-    /// the folder and draws the list, and 50 of 600 one by one stopped the app for 17 s.
+    /// the folder and draws the list, and 50 of 600 one by one stopped the app for 11 s.
     func transcribeOnDevice(_ meetings: [RecentMeeting], receiver: SummaryReceiver) {
         Task {
             var ready: [(RecentMeeting, URL)] = []

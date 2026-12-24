@@ -353,7 +353,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   widens that to 1,000. The first opening after the update makes the window 1,180 wide, once. Section, selection, search and
   filter live in `MainWindow`, not in a view. A dictation opens by the click itself (the table's action), never by its selection.
   Transcribe All and Transcribe for several take the meetings at the click, ask, name what is sent, and leave alone what has a
-  transcript; they are marked together (one by one, 50 of 600 stopped the app for 17 s). "Tasks for you" = `MeetingPageFacts.owner`
+  transcript; they are marked together (with a read of the folder for each, 50 of 600 stopped the app for 11 s). "Tasks for you" = `MeetingPageFacts.owner`
   `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`. Questions are asked by
   `WindowQuestions`, each on a view of its own.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
