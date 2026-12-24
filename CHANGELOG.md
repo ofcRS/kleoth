@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- A slim bar with the meeting's title while you read. A click goes back to the title.
+
+### Changed
+
+- A meeting opens on a band of its cover. Scroll up for the whole picture.
+- Home goes to the title, pressed again to the whole cover.
+
+### Fixed
+
+- A cover that arrives while you read no longer moves the text.
+- Home after a click on a time could jump back to that time.
+
 ## [0.12.0] — 2026-12-24
 
 ### Added

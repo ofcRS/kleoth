@@ -44,8 +44,8 @@ transcript, a short meeting, an old square cover, a picture that arrives 0.4 s l
 film from the window server (a look every 5 to 7 ms) saw no other place and no empty frame. The design's fallback, a page
 that is invisible for up to 100 ms, is not needed.
 
-**Who sets the offset.** A marker view in the page's background finds the `NSScrollView` and calls `settle()` from its own
-`setFrameSize` and `setFrameOrigin`. Not from the document's `frameDidChange`: that comes before SwiftUI has placed the views.
+**Who sets the offset.** Marker views behind the page and its parts call `settle()` from their own `setFrameSize`; the page's
+finds the `NSScrollView`. Not from the document's `frameDidChange`: that comes before SwiftUI has placed the views.
 W is the marker's width, not the document's: on macOS 26 the document also lies under the sidebar.
 
 **AppKit moves the page too.** When the document gets shorter than the page is scrolled, AppKit moves the clip at once, before the
@@ -55,9 +55,14 @@ clip's frame changes: a lower window changes no marker. The offset that is kept 
 so narrow and wide again ends where it began. Without this a short meeting with a cover, 1,100 to 860 pt and back, was at 121
 instead of 256, and an hour read at its end was 4,928 pt off. With it both are exact.
 
-**The `.text` marker says nothing when it moves**: its own frame stays, a view around it moves. It works because the page's
-height changes in the same layout pass, and that is reported. Where something above the text and something below it change by
-the same height at once, nothing is reported. So the marker also watches the frame of the view it lies in (Task 2).
+**A part that only moves says nothing.** A marker reports a new size, not that a view around it moved. So the place of the first
+text is worked out from two heights that are reported: the picture's box (`.picture`) and title, facts and state lines (`.top`).
+
+**One layout pass has several steps.** The document gets its height first, then the page, then its parts, and in between a view is
+still converted to where it was. The first build settled in between and was wrong: a short page 1,100 to 1,080 pt went to 232.5
+for 244, a swipe while blocks were drawn lost 72 of 240 pt, a second cover moved the text by 214 pt. So `settle()` waits until
+document, page, picture and the first text agree. If they never do in this pass, it looks once more before CoreAnimation takes
+the frame (`BeforeCommit`). This also covers the case that something above and something below the text change by the same height.
 
 | Way | Opening | Window 1,100 to 860 pt, at rest | Verdict |
 |---|---|---|---|
@@ -87,6 +92,11 @@ the picture. So Home is where the meeting opened, Home twice is the whole pictur
 below rest to the top of the picture. Page Down keeps 10 + 78 (player) + 52 (bar) pt of the last screen: it moves 620 of the
 630 pt that can be read, so no line is skipped.
 
+**A click on a time, then Home.** SwiftUI's animated `scrollTo` started a second time after Home and brought the page back, 6 of 40
+times; not animated, 0 of 40. So SwiftUI only finds the turn and the way there is animated here (`glide`): 0 of 40.
+
+**The scroller** begins under the bar (`contentMargins(.top, 52, for: .scrollIndicators)`), or the hole in the mask cuts its knob.
+
 **Toolbar.** Hiding its background is not enough. On macOS 26 a blur over the top 52 to 80 pt washes the band out once s > 0;
 `scrollEdgeEffectHidden`, a soft edge and no edge at all don't remove it. In the old look the band's top is grey.
 `titlebarAppearsTransparent = true` clears both. All seen in pictures.
@@ -104,6 +114,9 @@ goes. The new page comes before the old one leaves, so pages are counted (tried:
 - Its width is worked out: W − 190, with the sidebar hidden W − 340, at most 560; under 160 only the thumbnail, 50. Hidden
   means that the page starts less than 100 pt from the window's left edge. With a fixed 560 pt, Copy and "…" were cut off
   from 1,020 pt of window down. With this they stay right from 1,100 to 760 pt, and to 460 with the sidebar hidden.
+- When the window gets much narrower in one step, AppKit puts items behind a » before the bar has its new width, and doesn't
+  look again (760 to 620 pt without the sidebar). After a new width the item is laid out and its priority changed, which makes
+  AppKit look; the low priority also keeps Copy and "…" and drops the bar first (`fitBar`).
 - The bar's surface is a hole in the page's mask, as stage 4 does under the player, plus a hairline. A painted bar has another
   colour than the page, which the desktop picture tints (read off a picture, dark: 30, 30, 30 beside 36, 41, 41).
 - A click goes to rest, without a cover to 0.
@@ -112,7 +125,7 @@ goes. The new page comes before the old one leaves, so pages are counted (tried:
 A `Button` with `.plain` works on the whole visible picture below the toolbar.
 
 **Below macOS 26** the two toolbar buttons have no glass, and "Copy" is hard to read on a dark sky. There a gradient lies over the
-top 72 pt of what is seen of the picture: the window's colour at 75 %, down to clear. It belongs to the picture's box and is cut
+top 84 pt of what is seen of the picture: the window's colour at 85 to 80 % behind the buttons, then down to clear. It belongs to the picture's box and is cut
 with it: it leaves with the picture and never lies over the text.
 
 **Reduce Motion.** As designed: the same crop at rest, no slide, no stretch, the still copy fades over 40 pt. Half way through
@@ -121,7 +134,8 @@ the fade both pictures are seen at once (seen only in a picture, with Reduce Mot
 **VoiceOver.** "Read after the title" needs sort priorities: title 2, cover 1, the rest 0. With a lower one the cover came after
 the whole transcript. Read from the trial's accessibility tree.
 
-**Picture cost.** Its shape comes from the file's header: 0.2 ms, 2 ms the first time. Decoding 1536×864: 29 ms the first time,
+**Picture cost.** Its shape comes from the decoded picture, which the page needs anyway: no second reading of the file's
+header. Decoding 1536×864: 29 ms the first time,
 then 6 ms; 5 MB. 1024×1024: 5 ms, 4 MB. Once per picture, not per width. `CoverThumbnailCache` and its 2,048 px stay.
 
 ### Cases
@@ -205,6 +219,8 @@ Everything else is as it is.
   top, as today.
 - What changes between the first text and the line you read (Show All, the rating row) still moves the line, as today.
 - A throw from far below can end inside the picture.
+- The gradient below macOS 26 stays at the window's top while the picture is there and is cut with it. Fixed to the picture itself
+  it would be in the middle of it once scrolled up.
 
 ## Review Focus
 
@@ -337,15 +353,15 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 **Interfaces:**
 - Consumes: `CoverPlace`.
 - Produces: `MeetingPageScroll.head: CoverPlace.Head` (set in `body`), `goToRest()`, `rest: CGFloat`, and `bar: MeetingBarModel`
-  with `isShown`, `showsTitle` and `maxWidth`, published only when they change. `MeetingPageMarker` gets the parts `.title` and
-  `.text`; `.page` and `.text` call `settle()` from `setFrameSize` and `setFrameOrigin`, `.text` also when the view around it
-  moves.
-- `CoverThumbnailCache.aspect(url:modifiedAt:)`: reads the header, turned pictures too, and keeps it. `head` needs it.
+  with `isShown`, `showsTitle` and `maxWidth`, published only when they change. `MeetingPageMarker` gets the parts `.picture`,
+  `.top` and `.title`; all but `.transcript` call `settle()` from `setFrameSize`.
+- `MeetingCover`: file, decoded picture and `head`. The reviewed plan had `CoverThumbnailCache.aspect(url:)` for the shape; the
+  picture is decoded anyway, so there is one source.
 
 - [ ] **Step 1: Layout.** The page starts at the window's top: `.ignoresSafeArea(edges: .top)` on the scroll view. First a box as high as
       `CoverPlace.height`, by a `Layout` that takes the width it is offered, so always visible scroll bars are right. Under it the
       parts, at least V − B high. Until Task 3 the box holds today's picture.
-- [ ] **Step 2: Parts in two groups.** Title, facts, lines and cards; then the rest, whose top is the `.text` marker.
+- [ ] **Step 2: Parts in two groups.** Title, facts, lines and cards, with the `.top` marker behind them; then the rest.
 - [ ] **Step 3: `settle()`.** `CoverPageOffset` decides; `setBoundsOrigin` and `reflectScrolledClipView` do it. Called by the markers and
       by the clip's `frameDidChange`. A `boundsDidChange` that isn't our own goes to `moved`. `bar.maxWidth` is set here.
 - [ ] **Step 4: Keys.** `stop(from:wanted:)` for Home, Page Up and ↑. Page Up and Down by our own distance, animated as AppKit does, not
@@ -400,7 +416,7 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 | Open the hour, a short one, the square one; then four quickly one after another | every state is at rest |
 | Width 1,100 to 760 and back in steps of 20: the short one at rest; the hour at rest, half way up, at the top, 120 pt below, 9,000 down, at the end | each state as `CoverPlace` says; back where it was |
 | Height 760 to 600 to 960 and back, the short one and the hour, at rest | at rest |
-| A cover arrives, changes to a square one, goes; at 0, 60 and 6,000 pt; once with "Drawing a cover…" | the `.text` marker stays within 0.5 pt, or the page is at rest |
+| A cover arrives, changes to a square one, goes; at 0, 60, 6,000 pt and the end; once with "Drawing a cover…" | the first text stays within 0.5 pt, or the page is at rest |
 | Home from the transcript, Home again; Page Up from 100 pt below rest | rest, 0; rest |
 | Page Down from rest, the hour | V − 140 further |
 | Swipe up while the hour is still drawn | the offset is the swipe's, no correction |
@@ -408,14 +424,14 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 | The bar at H − 52 and H − 51 of the hour, and in the short meeting | no, yes, never |
 | The bar's colour beside the page's, light and dark | equal |
 | Dictations after a meeting, and back | its title is shown and the title bar isn't clear; hidden and clear again |
-| Copy and "…" with a title of 120 characters, window 1,100, 960 and 760, and 460 with the sidebar hidden | in the window's right corner |
+| Copy and "…" with a title of 120 characters, window 1,100, 960 and 760, and 1,100 to 460 with the sidebar hidden | in the window's right corner |
 | Window 960×640, a cover, at rest (design §1.1) | the first three tasks are seen whole, above the player |
 | The list scrolled under its header, title bar clear | no row shows through |
 
 - [ ] **Step 5: See each check fail once:** without `settle()`, without the cut offset, without the title's observer, with a painted bar, with AppKit's `pageUp`.
       Note it in the commit.
 - [ ] **Step 6: `cover` script.** Light and dark: at rest, half way up, 0, H − 40, H + 300; the square one at rest and at 0; short;
-      unreadable; no cover at 0 and 200; 960×640 at rest. Light only: 440 and 1,100 pt of column, the whole screen, Reduce Motion at rest, −20 and −40.
+      unreadable; no cover at 0 and 200; 960×640 at rest. Also windows of 460 and 1,400 pt without the sidebar, and Reduce Motion at rest, −20 and half way up.
       `pages`: the pages drawn whole stay at rest.
 - [ ] **Step 7: Run** both under `caffeinate -d -u -i -s` (with the display off the window server gives empty pictures) and look at every
       picture beside the mockups. Once more with the app linked for 14.4, for the old look.
@@ -497,7 +513,7 @@ The only list of departures. The builder keeps it true.
 | Approved | Now | Why |
 |---|---|---|
 | `toolbarBackground(.hidden)` | `titlebarAppearsTransparent`, given back after the last page | The first leaves a blur on 26 and grey in the old look. |
-| Watch the document's frame | a marker's `setFrameSize` and `setFrameOrigin` | The document's frame changes before the views are placed. |
+| Watch the document's frame | the markers' `setFrameSize`, settled when all parts agree | The document's frame changes before the views are placed. |
 | Invisible until placed, at most 100 ms | not built | The first frame is right. |
 | Add or subtract H − 52; keep s − rest | hold on to the first text under the facts | The drawing line and a second line of the title move it too. |
 | Bar with the window's background, in the page | a hole in the mask, and a button in the toolbar | Another colour otherwise, and no clicks. |

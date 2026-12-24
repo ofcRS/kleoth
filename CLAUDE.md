@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1719 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1743 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -51,7 +51,8 @@ bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-co
 bash app/branding-src/demo/make-demos.sh                          # README demo GIFs from the real pill → docs/assets/demo-*.gif
 bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + viewer GIFs, screenshot-detail.png: a KleothDemo.app copy (-KleothDemo) films its own window
 bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
-KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching; run after every change to it
+KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the cover's place as pictures, light + dark, same data
+KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching, the cover's place at every size; run after every change to it
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
@@ -78,7 +79,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `DictationContextPolicy`/`DictationContextFit`/`DictationInsertionPlan` = field context), `ScreenRecording/`
   (defaults, geometry, session machine, audio math, `Record`/`Store` transcript sidecar), `Usage/`,
   `Covers/` (`CoverPlanner` = look → scene → name check, `CoverStylePicker`, `CoverHistory` = neighbours, earlier covers, taste,
-  `CoverNameGuard`, `CoverScenePrompts`, `CoverFeedback`, drawing, store, engines), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
+  `CoverNameGuard`, `CoverScenePrompts`, `CoverFeedback`, drawing, store, engines, `CoverPlace` + `CoverPageOffset` = where a cover's page rests and stays), `Meetings/` (call detection: `MeetingAppCatalog`, `MeetingServiceMatcher`,
   `MeetingSource`, `MeetingDetector` = the pure offer machine, `MeetingContext` + `MeetingAttendee`, `MeetingNaming`,
   `CalendarEventMatcher` (+ pinned `CalendarEventKey`, `UpcomingEvents` = Up next)), `PersonalContext/`
   (`PersonalContextPrompt` = the pure block builder, `PersonalContextFiles`, `ContextMeetingScan` + `EarlierMeetings`,
@@ -129,8 +130,8 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, HistoryView with
-  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverBand`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
-  `Meeting/` = its header, tasks, texts, transcript, cards, player, toolbar and scrolling, SettingsView = flat `HStack` sidebar and
+  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverMenu`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
+  `Meeting/` = its cover, slim bar, header, tasks, texts, transcript, cards, player, toolbar and scrolling, SettingsView = flat `HStack` sidebar and
   every field's state, `Settings/` = a file per page, their rows and the sheets, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
 - Executables: `taptest`, `localtranscribe`, `recombine`, `relabel`, `dictate`, `screenrec`, `pillsandbox`, `micwatch`, `micopen`, `updatecheck`, `livecheck`.
@@ -381,9 +382,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   failure (HTTP engines only); budgets: scene 120 s (asked again only for a name), image local 300 / Codex 240 / OpenRouter
   90 s. Cloud jobs run on `CoverController`'s own serial tail, local ones via `enqueuePipelineJob`; a cover
   never marks a meeting processing. Money only in Settings → AI and Keys, Usage (the covers row sums `cover.json` `cost`).
-  Presentation (2026-09-25): the meeting page is one scroll that opens with the cover full width
-  (`CoverHeroGeometry`: width ÷ 2 clamped 200–400 pt, parallax 0.35 with 80 pt of hidden reveal, overscroll
-  stretch, none under Reduce Motion; `visualEffect` + `.scrollView`, macOS 14), Quick Look
+  Presentation (2026-12-24, `feature/redesign-5-cover`, stage 5 plan): the page opens on a 190 pt band, the middle of the
+  picture; scrolling up shows the whole of it (`CoverPlace`: slides at half speed, stretches past the top, still copy under
+  Reduce Motion). No snap. Home, Page Up and ↑ stop at the band first. Scrolled down, a 52 pt bar has thumbnail and title; a
+  click on it goes back. Quick Look
   on click, the menu on right-click and in the page's "…", drawing and failed as a line under the facts; rows 56 pt only with a picture or a
   job; a demo launch shows covers (`showsCovers`) and draws none. Design: `docs/plans/2026-09-24-meeting-illustrations.md`
   (§10 addendum for the full-width cover). Wide since 2026-09-28 (§10 landscape addendum): every `cover.jpg` is a
@@ -662,9 +664,17 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   shifted the second lane by the first's decode time (livecheck `--chunks` without `--ring`, a 17-minute file).
 - `CoverDrawing.draw` runs off the main actor as a nonisolated async call — never wrap it in `Task.detached`
   (cancellation would not propagate). Holds while `NonisolatedNonsendingByDefault` stays off.
-- The meeting page's `NSScrollView` runs under the toolbar (`contentInsets.top` 52 pt on macOS 26): at rest its
-  clip sits at y = -inset, so AppKit scroll offsets (`DemoDirector`) add the inset back; SwiftUI's `.scrollView`
-  minY is already 0 at rest (probed on 26 only).
+- The meeting page's `NSScrollView` starts at the window's top (`contentInsets.top` 0): offset 0 is the whole picture's top,
+  rest is `MeetingPageScroll.rest`. The top 52 pt get no clicks, they are the toolbar's: what must be clicked there is a
+  toolbar item. The bar's surface is a hole in the page's mask: a painted one has another colour.
+- Only `MeetingPageScroll` sets that page's offset, in the layout pass. AppKit moves the clip itself when the document gets
+  shorter; `CoverPageOffset` tells that from the reader. In one pass document, page and parts get their sizes one after the
+  other and `convert` is wrong in between: settle only when they agree (`isLaidOut`), else in `BeforeCommit`. A marker
+  reports a new size, never that it moved: work places out from heights. No `.scrollTargetBehavior`: each width is laid out twice. No animated
+  `proxy.scrollTo`: moved by us after it, the page came back one time in seven. SwiftUI jumps, `MeetingPageScroll.glide` animates.
+- A meeting's page clears its window's title bar and hides the title (`MeetingPageWindow`): SwiftUI shows it again with every
+  new title, so it is observed; the last page gives both back. A toolbar item wider than its room goes behind a » with its
+  neighbours, and AppKit doesn't look again when it shrinks (`fitBar`).
 - `vDSP_measqv` is the MEAN of squares; `sqrt` of it is the RMS. Not a bug.
 - `NSEvent.keyCode`/`characters` on a mouse event raise and AppKit swallows the exception WITH the
   event (a dead click, no log). Check `event.type` first in any monitor matching both.
@@ -944,5 +954,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.12.0 (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1719 / CLI 25 / capture 124,
   both builds, the release smoke test, every state as pictures, the `page` script. Not yet: real clicks and keys in the running app, the
   sound with headphones that change, a real reminder, VoiceOver, Reduce Motion, macOS 14–15.
+- `feature/redesign-5-cover` (2026-12-24): redesign stage 5, the cover. Verified: core 1743 / CLI 25 / capture 124, both builds, the
+  release smoke test, the `page` script (215 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
+  mouse, Quick Look, VoiceOver, Reduce Motion switched on in macOS, full screen, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
