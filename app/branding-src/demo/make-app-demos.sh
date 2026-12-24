@@ -12,6 +12,9 @@
 #       KLEOTH_DEMO_SCRIPT=page: checks of the meeting page with mouse and keys (ticks, playing and following, titles,
 #       reloading, quick switching) in a window below the desktop picture, over a copy of the data; data-dir from
 #       make-pages-data.ts. ~4 min; the screen has to be on
+#       KLEOTH_DEMO_SCRIPT=window: checks of the window (widths, sidebar, links, selection, filter, dictations, several at
+#       once), then its pictures, light and dark, over a copy of the data; data-dir from make-pages-data.ts <dir> --window.
+#       ~6 min; the screen has to be on
 #       KLEOTH_DEMO_SCRIPT=settings: every Settings page off, on, lacking what it needs, with a local server here and
 #       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~5 min
 #
@@ -22,7 +25,7 @@
 # (demo-identity.sh: this run's own defaults, saved state and privacy grants — none) started with
 # -KleothDemo, which gates the Keychain, the hotkeys, the pill, the launch sweeps and the
 # menu-bar item in code. It runs in a sandbox (demo.sb) that kills it when it looks at ~/Documents, ~/Kleoth
-# or your settings. Its History window films itself from BEHIND your windows and never takes focus; its
+# or your settings. Its window films itself from BEHIND your windows and never takes focus; its
 # playback is muted. Each film runs ~20 s. A crash, a hang, a missing picture or a failed check exits 1.
 # Needs ffmpeg and bun.
 set -euo pipefail
@@ -99,7 +102,7 @@ film() { # <script> <out dir>
   sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
     "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages and settings: 600 s)
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages, settings and window: 600 s)
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
   done
@@ -135,7 +138,7 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
-  if [ "${KLEOTH_DEMO_SCRIPT:-}" = page ]; then    # it ticks, renames and changes files
+  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window)$ ]]; then    # they tick, rename and change files
     cp -Rp "$DATA" "$WORK/page-data"
     DATA="$WORK/page-data"
   fi

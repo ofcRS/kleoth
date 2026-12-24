@@ -2,6 +2,8 @@
 // Invented meetings in every state, for the `pages` pictures: a stand-in for ~/Kleoth.
 //
 //   bun app/branding-src/demo/make-pages-data.ts <new folder>
+//   bun app/branding-src/demo/make-pages-data.ts <new folder> --window     and what the `window` script needs besides:
+//     meetings and dictations of the last weeks, counted from today, with groups that repeat
 //   KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <the folder>
 //
 // Twelve meetings in January 2026, those a page rarely shows in December 2025, two dictations and a screen recording,
@@ -12,6 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, st
 import { basename, dirname, join, resolve } from "node:path";
 
 const outArg = process.argv[2];
+const forWindow = process.argv[3] === "--window";
 if (!outArg || outArg.startsWith("--")) {
   console.error("usage: bun make-pages-data.ts <new folder>");
   process.exit(2);
@@ -75,8 +78,12 @@ function transcript(turns: Turn[], seconds: number, language: string) {
 type Failure = { step: "transcription" | "summary"; message: string; engine?: "cloud" | "on_device"; not_sent?: true };
 type Check = { at: number; answer: string };
 type Meeting = {
-  /** Of January 2026; from 101 on of December 2025. */
+  /** Of January 2026; from 101 on of December 2025. Not used when `at` is there. */
   day: number;
+  /** Begins then. */
+  at?: Date;
+  /** Its calendar series. */
+  series?: string;
   title: string;
   seconds: number;
   turns?: Turn[];
@@ -262,21 +269,74 @@ function long(count: number, seconds: number) {
   };
 }
 
+const summaryOf = (title: string, tldr: string, tasks: [task: string, owner: string][], people: string[]) => ({
+  title, tldr, overview: "They went through the open points one by one and agreed on what comes next.",
+  action_items: tasks.map(([task, owner]) => ({ task, owner })),
+  per_speaker_highlights: people.map((speaker) => ({ speaker, highlights: ["Said what is still open"] })),
+});
+/** `ago` days before today, at this Mac's own clock. */
+function at(ago: number, hour: number, minute = 0) {
+  const date = new Date();
+  date.setDate(date.getDate() - ago);
+  date.setHours(hour, minute, 0, 0);
+  return date;
+}
+if (forWindow) {
+  const five = { speaker_0: "Wren", speaker_1: "Ines", speaker_2: "Tomas", speaker_3: "Odile", speaker_4: "Bruno" };
+  const said = (count: number): Turn[] => Array.from({ length: count * 4 }, (_, i): Turn => [i % count, relaunch[i % relaunch.length][1]]);
+  type Recent = [ago: number, hour: number, minute: number, title: string, minutes: number, more?: Partial<Meeting>];
+  const weekly = (ago: number, open: boolean): Recent => [ago, 13, 30, "Harbour weekly", 42, {
+    series: "invented-weekly", names: twoNamed,
+    summary: summaryOf("Harbour weekly", "The lens is in place and the light holds. The ferry company wants the new timetable by Friday.",
+      open ? [["Send the timetable to the ferry company", "Wren"], ["Order lamp oil", "Ines"]] : [["Order lamp oil", "Ines"]], ["Wren", "Ines"]),
+  }];
+  const recent: Recent[] = [
+    weekly(0, true),
+    [0, 11, 0, "Where the new lens goes and who carries it up the stairs of the old tower", 64, {
+      names: five, turns: said(5), cover: "wide",
+      summary: summaryOf("Where the new lens goes", "Five people carry the lens up on Thursday.", [["Measure the stairs", "Tomas"]], Object.values(five)),
+    }],
+    [0, 9, 15, "Call with Ines", 7, { names: twoNamed, summary: summaryOf("Call with Ines", "The pier is free on Thursday.", [], ["Ines"]) }],
+    [1, 16, 0, "Volunteers and the open day", 35, {
+      series: "invented-volunteers", names: five, turns: said(5),
+      summary: summaryOf("Volunteers and the open day", "Twelve people come to the open day. Two are missing for the evening.", [["Ask the harbour office for two chairs", "unassigned"]], Object.values(five)),
+    }],
+    [1, 10, 0, "Paint for the winter", 21, { turns: undefined }],
+    [2, 15, 0, "Смета на второй маяк", 28, {
+      language: "ru", names: twoNamed, turns: longLines.map((line, i): Turn => [i % 2, line]),
+      summary: summaryOf("Смета на второй маяк", "Смету на второй маяк покажут в понедельник. Топлива хватит на две недели.", [["Собрать смету", "Wren"]], ["Wren", "Ines"]),
+    }],
+    [2, 9, 30, "Ferry committee", 50, { series: "invented-ferry", names: twoNamed, summary: summaryOf("Ferry committee", "The ferry keeps its winter hours.", [], ["Ines"]) }],
+    weekly(7, true),
+    [8, 16, 0, "Volunteers and the open day", 33, { series: "invented-volunteers", names: twoNamed, summary: summaryOf("Volunteers and the open day", "The open day is on the first Saturday.", [], ["Ines"]) }],
+    [9, 9, 30, "Ferry committee", 45, { series: "invented-ferry", turns: undefined }],
+    weekly(14, false),
+    [15, 16, 0, "Volunteers and the open day", 31, { series: "invented-volunteers", turns: undefined }],
+    [40, 12, 0, "Old plans for the pier", 18, { names: twoNamed, summary: summaryOf("Old plans for the pier", "The pier waits for spring.", [["Draw the pier again", "Wren"]], ["Wren"]) }],
+  ];
+  for (const [ago, hour, minute, title, minutes, more] of recent) {
+    meetings.push({ day: 0, at: at(ago, hour, minute), title, seconds: minutes * 60, turns: relaunch, tier: "local-whisper", names: {}, ...more });
+  }
+}
+
 const day = (n: number) => `${n > 100 ? "2025-12" : "2026-01"}-${String(n % 100).padStart(2, "0")}`;
 /** `AfterMeetingReminders.itemKey`. */
 const taskKey = (task: string) => createHash("sha256").update(task.toLowerCase().split(/\s+/).filter(Boolean).join(" ")).digest("hex").slice(0, 16);
+const two = (n: number) => String(n).padStart(2, "0");
 for (const m of meetings) {
-  const dir = join(OUT, `meeting-${day(m.day)}-100000`);
+  const local = m.at && [`${m.at.getFullYear()}-${two(m.at.getMonth() + 1)}-${two(m.at.getDate())}`, `${two(m.at.getHours())}${two(m.at.getMinutes())}00`];
+  const dir = join(OUT, `meeting-${local ? local.join("-") : `${day(m.day)}-100000`}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir);
   if (m.sound !== false) await tone(join(dir, "meeting.m4a"), m.seconds);
   json(join(dir, "meta.json"), {
     title: m.title,
-    date: day(m.day),
-    started_at: `${day(m.day)}T10:00:00Z`,
+    date: local ? local[0] : day(m.day),
+    started_at: m.at ? m.at.toISOString().slice(0, 19) + "Z" : `${day(m.day)}T10:00:00Z`,
     participants: [],
     consent_acknowledged: true,
-    ...(m.tier && { transcript_tier: m.tier, language_code: m.language === "" ? undefined : m.language ?? "en" }),
+    ...(m.series && { context: { calendar_series_key: m.series } }),
+    ...(m.tier && m.turns && { transcript_tier: m.tier, language_code: m.language === "" ? undefined : m.language ?? "en" }),
     ...(m.summary && (m.codex ? { model: "invented-model", summary_provider: "codex" } : { model: "z-ai/glm-5.3-flash", summary_provider: "openrouter" })),
     cost: { transcription_cost: 0, summary_cost: 0, audio_duration_secs: m.seconds },
   });
@@ -326,7 +386,7 @@ for (const m of meetings) {
   }
   for (const [name, text] of Object.entries(m.files ?? {})) writeFileSync(join(dir, name), text);
   // As old as the meeting: a failure counts only when it is newer than the files.
-  const written = new Date(`${day(m.day)}T12:00:00Z`);
+  const written = m.at ? new Date(m.at.getTime() + m.seconds * 1000) : new Date(`${day(m.day)}T12:00:00Z`);
   for (const name of readdirSync(dir)) utimesSync(join(dir, name), written, written);
   utimesSync(dir, written, written);
 }
@@ -341,6 +401,31 @@ json(join(OUT, "dictations", `${day(14)}.json`), [
   { ...entry, id: "pages-done", timestamp: `${day(14)}T09:10:00Z`, language: "en", raw_text: said, polished_text: said, transcription_model: "scribe_v2", insert_method: "paste" },
   { ...entry, id: "pages-failed", timestamp: `${day(14)}T09:20:00Z`, raw_text: "", polished_text: "", insert_method: "none", audio_file_name: "pages-failed.m4a", transcription_error: "ElevenLabs did not answer within 31 s. Tried twice." },
 ]);
+if (forWindow) {
+  const lines = [
+    "The lens is on its way and arrives on Thursday morning, so please keep the pier free until noon.",
+    "I moved the talk about the budget to Monday. Everybody who was in the last one has the new time, and the harbour office knows about it as well. If somebody can't come, tell me by Friday and we find another hour in the same week.",
+    "Yes, five is fine.",
+    "Линза приезжает в четверг утром, поэтому, пожалуйста, оставьте пирс свободным до полудня.",
+    "Could you check the third paragraph again? The generator needs new filters before the winter, not after it.",
+  ];
+  const apps = [["com.apple.Safari", "Safari"], ["com.apple.mail", "Mail"], ["com.tinyspeck.slackmacgap", "Slack"], ["com.apple.Notes", "Notes"], ["com.apple.TextEdit", "TextEdit"]];
+  const files = new Map<string, object[]>();
+  for (let i = 0; i < 30; i++) {
+    const text = lines[i % lines.length], [id, name] = apps[(i * 2 + 1) % apps.length], when = at([0, 1, 2, 9][i % 4], 9 + (i % 9), (i * 7) % 60);
+    const short = text.split(" ").length < 24 || name === "Slack";
+    const raw = short ? text : `uh ${text[0].toLowerCase()}${text.slice(1).replace("Everybody", "um everybody")}`;
+    const file = `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`;
+    const failed = i === 4 || i === 9, merged = i === 1 || i === 16;
+    const more = failed
+      ? { raw_text: "", polished_text: "", insert_method: "none", audio_file_name: i === 4 ? "pages-failed.m4a" : "pages-gone.m4a", transcription_error: "ElevenLabs did not answer within 31 s. Tried twice." }
+      : { raw_text: raw, polished_text: text, used_raw_fallback: short, insert_method: i === 7 ? "clipboard" : "paste", transcription_model: "scribe_v2",
+          ...(!short && { polish_model: "google/gemini-3.5-flash-lite" }), ...(merged && { field_context: "merged", replaced_text: "The talk is on Friday." }) };
+    files.set(file, [...(files.get(file) ?? []), { ...entry, id: `window-${two(i)}`, timestamp: when.toISOString(), language: i % 5 === 3 ? "ru" : "en", app_bundle_id: id, app_name: name, duration_seconds: 4 + text.length / 14, ...more }]);
+  }
+  // Oldest first, as the app writes them.
+  for (const [name, entries] of files) json(join(OUT, "dictations", `${name}.json`), entries.sort((a: any, b: any) => a.timestamp.localeCompare(b.timestamp)));
+}
 
 // A silent screen recording with a timed transcript, for `viewer`.
 const recordings = join(OUT, "screen-recordings");
