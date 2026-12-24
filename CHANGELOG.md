@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-24
+
 ### Added
 
 - Tasks can be ticked. The ticks are kept in `tasks.json` in the meeting's folder.
@@ -20,6 +22,7 @@
 - Before a new summary, the page says what goes to your AI and which automations then run.
 - The Reminders automation looks in all lists, so a task you moved is not added twice.
 - Move to Trash on the page no longer asks.
+- macOS may ask once for the Keychain after this update: click Always Allow.
 
 ### Fixed
 
