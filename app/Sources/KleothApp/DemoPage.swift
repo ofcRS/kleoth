@@ -175,6 +175,8 @@ import SwiftUI
             step(distance > 0 ? -12 : 12, phase: 2)
             try? await Task.sleep(for: .seconds(0.012))
         }
+        // AppKit drops a step that is still waiting when the fingers lift, with or without our code.
+        try? await Task.sleep(for: .seconds(0.06))
         step(0, phase: 4)    // ended
         try? await Task.sleep(for: .seconds(0.1))
     }
