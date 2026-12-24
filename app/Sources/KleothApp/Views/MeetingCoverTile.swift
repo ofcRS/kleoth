@@ -7,7 +7,7 @@ import KleothCore
 /// (design doc 2026-09-24 §4.4). A cover is a ≤ 1536 px 16:9 JPEG and a History row
 /// shows it at 56 pt, so decoding the full picture for every row would be
 /// wasted work; `CGImageSourceCreateThumbnailAtIndex` decodes straight to the
-/// size asked for. The meeting page's band asks for the full file
+/// size asked for. The meeting page's cover asks for the full file
 /// (`pixelSize` ≥ 1536), with the same key scheme. The mtime is in the key
 /// because New Cover writes the same `cover.jpg` path: a new picture is a new
 /// key, never a stale hit.
@@ -40,7 +40,7 @@ enum CoverThumbnailCache {
 /// One square tile in one of three states — the cover, the neutral lyre while
 /// a job waits for its scene, or a spinner over either — at any size. History's
 /// 56 pt rows use it (only for a meeting with a picture or a running job); the
-/// meeting page's band is `MeetingCoverBand`. It only shows: every action
+/// meeting page's picture is `MeetingCoverPicture`. It only shows: every action
 /// lives in `MeetingCoverMenuItems` or History's context menu.
 struct MeetingCoverTile: View {
     @EnvironmentObject private var covers: CoverController

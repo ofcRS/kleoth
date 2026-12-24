@@ -33,11 +33,8 @@ import SwiftUI
     var isFollowing = false
     let bar = MeetingBarModel()
 
-    /// What is at the page's top. Set as the page is drawn.
-    var head = CoverPlace.Head.none {
-        // A picture of nearly the same shape moves no marker.
-        didSet { if head != oldValue { settleSoon() } }
-    }
+    /// What is at the page's top. Set as the page is drawn, before it is laid out.
+    var head = CoverPlace.Head.none
 
     private weak var view: NSScrollView?
     private var markers: [MeetingPageMarker.Part: Weak] = [:]
@@ -66,27 +63,52 @@ import SwiftUI
     private var keeper = CoverPageOffset()
     private var isPlacing = false
     private var settlesSoon = false
+    private var beforeCommit: BeforeCommit?
 
     /// Of the column: on macOS 26 the document also lies under the sidebar.
     var width: CGFloat { markers[.page]?.view?.frame.width ?? 0 }
     var place: CoverPlace { CoverPlace(width: width, head: head) }
     /// Where the page opens.
     var rest: CGFloat { place.rest }
+    /// Nil before the page is in its window. These are for a demo's checks.
+    var offset: CGFloat? { view?.contentView.bounds.minY }
+    var end: CGFloat { view.map { max(0, shape($0).page - shape($0).visible) } ?? 0 }
 
     private func shape(_ view: NSScrollView) -> CoverPageOffset.Shape {
         .init(width: width, visible: view.contentView.bounds.height, page: view.documentView?.frame.height ?? 0, head: head)
     }
 
-    /// Where the first text under title, facts and state lines is in the document.
-    var textY: CGFloat? { y(of: .text) }
+    /// Where what comes after title, facts and state lines begins.
+    private var textY: CGFloat? { markers[.top]?.view.map { place.height + $0.frame.height } }
+    private var titleEnd: CGFloat? { markers[.title]?.view.map { place.height + Self.titleTop(head) + $0.frame.height } }
 
-    private func y(of part: MeetingPageMarker.Part, edge: (CGRect) -> CGFloat = \.minY) -> CGFloat? {
-        guard let marker = markers[part]?.view, let document = view?.documentView, marker.isDescendant(of: document) else { return nil }
-        return edge(marker.convert(marker.bounds, to: document))
+    /// The space between the picture and the title.
+    static func titleTop(_ head: CoverPlace.Head) -> CGFloat { head == .none ? 0 : KleothMetrics.spacingL }
+
+    /// Rest of the picture as it is drawn now: `head` is new a moment before the page is laid out for it.
+    var shownRest: CGFloat? { markers[.picture]?.view.map { max(0, $0.frame.height - CoverPlace.bandHeight) } }
+
+    /// The same as `textY`, but where the views are now.
+    var shownTextY: CGFloat? {
+        guard let marker = markers[.top]?.view, let document = view?.documentView, marker.isDescendant(of: document) else { return nil }
+        return marker.convert(marker.bounds, to: document).maxY
     }
 
-    /// The page was laid out: put it where it belongs.
+    /// The document, the page in it and its parts get their new sizes one after the other in one layout pass. In between,
+    /// the page is not where the last of them will put it.
+    private var isLaidOut: Bool {
+        guard let page = markers[.page]?.view, let picture = markers[.picture]?.view, let document = view?.documentView else { return false }
+        return page.frame.width > 0 && abs(page.frame.height - document.frame.height) < 1 && abs(picture.frame.height - place.height) < 1
+            && abs((shownTextY ?? 0) - (textY ?? 0)) < 1
+    }
+
+    /// The page was laid out: put it where it belongs. Each part tells when it gets another size; one that
+    /// only moves doesn't, so the page also looks once after the layout.
     fileprivate func settle() {
+        if isLaidOut { settleNow() } else { settleSoon() }
+    }
+
+    private func settleNow() {
         guard let view, width > 0 else { return }
         let clip = view.contentView
         if let offset = keeper.settle(at: clip.bounds.minY, shape(view), text: textY) {
@@ -96,19 +118,20 @@ import SwiftUI
             isPlacing = false
         }
         let width = CoverPlace.barWidth(column: width, isSidebarHidden: isSidebarHidden)
-        if bar.maxWidth != width { bar.maxWidth = width }
+        if bar.maxWidth != width {
+            bar.maxWidth = width
+            fitBar()
+        }
         updateBar()
     }
 
-    private func settleSoon() {
-        guard !settlesSoon else { return }
-        settlesSoon = true
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                self?.settlesSoon = false
-                self?.settle()
-            }
-        }
+    /// After the layout, but in the same frame.
+    private func settleSoon() { settlesSoon = true }
+
+    private func settleIfAsked() {
+        guard settlesSoon else { return }
+        settlesSoon = false
+        settleNow()
     }
 
     /// The clip moved: the reader, a key, a click on a time, or AppKit on its own.
@@ -124,12 +147,33 @@ import SwiftUI
         return page.convert(page.bounds, to: nil).minX < 100
     }
 
+    private var fitting: Task<Void, Never>?
+
+    /// The window can get much narrower in one step. Then AppKit puts items behind a » before the bar has its new width,
+    /// and doesn't look again. A changed priority makes it look; a low one leaves Copy and "…" where they are.
+    func fitBar() {
+        fitting?.cancel()
+        fitting = Task { [weak self] in
+            for wait in [0, 0.1, 0.3, 0.6] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let items = self?.view?.window?.toolbar?.items else { return }
+                if wait > 0, items.allSatisfy({ $0.isVisible || $0.view == nil }) { return }
+                for item in items where item.isNavigational && !item.itemIdentifier.rawValue.hasPrefix("com.apple.") {
+                    // Behind the » its view is in no window, so nobody else lays it out.
+                    item.view?.layoutSubtreeIfNeeded()
+                    let low = NSToolbarItem.VisibilityPriority.low
+                    item.visibilityPriority = item.visibilityPriority == low ? .init(rawValue: low.rawValue + 1) : low
+                }
+            }
+        }
+    }
+
     private func updateBar() {
         guard let view else { return }
         let offset = view.contentView.bounds.minY
         let isShown = place.showsBar(at: offset)
         if bar.isShown != isShown { bar.isShown = isShown }
-        guard let title = y(of: .title, edge: \.maxY) else { return }
+        guard let title = titleEnd else { return }
         let showsTitle = title - offset < CoverPlace.bar
         if bar.showsTitle != showsTitle { bar.showsTitle = showsTitle }
     }
@@ -232,14 +276,31 @@ import SwiftUI
         on(NSView.boundsDidChangeNotification, of: view.contentView) { $0.moved() }
         // A lower window changes no marker.
         on(NSView.frameDidChangeNotification, of: view.contentView) { $0.settle() }
+        beforeCommit = BeforeCommit { [weak self] in self?.settleIfAsked() }
         settle()
     }
 }
 
+/// Runs in every turn of the main loop, after AppKit's layout and before CoreAnimation hands the frame over.
+final class BeforeCommit {
+    private let observer: CFRunLoopObserver?
+
+    /// A higher `order` runs later.
+    init(order: CFIndex = 0, _ run: @escaping @MainActor () -> Void) {
+        // CoreAnimation's own observer has 2,000,000.
+        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_000 + order) { _, _ in
+            MainActor.assumeIsolated { run() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    deinit { observer.map(CFRunLoopObserverInvalidate) }
+}
+
 /// Tells `MeetingPageScroll` where a part of the page is, and when the page was laid out.
 struct MeetingPageMarker: NSViewRepresentable {
-    /// `text`: what comes after title, facts and state lines.
-    enum Part { case page, title, text, transcript }
+    /// `picture`: the room for the cover. `top`: title, facts and state lines, with the space above them.
+    enum Part { case page, picture, top, title, transcript }
 
     let part: Part
     let scroll: MeetingPageScroll
@@ -250,7 +311,6 @@ struct MeetingPageMarker: NSViewRepresentable {
     private final class Marker: NSView {
         private let part: Part
         private let scroll: MeetingPageScroll
-        private var around: AnyCancellable?
 
         init(_ part: Part, _ scroll: MeetingPageScroll) {
             self.part = part
@@ -265,29 +325,12 @@ struct MeetingPageMarker: NSViewRepresentable {
             if window != nil { scroll.attach(self, part) }
         }
 
-        // SwiftUI gives the document its size first and the views theirs after that, all in one layout pass.
         override func setFrameSize(_ size: NSSize) {
             let isNew = size != frame.size
             super.setFrameSize(size)
-            if isNew { told() }
+            if isNew, part != .transcript { scroll.settle() }
         }
 
-        override func setFrameOrigin(_ origin: NSPoint) {
-            let isNew = origin != frame.origin
-            super.setFrameOrigin(origin)
-            if isNew { told() }
-        }
-
-        /// When the text moves, it is the view around the marker that moves.
-        override func viewDidMoveToSuperview() {
-            super.viewDidMoveToSuperview()
-            guard part == .text, let superview else { return around = nil }
-            superview.postsFrameChangedNotifications = true
-            around = NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: superview)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.told() } }
-        }
-
-        private func told() { if part == .page || part == .text { scroll.settle() } }
 
         override func isAccessibilityElement() -> Bool { false }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

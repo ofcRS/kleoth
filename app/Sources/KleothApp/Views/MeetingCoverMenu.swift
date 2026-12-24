@@ -6,7 +6,7 @@ import KleothCore
 /// `## Design` 4), wording unchanged from the old header tile: a failure line
 /// and Try Again first; with a picture, its style · engine line, New Cover ▸,
 /// Remove Cover and Show in Finder; without one, "Skipped…" when the scene
-/// step said so, then Draw Cover ▸. One view, two doors: the band's
+/// step said so, then Draw Cover ▸. One view, two doors: the picture's
 /// right-click and the page's "…" (`MeetingCoverMenu`).
 ///
 /// Every entry that changes a cover is disabled while there is no engine: a
@@ -133,79 +133,5 @@ struct MeetingCoverMenu: View {
                     isShort: true, scrollToRating: scrollToRating)
             }
         }
-    }
-}
-
-/// The cover across the top of the meeting page (plan 2026-09-25 `## Design`
-/// 1, 3, 4): the picture cropped to a 2:1 band the width of the pane, sliding
-/// slower than the page (`CoverHeroGeometry`), a click for the full-size
-/// picture (the page's Quick Look panel), the cover menu on right-click.
-/// Shown only with a picture.
-struct MeetingCoverBand: View {
-    @EnvironmentObject private var covers: CoverController
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let meeting: RecentMeeting
-    let picture: URL
-    /// The detail pane's width, which sets the band's height. The band itself
-    /// spans the width it is offered, edge to edge (see `body`).
-    let width: CGFloat
-    let hasSummary: Bool
-    /// Set on click; `MeetingDetailView` shows it with `.quickLookPreview`.
-    @Binding var previewURL: URL?
-    /// After Rate This Cover… in the right-click menu.
-    var scrollToRating: (() -> Void)?
-
-    /// One decode per picture, whatever the pane's width: the source is at
-    /// most a 1536 px JPEG (ImageIO never scales a thumbnail past its source),
-    /// so the full file is decoded, and any pane gets every pixel there is. A size that followed the
-    /// width would decode again at every step of a live resize, each step a
-    /// new cache key.
-    private static let bandPixelSize = 2048
-
-    var body: some View {
-        // The band always sits in the meeting page's scroll view, which
-        // `.scrollView` measures. Under Reduce Motion `CoverHeroGeometry`
-        // returns no offset and no stretch (its rule is the only gate).
-        let still = reduceMotion
-        let record = covers.record(for: meeting.directory)
-        // Through the same cache the rows use — the key carries the mtime,
-        // so New Cover is a new key.
-        let image = CoverThumbnailCache.thumbnail(
-            url: picture, modifiedAt: meeting.coverModifiedAt, pixelSize: Self.bandPixelSize)
-
-        // The band takes the width it is offered — the scroll content's, which
-        // a legacy scroller ("Show scroll bars: Always") makes narrower than
-        // the pane — and only its height comes from the pane's width. The
-        // picture rides on it as an overlay, so it can never widen the page.
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .overlay {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                } else {
-                    // The file is there but unreadable (a damaged drop-in, or it
-                    // went to the Trash between the list reload and this render):
-                    // a quiet band, and the menu still offers Remove Cover.
-                    Color.primary.opacity(0.06)
-                }
-            }
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture { previewURL = picture }
-            // The picture is one button to VoiceOver, with the click's action.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Meeting cover, show full size")
-            .accessibilityValue(record?.legend ?? "")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { previewURL = picture }
-            .contextMenu {
-                MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record, scrollToRating: scrollToRating)
-            }
-            // What the picture shows and what each thing stands for.
-            .help(record?.legend ?? "")
     }
 }

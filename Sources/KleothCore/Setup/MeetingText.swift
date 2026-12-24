@@ -127,6 +127,9 @@ public enum MeetingText {
     /// A cover that was `skipped` as sensitive.
     public static let coverSkipped = "None. The meeting looked personal."
 
+    /// The slim bar's button.
+    public static let backToTitle = "Back to the title"
+
     // MARK: - More
 
     /// `meta.json`'s `summary_provider` (none: OpenRouter) and `model`; nil

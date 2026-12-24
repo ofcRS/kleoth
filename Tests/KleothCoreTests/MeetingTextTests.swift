@@ -155,6 +155,10 @@ import Testing
             == "No cover: Codex didn't draw an image")
     }
 
+    @Test func theBarsButtonSaysWhereItGoes() {
+        #expect(MeetingText.backToTitle == "Back to the title")
+    }
+
     @Test func whyATitleStays() {
         #expect(MeetingText.renameWhileBusy == "This meeting is being worked on. Rename it when that is done.")
         #expect(MeetingText.notRenamed("The disk is full.") == "Not renamed: The disk is full.")

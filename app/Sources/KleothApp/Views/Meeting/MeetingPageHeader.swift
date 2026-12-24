@@ -92,6 +92,8 @@ struct MeetingPageHeader: View {
         VStack(alignment: .leading, spacing: 6) {
             title
                 .background { MeetingPageMarker(part: .title, scroll: scroll) }
+                // Before the cover, which stands above it.
+                .accessibilitySortPriority(2)
             if let refusal = editor.refusal {
                 Text(refusal)
                     .font(KleothFont.small)
