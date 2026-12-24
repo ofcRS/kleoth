@@ -2337,7 +2337,7 @@ public final class RecordingController: ObservableObject {
     /// clears what this launch said about the folder; a failure in
     /// `status.json` stays, hidden by the work, until the run ends: a quit
     /// in between keeps the reason.
-    private func markProcessing(_ dir: URL, as work: MeetingWork) {
+    private func markProcessing(_ dir: URL, as work: MeetingWork, reloads: Bool = true) {
         let key = dir.standardizedFileURL.path
         if !processingPaths.contains(key) { willStartWork.send(dir) }
         processingPaths.insert(key)
@@ -2345,7 +2345,7 @@ public final class RecordingController: ObservableObject {
         meetingErrors.removeValue(forKey: key)
         hiddenOutdatedSummaries.remove(key)
         isProcessing = true
-        loadRecentMeetings()
+        if reloads { loadRecentMeetings() }
     }
 
     /// The marked folder's next step; nothing once its run has ended.
@@ -2823,13 +2823,25 @@ public final class RecordingController: ObservableObject {
     public func transcribeOnDevice(
         _ meeting: RecentMeeting, receiver: SummaryReceiver? = nil, onlyWithoutTranscript: Bool = false
     ) async {
+        guard let audio = await audioToTranscribe(meeting) else { return }
+        queueOnDevice(meeting, audio: audio, receiver: receiver, onlyWithoutTranscript: onlyWithoutTranscript)
+    }
+
+    /// Nil when it can't be transcribed now; the reason is said.
+    private func audioToTranscribe(_ meeting: RecentMeeting) async -> URL? {
         let dir = meeting.directory
-        guard !isProcessingMeeting(dir) else { return }  // already queued or running
-        guard !refusedUntilSettingsReadable(dir) else { return }
+        guard !isProcessingMeeting(dir) else { return nil }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return nil }
         // A quit's or a crash's leftover: its lanes finished first.
-        guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return }
-        guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir),
-              let audio = Self.meetingAudioURL(in: dir) else { return }
+        guard await finishLeftoverBeforeTranscribing(meeting), !isProcessingMeeting(dir) else { return nil }
+        guard await checkAudioToTranscribe(meeting), !isProcessingMeeting(dir) else { return nil }
+        return Self.meetingAudioURL(in: dir)
+    }
+
+    private func queueOnDevice(
+        _ meeting: RecentMeeting, audio: URL, receiver: SummaryReceiver?, onlyWithoutTranscript: Bool = false, reloads: Bool = true
+    ) {
+        let dir = meeting.directory
         let started = meeting.startedAt ?? Self.folderDate(dir) ?? Date()
         // A folder with meta.json (every meeting since `stop()` writes it)
         // keeps its own naming: `runPipeline` reads it back — its context, its
@@ -2838,7 +2850,7 @@ public final class RecordingController: ObservableObject {
         // context without calendar fields. The recovery matters for older
         // meta-less folders, which never had a stop-time lookup. The lookup
         // runs in the job (off the main actor), after the folder is marked.
-        markProcessing(dir, as: .waiting)
+        markProcessing(dir, as: .waiting, reloads: reloads)
         enqueuePipelineJob(for: dir) { [weak self] in
             guard let self else { return }
             if Self.hasTranscript(dir) {
@@ -2864,10 +2876,16 @@ public final class RecordingController: ObservableObject {
         }
     }
 
-    /// Several, one after another. What has a transcript by then is left alone.
+    /// Several, one after another. What has a transcript by then is left alone. They are marked together: every mark reads
+    /// the folder and draws the list, and 50 of 600 one by one stopped the app for 17 s.
     func transcribeOnDevice(_ meetings: [RecentMeeting], receiver: SummaryReceiver) {
         Task {
-            for meeting in meetings { await transcribeOnDevice(meeting, receiver: receiver, onlyWithoutTranscript: true) }
+            var ready: [(RecentMeeting, URL)] = []
+            for meeting in meetings { if let audio = await audioToTranscribe(meeting) { ready.append((meeting, audio)) } }
+            for (meeting, audio) in ready where !isProcessingMeeting(meeting.directory) {
+                queueOnDevice(meeting, audio: audio, receiver: receiver, onlyWithoutTranscript: true, reloads: false)
+            }
+            loadRecentMeetings()
         }
     }
 
