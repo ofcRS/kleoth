@@ -262,6 +262,27 @@ extension DemoDirector {
                 check(page.rest == 0 && (start > 0 || page.offset == 0), "\(name): and it is gone (\(page.offset ?? -1))")
             }
         }
+        // While the page is on its way to a time: that turn moves too.
+        for delay in [0.0, 0.06, 0.1] {
+            var off: [CGFloat] = []
+            for _ in 0..<4 {
+                cover(nil)
+                guard let page = await open(bare) else { return }
+                window.scroll(to: 3_000)
+                await hold(0.2)
+                MeetingPageModel.demoShown?.play(from: 900)
+                if delay > 0 { await hold(delay) }
+                cover(hour)
+                await hold(0.8)
+                MeetingPageModel.demoShown?.player.toggle()
+                let landed = page.offset ?? -1
+                MeetingPageModel.demoShown?.showHeardTurn()
+                await hold(0.3)
+                if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
+            }
+            check(off.isEmpty, "a cover comes \(Int(delay * 1_000)) ms into a jump: the page gets to the turn (\(off.count) of 4 not, \(off))")
+        }
+
         // Another picture as high as the old one gives nothing on the page another size.
         let sameHeight = plainPicture(1_365, 768)
         cover(wide)

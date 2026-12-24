@@ -111,6 +111,8 @@ import SwiftUI
             clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX, y: offset))
             view.reflectScrolledClipView(clip)
             isPlacing = false
+            // On the way to a turn, which moved too: SwiftUI finds it again.
+            if isGliding, destination != nil, let target { go(to: target.id, anchor: target.anchor, isAnimated: true) }
         }
         let width = CoverPlace.barWidth(column: width, isSidebarHidden: isSidebarHidden)
         if bar.maxWidth != width {
@@ -129,7 +131,9 @@ import SwiftUI
             isPlacing = true
             clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX, y: from))
             isPlacing = false
-            return scroll(to: to, isAnimated: true)
+            scroll(to: to, isAnimated: true)
+            isGliding = true
+            return
         }
         keeper.moved(to: view.contentView.bounds.minY, shape(view), text: textY)
         updateBar()
@@ -196,6 +200,8 @@ import SwiftUI
 
     /// Where the page was before SwiftUI jumped to a target.
     private var glidesFrom: CGFloat?
+    /// What runs goes to a target, not a page further.
+    private var isGliding = false
 
     /// SwiftUI finds the target and jumps there; the way there is ours. Its own animated `scrollTo` runs a second time
     /// when the page is moved after it: Home after a click on a time came back to the turn one time in seven.
@@ -240,6 +246,7 @@ import SwiftUI
         serial += 1
         let serial = serial
         destination = isAnimated ? offset : nil
+        isGliding = false
         NSAnimationContext.runAnimationGroup { context in
             // Also stops the one before.
             context.duration = isAnimated ? 0.2 : 0
