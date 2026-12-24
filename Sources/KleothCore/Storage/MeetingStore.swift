@@ -107,6 +107,8 @@ public struct MeetingStore {
             let unsaved = dir.appendingPathComponent(Self.unsavedTranscriptName(tier))
             try put(raw, at: unsaved)
             do {
+                // Again: the engine may have run for minutes.
+                try checkNothingLocked(in: dir)
                 // No stop between two writes leaves a transcript under another
                 // engine's name. For a moment there is none; the page offers the
                 // one put away.
@@ -414,10 +416,21 @@ public struct MeetingStore {
         return tier
     }
 
-    /// Before a run that costs time or money: throws when the transcript in the
-    /// folder could not be put away for the new one.
+    /// Before a run that costs time or money, the first one too: throws when the
+    /// folder can't take a new transcript, or the one in it could not be put away.
     public func checkTranscriptCanBeReplaced(in dir: URL) throws {
         let fm = FileManager.default
+        func checkFolder(_ folder: URL) throws {
+            let isFolder = (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard isFolder, fm.isWritableFile(atPath: folder.path) else {
+                throw MeetingStoreError.transcriptNotPutAway(folder: folder.lastPathComponent)
+            }
+        }
+        // `save` makes a folder that isn't there: what it would be made in counts.
+        var place = dir.standardizedFileURL
+        while !fm.fileExists(atPath: place.path), place.path != "/" { place.deleteLastPathComponent() }
+        try checkNothingLocked(in: place)
+        try checkFolder(place)
         guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else { return }
         let tier = activeVariantInfo(in: dir).transcriptTier ?? TranscriptTier.local
         for name in Self.variantArtifacts + ["meta.json"] {
@@ -426,12 +439,24 @@ public struct MeetingStore {
             guard let handle = try? FileHandle(forReadingFrom: file) else { throw MeetingStoreError.transcriptFileUnreadable(name) }
             try? handle.close()
         }
-        for folder in [dir, variantsDir(in: dir), variantDir(for: tier, in: dir)] where fm.fileExists(atPath: folder.path) {
-            let isFolder = (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            guard isFolder, fm.isWritableFile(atPath: folder.path) else {
-                throw MeetingStoreError.transcriptNotPutAway(folder: folder.lastPathComponent)
-            }
+        for folder in [variantsDir(in: dir), variantDir(for: tier, in: dir)] where fm.fileExists(atPath: folder.path) {
+            try checkFolder(folder)
         }
+    }
+
+    /// A file locked in Finder can be read but neither replaced nor removed, and
+    /// a copy of it is locked too: a save or a restore would stop half-way.
+    private func checkNothingLocked(in dir: URL) throws {
+        // Not `resourceValues`: a URL keeps the values it has read.
+        func isLocked(_ url: URL) -> Bool {
+            (try? FileManager.default.attributesOfItem(atPath: url.path))?[.immutable] as? Bool == true
+        }
+        if isLocked(dir) { throw MeetingStoreError.locked(dir.lastPathComponent) }
+        let versions = FileManager.default.enumerator(atPath: variantsDir(in: dir).path)?.compactMap { $0 as? String } ?? []
+        let names = Self.variantArtifacts + ["meta.json", "speakers.json", MeetingStatusStore.fileName]
+            + [TranscriptTier.local, TranscriptTier.sotaScribe].map(Self.unsavedTranscriptName)
+            + ["variants"] + versions.map { "variants/" + $0 }
+        if let name = names.first(where: { isLocked(dir.appendingPathComponent($0)) }) { throw MeetingStoreError.locked(name) }
     }
 
     /// Every transcript tier available for this meeting: the active (root) one
@@ -490,6 +515,8 @@ public struct MeetingStore {
         guard fm.fileExists(atPath: dir.appendingPathComponent("meta.json").path) else {
             throw MeetingStoreError.metadataMissing
         }
+
+        try checkNothingLocked(in: dir)
 
         // 1. Pre-validate: decode the current meta, the variant's transcript,
         //    and its sidecar up front, before anything on disk is touched.
@@ -886,6 +913,8 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
     case transcriptNotPutAway(folder: String)
     /// The same, for a file of it.
     case transcriptFileUnreadable(String)
+    /// A file or a folder a save changes, by its path in the meeting's folder.
+    case locked(String)
     /// The new transcript is written, but not in its place.
     case transcriptUnsaved(file: String, reason: String)
 
@@ -901,6 +930,8 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
             return "\"\(folder)\" is not a folder Kleoth can write to."
         case .transcriptFileUnreadable(let file):
             return "\"\(file)\" can't be read."
+        case .locked(let name):
+            return "\"\(name)\" is locked in Finder."
         case .transcriptUnsaved(let file, let reason):
             return "The new transcript is not lost: it is in \"\(file)\" in the meeting's folder. \(reason)"
         }

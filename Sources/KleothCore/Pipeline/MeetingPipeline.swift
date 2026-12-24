@@ -50,7 +50,8 @@ public struct MeetingPipeline {
         // audio stay together; otherwise derive a fresh, collision-free folder.
         let dir = meetingDir ?? MeetingStore.uniqueMeetingDirectory(in: store.baseDir)
 
-        // Before the engine runs, or is paid. The transcript there stays as it
+        // Before the engine runs, or is paid: every meeting transcription, the
+        // first one too, comes through here. The transcript there stays as it
         // is until the new one is saved.
         try store.checkTranscriptCanBeReplaced(in: dir)
 

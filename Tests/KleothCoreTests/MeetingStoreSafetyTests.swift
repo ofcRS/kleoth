@@ -165,7 +165,52 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
         #expect(throws: MeetingStoreError.transcriptFileUnreadable(name)) { try store.checkTranscriptCanBeReplaced(in: dir) }
         #expect(MeetingProblem.transcription(MeetingStoreError.transcriptFileUnreadable(name), .cloud).outcome()
-            == .keep(.transcription, "Not started: the saved transcript can't be moved. \"\(name)\" can't be read.", .cloud))
+            == .keep(.transcription, "Not started: a new transcript can't be saved. \"\(name)\" can't be read.", .cloud))
+    }
+
+    /// Empty: the meeting's folder itself. Locked, a file can be read but neither replaced nor removed.
+    @Test(arguments: [
+        "", "transcript.json", "transcript.md", "summary.json", "summary.md", "context.json", "meta.json", "speakers.json", "status.json",
+        "transcript.sota-scribe.unsaved.json", "variants", "variants/sota-scribe", "variants/sota-scribe/summary.json",
+        "variants/local-whisper", "variants/local-whisper/transcript.md",
+    ])
+    func whatIsLockedInFinderStopsARunAndARestore(name: String) throws {
+        let scratch = try Scratch(), dir = scratch.dir, fm = FileManager.default
+        let store = MeetingStore(baseDir: scratch.base)
+        try Self.save("cloud first", summary: true, in: dir)
+        try Self.save("local first", summary: true, in: dir)
+        try Self.save("cloud second", summary: true, in: dir)
+        for extra in ["context.json", "speakers.json", "status.json", "transcript.sota-scribe.unsaved.json"] {
+            try Data("{}".utf8).write(to: dir.appendingPathComponent(extra))
+        }
+        try store.checkTranscriptCanBeReplaced(in: dir)
+
+        let item = name.isEmpty ? dir : dir.appendingPathComponent(name)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: item.path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: item.path) }
+        func files() throws -> [String: Data] {
+            var found: [String: Data] = [:]
+            for path in try fm.subpathsOfDirectory(atPath: dir.path) where !path.hasSuffix(".lock") {
+                found[path] = (try? Data(contentsOf: dir.appendingPathComponent(path))) ?? Data()
+            }
+            return found
+        }
+        let before = try files(), error = MeetingStoreError.locked(name.isEmpty ? dir.lastPathComponent : name)
+
+        #expect(throws: error) { try store.checkTranscriptCanBeReplaced(in: dir) }
+        #expect(throws: error) { try store.activateVariant(Self.local, in: dir) }
+        #expect(try files() == before)
+        #expect(MeetingProblem.transcription(error, .cloud).outcome() == .keep(
+            .transcription, "Not started: a new transcript can't be saved. \"\(name.isEmpty ? dir.lastPathComponent : name)\" is locked in Finder.", .cloud))
+
+        // Locked while the engine ran: nothing of the old version is touched.
+        if !name.isEmpty, !name.hasPrefix("transcript.sota") {
+            #expect(throws: MeetingStoreError.self) { try Self.save("cloud third", in: dir) }
+            var after = try files()
+            after["transcript.sota-scribe.unsaved.json"] = before["transcript.sota-scribe.unsaved.json"]
+            #expect(after == before)
+            #expect(try Self.words(dir.appendingPathComponent("transcript.sota-scribe.unsaved.json")) == "cloud third")
+        }
     }
 
     /// Cloud is paid by then.

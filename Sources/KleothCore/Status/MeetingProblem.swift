@@ -51,7 +51,7 @@ public enum MeetingProblem: Sendable, Equatable {
         case .transcriptionFailed(let reason, let engine):
             return .keep(.transcription, AfterMeetingText.line(reason), engine)
         case .transcriptNotPutAway(let reason, let engine):
-            return .keep(.transcription, AfterMeetingText.line("Not started: the saved transcript can't be moved. " + reason), engine)
+            return .keep(.transcription, AfterMeetingText.line("Not started: a new transcript can't be saved. " + reason), engine)
         case .stopFailed(let reason):
             return .keep(.audio, AfterMeetingText.line(reason), nil)
         case .soundFinishedAfterTranscript:
@@ -66,7 +66,7 @@ extension MeetingProblem {
     /// A transcription run that threw: it never started, or it failed.
     public static func transcription(_ error: any Error, _ engine: MeetingEngine) -> MeetingProblem {
         switch error {
-        case MeetingStoreError.transcriptNotPutAway, MeetingStoreError.transcriptFileUnreadable:
+        case MeetingStoreError.transcriptNotPutAway, MeetingStoreError.transcriptFileUnreadable, MeetingStoreError.locked:
             return .transcriptNotPutAway(error.localizedDescription, engine)
         default: break
         }

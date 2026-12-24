@@ -275,6 +275,31 @@ import Foundation
         }
     }
 
+    /// The first transcription too: into a folder that takes nothing, and into one that isn't made yet.
+    @Test func aRunIntoAFolderThatTakesNothingNeverStarts() async throws {
+        for (made, lock) in [(true, false), (true, true), (false, false), (false, true)] {
+            let baseDir = Self.scratchDir(), fm = FileManager.default
+            let dir = baseDir.appendingPathComponent("meeting-2026-09-24-100000", isDirectory: true), closed = made ? dir : baseDir
+            try fm.createDirectory(at: closed, withIntermediateDirectories: true)
+            let audio = fm.temporaryDirectory.appendingPathComponent("\(baseDir.lastPathComponent).m4a")
+            try Data("fake-audio".utf8).write(to: audio)
+            try fm.setAttributes(lock ? [.immutable: true] : [.posixPermissions: 0o555], ofItemAtPath: closed.path)
+            defer {
+                try? fm.setAttributes(lock ? [.immutable: false] : [.posixPermissions: 0o755], ofItemAtPath: closed.path)
+                for url in [baseDir, audio] { try? fm.removeItem(at: url) }
+            }
+            let engine = CountingTranscriber()
+            let pipeline = MeetingPipeline(transcriber: engine, summarizer: nil, store: MeetingStore(baseDir: baseDir))
+            let name = closed.lastPathComponent
+            await #expect(throws: lock ? MeetingStoreError.locked(name) : .transcriptNotPutAway(folder: name), "made: \(made)") {
+                _ = try await pipeline.run(
+                    audioFile: audio, metadata: MeetingMetadata(title: "Launch", date: "2026-09-24", transcriptTier: TranscriptTier.sotaScribe),
+                    options: ScribeOptions(), summarize: false, meetingDir: dir)
+            }
+            #expect(engine.runs == 0, "made: \(made), locked: \(lock)")
+        }
+    }
+
     @Test func aTitleGivenMeanwhileStays() async throws {
         let baseDir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: baseDir) }
@@ -488,5 +513,15 @@ private struct CannedTranscriber: Transcriber {
     var usdPerHour: Double { 0 }
     func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
         response
+    }
+}
+
+private final class CountingTranscriber: Transcriber, @unchecked Sendable {
+    let usdPerHour = 0.22
+    private(set) var runs = 0
+
+    func transcribe(fileURL: URL, options: ScribeOptions) async throws -> ScribeResponse {
+        runs += 1
+        return ScribeResponse(words: [], audioDurationSecs: 60)
     }
 }
