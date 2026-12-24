@@ -84,7 +84,8 @@ type Meeting = {
   names?: Record<string, string>;
   summary?: object;
   tier?: "local-whisper" | "sota-scribe";
-  cover?: boolean;
+  /** 16:9, 1:1, or a file that is no picture. */
+  cover?: "wide" | "square" | "damaged";
   failure?: Failure;
   microphoneMissing?: boolean;
   outdatedSummary?: boolean;
@@ -176,7 +177,7 @@ const longTasks = [
 const meetings: Meeting[] = [
   { day: 3, title: "Rope and buoys", ...complete, summary: relaunchSummary("Rope and buoys"), outdatedSummary: true },
   { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", not_sent: true, message: "The transcript would go to Codex. Try Again sends it." } },
-  { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: true },
+  { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: "wide" },
   { day: 6, title: "Harbour office call", ...complete, summary: harbourSummary, ticked: [harbourTasks[0].task, harbourTasks[2].task], checks: harbourChecks, codex: true },
   {
     day: 7, title: "Quick check with Ines", seconds: 40, names: twoNamed, tier: "local-whisper",
@@ -241,6 +242,13 @@ const meetings: Meeting[] = [
   },
   { day: 113, title: "An hour of planning", ...long(800, 3600) },
   { day: 114, title: "Three hours of planning", ...long(2400, 3 * 3600) },
+  { day: 115, title: "An hour about the light", ...long(800, 3600), cover: "wide" },
+  { day: 116, title: "Old paint", ...complete, summary: relaunchSummary("Old paint"), cover: "square" },
+  {
+    day: 117, title: "Three words with Ines", seconds: 40, names: twoNamed, tier: "local-whisper", cover: "wide",
+    turns: [[0, "Is the pier free?"], [1, "It is."], [0, "Good."]],
+  },
+  { day: 118, title: "A picture that broke", ...complete, summary: relaunchSummary("A picture that broke"), cover: "damaged" },
 ];
 
 /** Every turn says which one it is, so a picture shows where the page is. */
@@ -278,7 +286,9 @@ for (const m of meetings) {
   if (m.summary) json(join(dir, "summary.json"), m.summary);
   if (m.cover) {
     const picture = join(ROOT, "docs/assets/social-preview.png");
-    await $`ffmpeg -loglevel error -y -i ${picture} -vf ${"scale=1536:864:force_original_aspect_ratio=increase,crop=1536:864"} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
+    const size = m.cover === "square" ? "1024:1024" : "1536:864";
+    if (m.cover === "damaged") writeFileSync(join(dir, "cover.jpg"), "not a picture");
+    else await $`ffmpeg -loglevel error -y -i ${picture} -vf ${`scale=${size}:force_original_aspect_ratio=increase,crop=${size}`} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
   }
   if (m.failure || m.microphoneMissing || m.outdatedSummary) {
     json(join(dir, "status.json"), {

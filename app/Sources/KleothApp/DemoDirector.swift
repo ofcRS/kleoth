@@ -150,10 +150,7 @@ final class DemoDirector {
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1140, height: 620)
         case .still: return CGSize(width: 1180, height: 800)
-        // A detail pane of about 700 pt, so the band is about 350 pt: inside
-        // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
-        case .cover: return CGSize(width: 1000, height: 680)
-        case .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .cover, .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -166,15 +163,16 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .settings || script == .pages ? 600 : script == .page ? 300 : 150))
+            try? await Task.sleep(for: .seconds(script == .settings || script == .pages ? 600 : script == .page ? 480 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.rating, .pages, .page, .settings].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
                 case .page: await pageScript(recording, dictation, screen)
+                case .cover: await coverScript(recording, dictation, screen)
                 case .settings: await settingsScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
@@ -196,8 +194,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover: await coverScript(recording)
-            case .rating, .pages, .page, .settings: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -330,48 +327,6 @@ final class DemoDirector {
         recording.selectedMeetingID = first.id
         await hold(2.0)
         caption = ""
-        capture()
-    }
-
-    /// Plan 2026-09-25 `## Design` 8: the page with a cover at rest, scrolled
-    /// 140 pt and scrolled 320 pt, in light then dark, then a meeting without a
-    /// picture in light. Seven stills; the captions name each one, so no two
-    /// are the same frame to the writer (which drops a repeat). An offset past
-    /// the end of a short page clamps to it, so 140 and 320 can land on the
-    /// same scroll: the caption then names the offset asked for as well, and
-    /// the two stay apart. The next selection rebuilds the page
-    /// (`.id(meeting.id)`), so the last still is at rest without a scroll of
-    /// its own.
-    private func coverScript(_ recording: RecordingController) async {
-        guard let withCover = recording.recentMeetings.first(where: { $0.coverImageURL != nil }) else {
-            return failures.append("no meeting with a cover in the demo folder")
-        }
-        recording.selectedMeetingID = withCover.id
-        await hold(1.5)
-        let appearances: [(NSAppearance.Name, String)] = [(.aqua, "light"), (.darkAqua, "dark")]
-        for (appearance, name) in appearances {
-            window?.appearance = NSAppearance(named: appearance)
-            await hold(0.8)
-            for offset in [CGFloat(0), 140, 320] {
-                guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
-                    return failures.append("no scroll view of a meeting's page")
-                }
-                let clamped = min(offset, maxScrollOffset(of: scrollView, document: document))
-                setOffsetFromTop(clamped, clip: scrollView.contentView, document: document, in: scrollView)
-                await hold(0.5)
-                caption = clamped < offset
-                    ? "\(name) · scrolled \(Int(clamped)) pt, the page's end (asked \(Int(offset)))"
-                    : "\(name) · scrolled \(Int(clamped)) pt"
-                capture()
-            }
-        }
-        window?.appearance = NSAppearance(named: .aqua)
-        guard let without = recording.recentMeetings.first(where: { $0.coverImageURL == nil }) else {
-            return failures.append("no meeting without a cover in the demo folder")
-        }
-        recording.selectedMeetingID = without.id
-        await hold(1.5)
-        caption = "light · no cover"
         capture()
     }
 

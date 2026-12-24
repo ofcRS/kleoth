@@ -29,6 +29,19 @@ import SwiftUI
         self.window = window
     }
 
+    /// The window keeps its frame whatever its content asks for: only this changes it. Laid out before it returns.
+    func resize(to size: CGSize) {
+        (window as? Window)?.pinned?.size = size
+        CATransaction.flush()
+    }
+
+    /// Of the History window.
+    func toggleSidebar() async {
+        func split(_ view: NSView) -> NSSplitView? { view as? NSSplitView ?? view.subviews.lazy.compactMap(split).first }
+        (window.contentView.flatMap(split)?.delegate as? NSSplitViewController)?.toggleSidebar(nil)
+        try? await Task.sleep(for: .seconds(0.8))
+    }
+
     func close() {
         window.contentView = nil
         window.orderOut(nil)
@@ -145,14 +158,34 @@ import SwiftUI
 
     /// Three lines of the wheel over the page.
     func turnWheel() async {
-        let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!
+        send(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!)
+        try? await Task.sleep(for: .seconds(0.4))
+    }
+
+    /// Two fingers on the trackpad, 12 pt a step, without a throw. Down the page when `distance` is more than 0.
+    func swipe(_ distance: CGFloat) async {
+        func step(_ points: Int32, phase: Int64) {
+            let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0)!
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            send(event)
+        }
+        step(0, phase: 1)    // began
+        for _ in 0..<Int(abs(distance) / 12) {
+            step(distance > 0 ? -12 : 12, phase: 2)
+            try? await Task.sleep(for: .seconds(0.012))
+        }
+        step(0, phase: 4)    // ended
+        try? await Task.sleep(for: .seconds(0.1))
+    }
+
+    private func send(_ event: CGEvent) {
         let point = window.convertPoint(toScreen: CGPoint(x: window.frame.width * 0.65, y: window.frame.height / 2))
         event.location = CGPoint(x: point.x, y: NSScreen.screens[0].frame.height - point.y)
         for field in [CGEventField.mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent] {
             event.setIntegerValueField(field, value: Int64(window.windowNumber))
         }
         window.sendEvent(NSEvent(cgEvent: event)!)
-        try? await Task.sleep(for: .seconds(0.4))
     }
 
     // MARK: -

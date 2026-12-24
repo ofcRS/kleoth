@@ -255,6 +255,9 @@ extension DemoDirector {
         }
         add(window, "the window at the end")
         window.close()
+
+        recording.showInDemo(providerStatus: codex)
+        await coverChecks(recording, dictation, screen)
     }
 }
 
