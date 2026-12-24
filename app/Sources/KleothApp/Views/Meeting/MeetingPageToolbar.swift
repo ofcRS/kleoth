@@ -94,7 +94,6 @@ struct MeetingMoreMenu: View {
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
-        .menuIndicator(.hidden)
         .help("More")
     }
 

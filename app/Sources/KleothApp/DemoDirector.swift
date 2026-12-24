@@ -150,10 +150,7 @@ final class DemoDirector {
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1140, height: 620)
         case .still: return CGSize(width: 1180, height: 800)
-        // A detail pane of about 700 pt, so the band is about 350 pt: inside
-        // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
-        case .cover: return CGSize(width: 1000, height: 680)
-        case .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .cover, .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -166,15 +163,16 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .settings || script == .pages ? 600 : script == .page ? 300 : 150))
+            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover].contains(script) ? 600 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.rating, .pages, .page, .settings].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
                 case .page: await pageScript(recording, dictation, screen)
+                case .cover: await coverScript(recording, dictation, screen)
                 case .settings: await settingsScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
@@ -196,8 +194,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover: await coverScript(recording)
-            case .rating, .pages, .page, .settings: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -333,48 +330,6 @@ final class DemoDirector {
         capture()
     }
 
-    /// Plan 2026-09-25 `## Design` 8: the page with a cover at rest, scrolled
-    /// 140 pt and scrolled 320 pt, in light then dark, then a meeting without a
-    /// picture in light. Seven stills; the captions name each one, so no two
-    /// are the same frame to the writer (which drops a repeat). An offset past
-    /// the end of a short page clamps to it, so 140 and 320 can land on the
-    /// same scroll: the caption then names the offset asked for as well, and
-    /// the two stay apart. The next selection rebuilds the page
-    /// (`.id(meeting.id)`), so the last still is at rest without a scroll of
-    /// its own.
-    private func coverScript(_ recording: RecordingController) async {
-        guard let withCover = recording.recentMeetings.first(where: { $0.coverImageURL != nil }) else {
-            return failures.append("no meeting with a cover in the demo folder")
-        }
-        recording.selectedMeetingID = withCover.id
-        await hold(1.5)
-        let appearances: [(NSAppearance.Name, String)] = [(.aqua, "light"), (.darkAqua, "dark")]
-        for (appearance, name) in appearances {
-            window?.appearance = NSAppearance(named: appearance)
-            await hold(0.8)
-            for offset in [CGFloat(0), 140, 320] {
-                guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
-                    return failures.append("no scroll view of a meeting's page")
-                }
-                let clamped = min(offset, maxScrollOffset(of: scrollView, document: document))
-                setOffsetFromTop(clamped, clip: scrollView.contentView, document: document, in: scrollView)
-                await hold(0.5)
-                caption = clamped < offset
-                    ? "\(name) · scrolled \(Int(clamped)) pt, the page's end (asked \(Int(offset)))"
-                    : "\(name) · scrolled \(Int(clamped)) pt"
-                capture()
-            }
-        }
-        window?.appearance = NSAppearance(named: .aqua)
-        guard let without = recording.recentMeetings.first(where: { $0.coverImageURL == nil }) else {
-            return failures.append("no meeting without a cover in the demo folder")
-        }
-        recording.selectedMeetingID = without.id
-        await hold(1.5)
-        caption = "light · no cover"
-        capture()
-    }
-
     /// `rating`: what `CoverRatingRow` looks like in every state, which a demo
     /// launch never shows by itself, the page with it (a rated cover has no row
     /// until Rate This Cover…), and what Settings says about covers.
@@ -472,7 +427,9 @@ final class DemoDirector {
                   let document = scroll.documentView else {
                 return failures.append("\(caption): no scroll view of the page")
             }
-            let missing = min(maxScrollOffset(of: scroll, document: document), 4_000 - size.height)
+            // A page rests with a band of its cover: what is above that is not seen.
+            let above = isMeetingPage ? scroll.contentView.bounds.minY : 0
+            let missing = min(maxScrollOffset(of: scroll, document: document) - above, 4_000 - size.height)
             if missing > 0 {
                 size.height += missing.rounded(.up)
                 host = show(grows(size.height))
@@ -806,15 +763,14 @@ final class DemoDirector {
 
     // MARK: - Scrolling the meeting
 
-    // Every offset below is measured from the page AT REST: 0 is the page as
-    // it first appears, whatever the clip's raw origin. The meeting page's
-    // scroll view runs under the toolbar with a top content inset (52 pt on
-    // macOS 26), so at rest its clip bounds start at y = -inset, and a raw
-    // y = 0 would already be scrolled by the inset. What the page shows
-    // (`visibleHeight`) is the clip less its insets.
+    // Every offset below is measured from the document's top. A meeting's page
+    // starts there with its whole picture, under the toolbar, and has no inset;
+    // it opens at `MeetingPageScroll.rest`. A Settings page has the toolbar's
+    // height as an inset, so at rest its clip starts at y = -inset. What a page
+    // shows (`visibleHeight`) is the clip less its insets.
 
-    /// How far down the meeting each section header sits, in points from the
-    /// top of the page at rest — measured before the camera rolls.
+    /// How far down the meeting each section header sits, measured before the
+    /// camera rolls.
     private var sectionOffsets: [String: CGFloat] = [:]
 
     /// Pages through the meeting and reads the headers off its own window
@@ -843,7 +799,8 @@ final class DemoDirector {
                     // window's own orientation.
                     let top = box.maxY * window.frame.height
                     let fromTop = pageTop - top
-                    guard fromTop >= 0, fromTop < visible, box.minX * window.frame.width > visibleRect.minX + insets(of: scrollView).left else { continue }
+                    // Not what lies under the toolbar: the bar's title.
+                    guard fromTop >= CoverPlace.bar, fromTop < visible, box.minX * window.frame.width > visibleRect.minX + insets(of: scrollView).left else { continue }
                     for title in titles where sectionOffsets[title] == nil
                         && Self.isHeader(text, titled: title) {
                         sectionOffsets[title] = offset + fromTop
@@ -853,7 +810,7 @@ final class DemoDirector {
             if titles.allSatisfy({ sectionOffsets[$0] != nil }) || offset >= maxOffset { break }
             offset = min(maxOffset, offset + visible * 0.6)
         }
-        setOffsetFromTop(0, clip: clip, document: document, in: scrollView)
+        setOffsetFromTop(MeetingPageModel.demoShown?.scroll.rest ?? 0, clip: clip, document: document, in: scrollView)
         try? await Task.sleep(for: .milliseconds(300))
         for title in titles where sectionOffsets[title] == nil { failures.append("did not find the \(title) header") }
     }
@@ -875,7 +832,7 @@ final class DemoDirector {
     }
 
     /// Eases the meeting's scroll view until the section titled `title` sits
-    /// just below the top; without a measured header, a fixed step.
+    /// just below the toolbar; without a measured header, a fixed step.
     private func scroll(toSection title: String, over seconds: Double) async {
         guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
             return failures.append("no scroll view of a meeting's page")
@@ -884,7 +841,7 @@ final class DemoDirector {
         let visible = visibleHeight(of: scrollView)
         let maxOffset = maxScrollOffset(of: scrollView, document: document)
         let current = offsetFromTop(clip: clip, document: document, in: scrollView)
-        let target = min(maxOffset, max(0, sectionOffsets[title].map { $0 - 14 } ?? current + visible * 0.8))
+        let target = min(maxOffset, max(0, sectionOffsets[title].map { $0 - CoverPlace.bar - 14 } ?? current + visible * 0.8))
         let steps = max(1, Int(seconds * 60))
         for step in 1...steps {
             let p = Double(step) / Double(steps)

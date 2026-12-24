@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor final class DemoPage {
     let window: NSWindow
     private let hasSidebar: Bool
+    /// The mouse's down and up of one click have one number.
+    private var clicks = 0
 
     init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, hasSidebar: Bool = false) {
         self.hasSidebar = hasSidebar
@@ -29,6 +31,19 @@ import SwiftUI
         self.window = window
     }
 
+    /// The window keeps its frame whatever its content asks for: only this changes it. Laid out before it returns.
+    func resize(to size: CGSize) {
+        (window as? Window)?.pinned?.size = size
+        CATransaction.flush()
+    }
+
+    /// Of the History window.
+    func toggleSidebar() async {
+        func split(_ view: NSView) -> NSSplitView? { view as? NSSplitView ?? view.subviews.lazy.compactMap(split).first }
+        (window.contentView.flatMap(split)?.delegate as? NSSplitViewController)?.toggleSidebar(nil)
+        try? await Task.sleep(for: .seconds(0.8))
+    }
+
     func close() {
         window.contentView = nil
         window.orderOut(nil)
@@ -37,6 +52,15 @@ import SwiftUI
     // MARK: - What it shows
 
     func capture() -> CGImage? { DemoDirector.picture(of: window) }
+
+    /// Glass takes the colour of what is under it within about 1 s, but only in a window that is being drawn. Nobody sees
+    /// this one: mostly a capture is enough to draw it.
+    func settleGlass() async {
+        for _ in 0..<25 {
+            _ = capture()
+            try? await Task.sleep(for: .seconds(0.05))
+        }
+    }
 
     /// The page's lines, read off the window, with their place in it; none of the sidebar's.
     func lines() -> [(text: String, frame: CGRect)] {
@@ -66,13 +90,13 @@ import SwiftUI
     /// The meeting page's own scroll view, never another one.
     var scroll: NSScrollView? { DemoDirector.meetingScrollView(in: window) }
 
-    /// From the top of the page at rest.
-    var offset: CGFloat? { scroll.map { $0.contentView.bounds.minY + $0.contentInsets.top } }
+    /// 0 is the top of the whole picture, or of a page without one.
+    var offset: CGFloat? { scroll?.contentView.bounds.minY }
 
     func scroll(to offset: CGFloat) {
         guard let scroll, let document = scroll.documentView else { return }
         let end = document.frame.height - scroll.contentView.bounds.height
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(-scroll.contentInsets.top, min(end, offset - scroll.contentInsets.top))))
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, min(end, offset))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -89,6 +113,10 @@ import SwiftUI
     // MARK: - Mouse and keys
 
     func click(_ point: CGPoint) async {
+        // Where the views are drawn is where they take a click: not yet right after a scroll.
+        CATransaction.flush()
+        _ = capture()
+        clicks += 1
         // The app isn't active, and a view may swallow the click that would activate it.
         if let hit = window.contentView?.superview?.hitTest(point) {
             let yes: @convention(block) (AnyObject, NSEvent?) -> Bool = { _, _ in true }
@@ -113,7 +141,7 @@ import SwiftUI
     private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            windowNumber: window.windowNumber, context: nil, eventNumber: clicks, clickCount: 1, pressure: 1)!
     }
 
     struct Key {
@@ -123,6 +151,7 @@ import SwiftUI
         static let home = scroll(NSHomeFunctionKey, 115), end = scroll(NSEndFunctionKey, 119)
         static let pageDown = scroll(NSPageDownFunctionKey, 121), pageUp = scroll(NSPageUpFunctionKey, 116)
         static let down = scroll(NSDownArrowFunctionKey, 125), up = scroll(NSUpArrowFunctionKey, 126)
+        static let nextTime = Key(characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), code: 124, modifiers: [.option, .function, .numericPad])
         static let copySummary = Key(characters: "C", code: 8, modifiers: [.command, .shift])
 
         private static func scroll(_ key: Int, _ code: UInt16) -> Key {
@@ -130,7 +159,7 @@ import SwiftUI
         }
     }
 
-    func press(_ key: Key) async {
+    func press(_ key: Key, wait: Double = 0.3) async {
         let isCommand = key.modifiers.contains(.command)
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             let event = NSEvent.keyEvent(
@@ -140,19 +169,41 @@ import SwiftUI
             if type == .keyDown, isCommand, window.performKeyEquivalent(with: event) { break }
             window.sendEvent(event)
         }
-        try? await Task.sleep(for: .seconds(0.3))
+        try? await Task.sleep(for: .seconds(wait))
     }
 
     /// Three lines of the wheel over the page.
     func turnWheel() async {
-        let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!
+        send(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!)
+        try? await Task.sleep(for: .seconds(0.4))
+    }
+
+    /// Two fingers on the trackpad, 12 pt a step, without a throw. Down the page when `distance` is more than 0.
+    func swipe(_ distance: CGFloat) async {
+        func step(_ points: Int32, phase: Int64) {
+            let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0, wheel3: 0)!
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            send(event)
+        }
+        step(0, phase: 1)    // began
+        for _ in 0..<Int(abs(distance) / 12) {
+            step(distance > 0 ? -12 : 12, phase: 2)
+            try? await Task.sleep(for: .seconds(0.012))
+        }
+        // AppKit drops a step that is still waiting when the fingers lift, with or without our code.
+        try? await Task.sleep(for: .seconds(0.06))
+        step(0, phase: 4)    // ended
+        try? await Task.sleep(for: .seconds(0.1))
+    }
+
+    private func send(_ event: CGEvent) {
         let point = window.convertPoint(toScreen: CGPoint(x: window.frame.width * 0.65, y: window.frame.height / 2))
         event.location = CGPoint(x: point.x, y: NSScreen.screens[0].frame.height - point.y)
         for field in [CGEventField.mouseEventWindowUnderMousePointer, .mouseEventWindowUnderMousePointerThatCanHandleThisEvent] {
             event.setIntegerValueField(field, value: Int64(window.windowNumber))
         }
         window.sendEvent(NSEvent(cgEvent: event)!)
-        try? await Task.sleep(for: .seconds(0.4))
     }
 
     // MARK: -

@@ -15,6 +15,10 @@ import SwiftUI
 
     /// The page opened last, for a demo's pictures and checks.
     static weak var demoShown: MeetingPageModel?
+    /// macOS doesn't let a view's Reduce Motion be set.
+    static var demoReducesMotion = false
+    /// Covers a demo's click would have opened in Quick Look.
+    var demoOpened: [URL] = []
 
     // The page watches none of these: each would lay the whole transcript out again.
     let ticks: MeetingTicksModel
@@ -115,6 +119,11 @@ import SwiftUI
         show(player.playing.index)
     }
 
+    /// For a demo's checks: where the page should be.
+    func showHeardTurn() {
+        if let turn = player.playing.index { scroll.show(turn: turn, isAnimated: false) }
+    }
+
     // MARK: - Keys
 
     /// Has the focus when the page has it (`MeetingPageFocus`).
@@ -190,31 +199,44 @@ struct MeetingDetailView: View {
 
     var body: some View {
         let commands = commands
+        let cover = covers.showsCovers ? meeting.coverImageURL.map { MeetingCover($0, modifiedAt: meeting.coverModifiedAt) } : nil
+        let head = cover?.head ?? .none
+        let _ = page.scroll.head = head
         // Also keeps the split view from asking for the page's ideal size, which lays out the whole transcript.
         GeometryReader { pane in
             let isNarrow = pane.size.width < MeetingPageMetrics.narrow
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        let picture = covers.showsCovers ? meeting.coverImageURL : nil
-                        if let picture {
-                            MeetingCoverBand(
-                                meeting: meeting, picture: picture, width: pane.size.width, hasSummary: summary != nil,
-                                previewURL: $previewURL, scrollToRating: page.scroll.showRating)
+                        MeetingCoverBox(head: head) {
+                            if let cover {
+                                MeetingCoverPicture(
+                                    meeting: meeting, cover: cover, hasSummary: summary != nil,
+                                    open: { openCover(cover.file) }, scrollToRating: page.scroll.showRating)
+                            }
                         }
+                        .background { MeetingPageMarker(part: .picture, scroll: page.scroll) }
                         parts(commands, isNarrow: isNarrow, isWide: pane.size.width > 640)
                             .frame(maxWidth: MeetingPageMetrics.column, alignment: .leading)
                             .padding(.horizontal, isNarrow ? MeetingPageMetrics.narrowSidePadding : MeetingPageMetrics.sidePadding)
-                            .padding(.top, picture == nil ? 0 : KleothMetrics.spacingL)
                             .padding(.bottom, MeetingPageMetrics.bottomPadding)
                             .frame(maxWidth: .infinity)
+                            // A short page rests too.
+                            .frame(
+                                minHeight: pane.size.height + pane.safeAreaInsets.top - CoverPlace(width: pane.size.width, head: head).band,
+                                alignment: .top)
                     }
                     .background { MeetingPageMarker(part: .page, scroll: page.scroll) }
                     .background { MeetingPageScroller(scroll: page.scroll, proxy: proxy) }
                 }
+                // From the window's top: the picture lies under the toolbar.
+                .ignoresSafeArea(edges: .top)
+                // The scroller begins under the bar.
+                .contentMargins(.top, CoverPlace.bar, for: .scrollIndicators)
                 .kleothSoftScrollEdge()
                 .mask { fade.ignoresSafeArea() }
             }
+            .overlay(alignment: .top) { MeetingBarLine(bar: page.scroll.bar).ignoresSafeArea(edges: .top) }
             .overlay(alignment: .bottom) {
                 if page.canPlay { player(isNarrow: isNarrow) }
             }
@@ -222,6 +244,7 @@ struct MeetingDetailView: View {
         .background {
             // Behind the page, not the page itself: that would take Space from a text field in it.
             MeetingPageFocus(page: page)
+            MeetingPageWindow()
             // The menu's item has no shortcut before the menu was opened.
             Button("Copy Summary") { summaryMarkdown.map(page.clipboard.copy) }
                 .keyboardShortcut(MeetingCopyMenu.shortcut)
@@ -233,6 +256,7 @@ struct MeetingDetailView: View {
         .frame(minWidth: 440, minHeight: 320)
         .navigationTitle(meeting.title)
         .toolbar {
+            MeetingBarItem(scroll: page.scroll, title: meeting.title, cover: cover, modifiedAt: meeting.coverModifiedAt)
             ToolbarItem {
                 MeetingCopyMenu(
                     meeting: meeting, clipboard: page.clipboard, summary: summaryMarkdown,
@@ -260,13 +284,23 @@ struct MeetingDetailView: View {
 
     // MARK: - The parts, in order
 
-    @ViewBuilder
     private func parts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
-        let content = page.content
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
-            MeetingPageHeader(meeting: meeting, content: content, editor: page.title, userNames: userNames)
-            cards(.underFacts)
-            switch content.summary {
+            VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
+                MeetingPageHeader(meeting: meeting, content: page.content, editor: page.title, scroll: page.scroll, userNames: userNames)
+                cards(.underFacts)
+            }
+            .padding(.top, MeetingPageScroll.titleTop(page.scroll.head))
+            // What is read below stays where it is when this gets higher or lower.
+            .background { MeetingPageMarker(part: .top, scroll: page.scroll) }
+            texts(commands, isNarrow: isNarrow, isWide: isWide)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func texts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
+            switch page.content.summary {
             case .missing:
                 EmptyView()
             case .unreadable(let savedText):
@@ -279,7 +313,7 @@ struct MeetingDetailView: View {
                 MeetingRating(meeting: meeting, isWide: isWide)
                     .id(MeetingPageScroll.ratingID)
             }
-            MeetingChecksSection(content.checks, canPlay: page.canPlay) { play(from: $0) }
+            MeetingChecksSection(page.content.checks, canPlay: page.canPlay) { play(from: $0) }
             if let summary {
                 if let overview = MeetingPageFacts.overview(summary.overview) {
                     MeetingOverviewSection(first: overview.first, rest: overview.rest)
@@ -324,10 +358,11 @@ struct MeetingDetailView: View {
             .padding(.bottom, 14)
     }
 
-    /// The page fades out under the player. A mask: a gradient over it would need the window's colour, which the
+    /// The page fades out under the player and ends at the slim bar. A mask: a gradient over it would need the window's colour, which the
     /// desktop picture tints.
     private var fade: some View {
         VStack(spacing: 0) {
+            MeetingBarHole(bar: page.scroll.bar)
             Color.black
             LinearGradient(
                 stops: [.init(color: .black, location: 0), .init(color: page.canPlay ? .clear : .black, location: 0.7)],
@@ -396,6 +431,11 @@ struct MeetingDetailView: View {
     }
 
     // MARK: - Clicks and keys
+
+    private func openCover(_ file: URL) {
+        // The panel would come up on the user's screen.
+        if DemoMode.isOn { page.demoOpened.append(file) } else { previewURL = file }
+    }
 
     private func play(from seconds: Double) {
         page.play(from: seconds)
