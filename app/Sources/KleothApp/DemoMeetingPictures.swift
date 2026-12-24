@@ -157,7 +157,7 @@ extension DemoDirector {
                 add(page, "\(look) · window, the end")
                 page.scroll(to: 0)
                 // The first line of the summary: the title stands in the toolbar too.
-                if await !page.shows("Northwind Lighthouses relights") { failures.append("\(look): the page is not back at its top") }
+                if await !page.shows("Northwind Lighthouses relights") { failures.append("\(look): the page is not back at its top (\(page.offset ?? -1))") }
                 if await !page.click(on: "Harbour office call") || (page.window.firstResponder as? NSTextView)?.isEditable != true {
                     failures.append("\(look): a click on the title makes no field")
                 }

@@ -122,6 +122,21 @@ extension DemoDirector {
         await window.press(.pageDown)
         check(page.offset == page.rest + size.height - 140, "Page Down skips no line under the bar or behind the player (\((page.offset ?? 0) - page.rest) pt)")
 
+        // SwiftUI's own animated scroll came back one time in seven.
+        var returned = 0, steps = 0
+        for _ in 0..<20 {
+            states.start()
+            MeetingPageModel.demoShown?.play(from: 1_800)
+            await hold(0.5)
+            MeetingPageModel.demoShown?.player.toggle()
+            steps = max(steps, Set(states.seen.map(\.offset)).count)
+            _ = page.scroll(by: .home)
+            await hold(0.4)
+            if page.offset != page.rest { returned += 1 }
+        }
+        check(returned == 0, "Home after a click on a time stays, 20 times (\(returned) came back)")
+        check(steps > 4, "and the way to the time is animated (\(steps) states)")
+
         // MARK: Clicks and the bar
 
         window.scroll(to: page.rest)

@@ -427,7 +427,9 @@ final class DemoDirector {
                   let document = scroll.documentView else {
                 return failures.append("\(caption): no scroll view of the page")
             }
-            let missing = min(maxScrollOffset(of: scroll, document: document), 4_000 - size.height)
+            // A page rests with a band of its cover: what is above that is not seen.
+            let above = isMeetingPage ? scroll.contentView.bounds.minY : 0
+            let missing = min(maxScrollOffset(of: scroll, document: document) - above, 4_000 - size.height)
             if missing > 0 {
                 size.height += missing.rounded(.up)
                 host = show(grows(size.height))
