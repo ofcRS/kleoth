@@ -5,9 +5,8 @@ import Foundation
 public enum MeetingPageFacts {
     public enum Owner: Sendable, Equatable { case you, nobody, named(String) }
 
-    /// "Odile, Bram and you", at most four names. Nil when nobody but the user
-    /// is known.
-    public static func people(_ metadata: MeetingMetadata?, speakerNames: [String: String], userNames: Set<String>) -> String? {
+    /// Those known by name, each once, and whether the user is one of them.
+    public static func names(_ metadata: MeetingMetadata?, speakerNames: [String: String], userNames: Set<String>) -> (names: [String], you: Bool) {
         let attendees = metadata?.context?.calendarAttendees ?? []
         var names: [String] = [], seen = Set<String>(), you = false
         func add(_ raw: String) {
@@ -23,6 +22,13 @@ public enum MeetingPageFacts {
         for (id, name) in speakerNames.sorted(by: { $0.key.compare($1.key, options: .numeric) == .orderedAscending }) {
             if id == "speaker_0" { you = true } else { add(name) }
         }
+        return (names, you)
+    }
+
+    /// "Odile, Bram and you", at most four names. Nil when nobody but the user
+    /// is known.
+    public static func people(_ metadata: MeetingMetadata?, speakerNames: [String: String], userNames: Set<String>) -> String? {
+        let (names, you) = names(metadata, speakerNames: speakerNames, userNames: userNames)
         guard !names.isEmpty else { return nil }
         let all = names + (you ? ["you"] : [])
         if names.count > 4 {

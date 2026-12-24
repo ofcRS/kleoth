@@ -29,4 +29,28 @@ public enum LengthText {
         let minutes = total / 60
         return minutes < 60 ? String(format: "%dm %02ds", minutes, total % 60) : String(format: "%dh %02dm", minutes / 60, minutes % 60)
     }
+
+    /// For a row: "35 s", "42 min", "1 h 04 min".
+    public static func short(_ seconds: Double) -> String {
+        let (hours, minutes, rest) = rounded(seconds)
+        if hours > 0 { return String(format: "%d h %02d min", hours, minutes) }
+        return minutes > 0 ? "\(minutes) min" : "\(rest) s"
+    }
+
+    /// The same for VoiceOver: "42 minutes", "1 hour 4 minutes".
+    public static func spoken(_ seconds: Double) -> String {
+        let (hours, minutes, rest) = rounded(seconds)
+        let parts = [(hours, "hour"), (minutes, "minute"), (rest, "second")]
+            .filter { $0.0 > 0 }.map { "\($0) \($1)\($0 == 1 ? "" : "s")" }
+        return parts.isEmpty ? "0 seconds" : parts.joined(separator: " ")
+    }
+
+    /// To the minute from a minute on, and never to nothing.
+    private static func rounded(_ seconds: Double) -> (hours: Int, minutes: Int, seconds: Int) {
+        guard seconds.isFinite, seconds > 0 else { return (0, 0, 0) }
+        let short = max(1, seconds.rounded())
+        guard short >= 60 else { return (0, 0, Int(short)) }
+        let minutes = Int(exactly: (seconds / 60).rounded()) ?? 0
+        return (minutes / 60, minutes % 60, 0)
+    }
 }
