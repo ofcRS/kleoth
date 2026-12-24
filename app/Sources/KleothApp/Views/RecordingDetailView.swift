@@ -62,8 +62,7 @@ struct RecordingDetailView: View {
             }
         }
         .padding()
-        .frame(minWidth: 460, minHeight: 360)
-        .navigationTitle(item.displayTitle)
+        .frame(minWidth: WindowColumns.page, minHeight: 360)
         .toolbar { toolbarContent }
         .onAppear { player.load(item.url, fallbackDuration: item.record?.durationSecs) }
         // The caller pins identity with `.id(item.id)`, but a re-render after a
@@ -124,7 +123,7 @@ struct RecordingDetailView: View {
     }
 
     /// The title, editable in place: click to edit, Return commits, Esc cancels,
-    /// click-away commits. Mirrors HistoryView's inline rename, including the
+    /// click-away commits. Mirrors the title field of a meeting, including the
     /// clear-`isEditingTitle`-before-focus ordering that keeps the focus
     /// observer from double-committing.
     @ViewBuilder
@@ -223,6 +222,8 @@ struct RecordingDetailView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Without the window's title the buttons would move to the left.
+        ToolbarItem { Spacer() }
         ToolbarItemGroup {
             Button { copyTranscript() } label: {
                 Label(copied ? "Copied!" : "Copy transcript", systemImage: copied ? "checkmark" : "doc.on.clipboard")

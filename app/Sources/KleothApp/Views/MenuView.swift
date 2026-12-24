@@ -3,21 +3,20 @@ import AppKit
 import KleothCore
 
 /// The menu-bar popover: a lean control surface — record, live status, session
-/// cost, and the few most recent meetings. Full browsing lives in the History
+/// cost, and the few most recent meetings. Full browsing lives in the
 /// window (opened from here), not in this cramped popover.
 ///
 /// Visual direction is the shared "refined native macOS 26 Tahoe" system: the
 /// record button is the single prominent button (`kleothProminentButton`),
 /// everything else sits on system materials and pulls spacing, color, and
 /// building blocks from `KleothTheme` so the popover reads as one product with
-/// the History/Detail windows.
+/// the window.
 struct MenuView: View {
     @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var dictation: DictationController
     @EnvironmentObject private var screenRecording: ScreenRecordingController
     @EnvironmentObject private var updates: UpdaterController
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.openWindow) private var openWindow
 
     /// How many recent meetings the popover surfaces before "Show all …".
     private let recentLimit = 5
@@ -353,7 +352,7 @@ struct MenuView: View {
     }
 
     /// "Last screen recording · 02:14 · 48 MB", with the way to reach the file
-    /// (§2.5b). Kept in the popover rather than History — v1 has no Recordings
+    /// (§2.5b). Kept in the popover rather than the window — v1 has no Recordings
     /// scope, and the file is a plain .mp4 the user owns.
     private func lastScreenRecordingRow(_ summary: ScreenRecordingSummary) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
@@ -365,8 +364,8 @@ struct MenuView: View {
 
                 Spacer(minLength: KleothMetrics.spacingS)
 
-                Button("Open") { openRecordings(select: summary.url) }
-                    .help("Watch this recording with its transcript in the History window")
+                Button("Open") { MainWindow.shared.show(.screenRecording(summary.url.standardizedFileURL.path)) }
+                    .help("Watch this recording with its transcript")
                 Button("Reveal") { screenRecording.revealLast() }
                     .help("Show the recording in Finder")
                 Button(copiedLastPath ? "Copied!" : "Copy Path") { copyLastPath() }
@@ -536,7 +535,7 @@ struct MenuView: View {
         .padding(.horizontal, KleothMetrics.spacingXS)
     }
 
-    // MARK: - Recent meetings (quick links into the History window)
+    // MARK: - Recent meetings (quick links into the window)
 
     @ViewBuilder
     private var recentSection: some View {
@@ -554,7 +553,7 @@ struct MenuView: View {
                 VStack(spacing: 0) {
                     let shown = Array(controller.recentMeetings.prefix(recentLimit))
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, meeting in
-                        Button { openHistory(select: meeting.id) } label: {
+                        Button { MainWindow.shared.show(.meeting(meeting.id)) } label: {
                             RecentMeetingRow(meeting: meeting, condition: controller.condition(of: meeting))
                         }
                         .buttonStyle(.kleothRow)
@@ -568,7 +567,7 @@ struct MenuView: View {
 
                 if controller.recentMeetings.count > recentLimit {
                     Button("Show all \(controller.recentMeetings.count) meetings…") {
-                        openHistory(select: nil)
+                        MainWindow.shared.show(.meetings)
                     }
                     .font(.caption)
                     .buttonStyle(.link)
@@ -583,11 +582,11 @@ struct MenuView: View {
     private var footer: some View {
         HStack(spacing: KleothMetrics.spacingM) {
             Button {
-                openHistory(select: nil)
+                MainWindow.shared.show(.meetings)
             } label: {
-                Label("History", systemImage: "clock.arrow.circlepath")
+                Label(WindowText.open, systemImage: "macwindow")
             }
-            .help("Open the History window to browse all meetings")
+            .help("All meetings, dictations and screen recordings")
 
             Spacer(minLength: 0)
 
@@ -673,30 +672,6 @@ struct MenuView: View {
                 : "A meeting is still transcribing, and quitting stops that — its audio stays saved.")
         }
         return parts.joined(separator: " ")
-    }
-
-    /// Opens History on the **Recordings** scope with `url` selected — the
-    /// `openHistory(select:)` idiom for the other list. The id a recording is
-    /// keyed by is its standardized path (`ScreenRecordingItem.id`).
-    private func openRecordings(select url: URL?) {
-        screenRecording.selectedRecordingID = url?.standardizedFileURL.path
-        HistoryRouting.requestedScope = .recordings
-        screenRecording.recordingsHistoryRequest += 1
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        openWindow(id: "kleoth-history")
-    }
-
-    /// Opens History on the Meetings scope. The popover's entry points are all
-    /// about meetings (a recent row, "Show all N meetings…", the footer button
-    /// whose help text says "browse all meetings"), so an already-open window
-    /// left on Dictations is switched back — otherwise a row click would
-    /// silently land on the dictation list.
-    private func openHistory(select id: RecentMeeting.ID?) {
-        controller.selectedMeetingID = id
-        HistoryRouting.requestedScope = .meetings
-        controller.meetingsHistoryRequest += 1
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        openWindow(id: "kleoth-history")
     }
 }
 

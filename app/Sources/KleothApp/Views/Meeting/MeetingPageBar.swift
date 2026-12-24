@@ -95,52 +95,31 @@ private struct MeetingBarButton: View {
     }
 }
 
-/// Clears the title bar of the window while a meeting's page is in it. The window keeps its title, for the Window menu
-/// and VoiceOver, but doesn't show it. The last page to go gives both back: the next one comes before the old one goes.
+/// Clears the title bar of the window while a meeting's page is in it. The last page to go gives it back: the next one
+/// comes before the old one goes.
 struct MeetingPageWindow: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Holder() }
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class Holder: NSView {
+        private static let pages = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
+
         override func viewWillMove(toWindow new: NSWindow?) {
             super.viewWillMove(toWindow: new)
             guard new !== window else { return }
-            if let window { TitleBar.of(window).pages -= 1 }
-            if let new { TitleBar.of(new).pages += 1 }
+            if let window { Self.add(-1, to: window) }
+            if let new { Self.add(1, to: new) }
+        }
+
+        private static func add(_ change: Int, to window: NSWindow) {
+            let count = (pages.object(forKey: window)?.intValue ?? 0) + change
+            pages.setObject(count as NSNumber, forKey: window)
+            guard window.titlebarAppearsTransparent != (count > 0) else { return }
+            window.titlebarAppearsTransparent = count > 0
+            window.titlebarSeparatorStyle = count > 0 ? .none : .automatic
         }
 
         override func isAccessibilityElement() -> Bool { false }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    @MainActor private final class TitleBar {
-        private static let bars = NSMapTable<NSWindow, TitleBar>.weakToStrongObjects()
-
-        static func of(_ window: NSWindow) -> TitleBar {
-            if let bar = bars.object(forKey: window) { return bar }
-            let bar = TitleBar(window)
-            bars.setObject(bar, forKey: window)
-            return bar
-        }
-
-        private weak var window: NSWindow?
-        private var title: NSKeyValueObservation?
-
-        private init(_ window: NSWindow) { self.window = window }
-
-        var pages = 0 {
-            didSet {
-                guard let window, (pages > 0) != (oldValue > 0) else { return }
-                window.titlebarAppearsTransparent = pages > 0
-                window.titlebarSeparatorStyle = pages > 0 ? .none : .automatic
-                title = nil
-                window.titleVisibility = pages > 0 ? .hidden : .visible
-                guard pages > 0 else { return }
-                // SwiftUI shows it again with every new title. `toolbar(removing: .title)` needs macOS 15.
-                title = window.observe(\.titleVisibility) { window, _ in
-                    MainActor.assumeIsolated { if window.titleVisibility != .hidden { window.titleVisibility = .hidden } }
-                }
-            }
-        }
     }
 }

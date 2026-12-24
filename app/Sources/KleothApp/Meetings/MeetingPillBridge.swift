@@ -100,7 +100,7 @@ final class MeetingPillBridge {
             Task { @MainActor [weak self] in await self?.recording.stop() }
         case .openLast:
             coordinator.dismissMeetingPhase()
-            if let directory = lastSavedDirectory { recording.openInHistory(directory: directory) }
+            if let directory = lastSavedDirectory { recording.openInWindow(directory: directory) }
         case .acceptOffer(let id):
             // Only the offer the detector still shows counts: a double click
             // sends two, and the second must never start a second time.

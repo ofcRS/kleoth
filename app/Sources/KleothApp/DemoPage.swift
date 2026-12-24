@@ -7,12 +7,12 @@ import SwiftUI
 /// way a click takes. The window server draws it, glass included: that needs the screen to be on.
 @MainActor final class DemoPage {
     let window: NSWindow
-    private let hasSidebar: Bool
+    private let isMainWindow: Bool
     /// The mouse's down and up of one click have one number.
     private var clicks = 0
 
-    init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, hasSidebar: Bool = false) {
-        self.hasSidebar = hasSidebar
+    init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, isMainWindow: Bool = false) {
+        self.isMainWindow = isMainWindow
         let window = Window(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -37,7 +37,7 @@ import SwiftUI
         CATransaction.flush()
     }
 
-    /// Of the History window.
+    /// Of the app's window.
     func toggleSidebar() async {
         func split(_ view: NSView) -> NSSplitView? { view as? NSSplitView ?? view.subviews.lazy.compactMap(split).first }
         (window.contentView.flatMap(split)?.delegate as? NSSplitViewController)?.toggleSidebar(nil)
@@ -62,19 +62,19 @@ import SwiftUI
         }
     }
 
-    /// The page's lines, read off the window, with their place in it; none of the sidebar's.
-    func lines() -> [(text: String, frame: CGRect)] {
+    /// The lines read off the window, with their place in it: the meeting page's, or all of them.
+    func lines(all: Bool = false) -> [(text: String, frame: CGRect)] {
         guard let image = capture() else { return [] }
-        let size = window.frame.size
+        let size = window.frame.size, page = MeetingPageModel.demoShown?.scroll.width ?? size.width
         return DemoDirector.recognizeLines(in: image)
-            .filter { !hasSidebar || $0.1.minX > 0.3 }
+            .filter { all || !isMainWindow || $0.1.minX * size.width > size.width - page - 4 }
             .map { ($0.0, CGRect(x: $0.1.minX * size.width, y: $0.1.minY * size.height,
                                  width: $0.1.width * size.width, height: $0.1.height * size.height)) }
     }
 
     /// The largest line with these words: a title stands in the toolbar too.
-    func find(_ words: String) -> CGPoint? {
-        lines().filter { $0.text.contains(words) }.max { $0.frame.height < $1.frame.height }
+    func find(_ words: String, all: Bool = false) -> CGPoint? {
+        lines(all: all).filter { $0.text.contains(words) }.max { $0.frame.height < $1.frame.height }
             .map { CGPoint(x: $0.frame.minX + min(14, $0.frame.width / 2), y: $0.frame.midY) }
     }
 
@@ -112,7 +112,7 @@ import SwiftUI
 
     // MARK: - Mouse and keys
 
-    func click(_ point: CGPoint) async {
+    func click(_ point: CGPoint, _ modifiers: NSEvent.ModifierFlags = []) async {
         // Where the views are drawn is where they take a click: not yet right after a scroll.
         CATransaction.flush()
         _ = capture()
@@ -123,8 +123,8 @@ import SwiftUI
             class_replaceMethod(type(of: hit), #selector(NSView.acceptsFirstMouse(for:)), imp_implementationWithBlock(yes), "B@:@")
         }
         // A control waits for the mouse to go up inside its own loop: it has to be in the queue before.
-        NSApp.postEvent(mouse(.leftMouseUp, point), atStart: false)
-        window.sendEvent(mouse(.leftMouseDown, point))
+        NSApp.postEvent(mouse(.leftMouseUp, point, modifiers), atStart: false)
+        window.sendEvent(mouse(.leftMouseDown, point, modifiers))
         while let event = NSApp.nextEvent(matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 0.03), inMode: .default, dequeue: true) {
             window.sendEvent(event)
         }
@@ -132,15 +132,28 @@ import SwiftUI
     }
 
     /// False when the words aren't on screen.
-    func click(on words: String) async -> Bool {
-        guard let point = find(words) else { return false }
+    func click(on words: String, all: Bool = false) async -> Bool {
+        guard let point = find(words, all: all) else { return false }
         await click(point)
         return true
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+    /// The names in a row's menu, which is not opened: it would be on the user's screen.
+    func menu(ofRow row: Int) -> [String] {
+        guard let table, let point = point(inRow: row) else { return [] }
+        return table.menu(for: mouse(.rightMouseDown, point))?.items.map(\.title).filter { !$0.isEmpty } ?? []
+    }
+
+    /// Of the list, near its left edge and top.
+    func point(inRow row: Int, x: CGFloat = 40) -> CGPoint? {
+        guard let table, row >= 0, row < table.numberOfRows else { return nil }
+        let frame = table.rect(ofRow: row)
+        return table.convert(CGPoint(x: frame.minX + x, y: table.isFlipped ? frame.minY + 16 : frame.maxY - 16), to: nil)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: clicks, clickCount: 1, pressure: 1)!
     }
 
@@ -153,6 +166,8 @@ import SwiftUI
         static let down = scroll(NSDownArrowFunctionKey, 125), up = scroll(NSUpArrowFunctionKey, 126)
         static let nextTime = Key(characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), code: 124, modifiers: [.option, .function, .numericPad])
         static let copySummary = Key(characters: "C", code: 8, modifiers: [.command, .shift])
+
+        static let copy = Key(characters: "c", code: 8, modifiers: .command)
 
         private static func scroll(_ key: Int, _ code: UInt16) -> Key {
             Key(characters: String(UnicodeScalar(key)!), code: code, modifiers: [.function, .numericPad])

@@ -110,14 +110,8 @@ public final class RecordingController: ObservableObject {
     @Published public var statusMessage: String = "Idle"
     @Published public var recentMeetings: [RecentMeeting] = []
 
-    /// Set by the popover to deep-link the History window to a specific meeting.
-    @Published public var selectedMeetingID: RecentMeeting.ID?
-    /// Bumped by the popover every time it opens History *for meetings* (a row
-    /// click or "Show all meetings…"). The History window observes it to flip
-    /// its scope back to Meetings: `selectedMeetingID` alone cannot carry that
-    /// — `onChange` never fires when the same meeting is clicked twice, and
-    /// "Show all" sets it to nil.
-    @Published public var meetingsHistoryRequest: Int = 0
+    /// False when the meetings folder is there and can't be read, or can't be made.
+    @Published public private(set) var isFolderReadable = true
 
     /// The running meeting's fixed start, or nil — mirrors `activeRecordingStartedAt`
     /// for observers (the pill's meeting backdrop, phase 2's detector environment).
@@ -1939,7 +1933,6 @@ public final class RecordingController: ObservableObject {
             }
             do {
                 try FileManager.default.trashItem(at: dir, resultingItemURL: nil)
-                if selectedMeetingID == meeting.id { selectedMeetingID = nil }
                 invalidateFolderSize(dir)
                 let key = dir.standardizedFileURL.path
                 meetingErrors.removeValue(forKey: key)
@@ -2056,30 +2049,52 @@ public final class RecordingController: ObservableObject {
     /// on its page is saved first.
     let willStartWork = PassthroughSubject<URL, Never>()
 
-    /// Titles typed on pages that were left while the meeting was worked on, by
-    /// standardized path.
-    private(set) var waitingTitles: [String: String] = [:]
-
-    /// For a title `renameMeeting` refused because of a running job. A refusal
-    /// for another reason was said in the status line.
-    func renameWhenDone(_ meeting: RecentMeeting, to title: String) {
-        guard isProcessingMeeting(meeting.directory) else { return }
-        waitingTitles[meeting.directory.standardizedFileURL.path] = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// A typed title that couldn't be saved when its field was left.
+    struct WaitingTitle: Equatable {
+        var title: String
+        /// As under the field.
+        var reason: String
     }
 
-    /// At the quit.
-    func writeWaitingTitles() {
-        for path in Array(waitingTitles.keys) { writeWaitingTitle(in: URL(fileURLWithPath: path)) }
+    /// By standardized path. Written when the job on the meeting ends, when Kleoth is used again, and at the quit.
+    @Published private(set) var waitingTitles: [String: WaitingTitle] = [:]
+
+    func waitingTitle(of meeting: RecentMeeting) -> WaitingTitle? {
+        waitingTitles.isEmpty ? nil : waitingTitles[meeting.directory.standardizedFileURL.path]
+    }
+
+    /// For a title `renameMeeting` refused, with its reason.
+    func keepTitle(_ title: String, for meeting: RecentMeeting, reason: String) {
+        waitingTitles[meeting.directory.standardizedFileURL.path] =
+            WaitingTitle(title: title.trimmingCharacters(in: .whitespacesAndNewlines), reason: reason)
+    }
+
+    /// The field has it again.
+    func takeWaitingTitle(of meeting: RecentMeeting) -> String? {
+        waitingTitles.removeValue(forKey: meeting.directory.standardizedFileURL.path)?.title
+    }
+
+    /// All of them at the quit; before it only those no job is running on.
+    func writeWaitingTitles(isQuitting: Bool = false) {
+        for path in Array(waitingTitles.keys) where isQuitting || !processingPaths.contains(path) {
+            writeWaitingTitle(in: URL(fileURLWithPath: path))
+        }
     }
 
     private func writeWaitingTitle(in dir: URL) {
-        guard let title = waitingTitles.removeValue(forKey: dir.standardizedFileURL.path), !title.isEmpty else { return }
+        let key = dir.standardizedFileURL.path
+        guard let waiting = waitingTitles[key] else { return }
+        // In the Trash: nothing to rename.
+        guard !waiting.title.isEmpty, FileManager.default.fileExists(atPath: dir.path) else { return waitingTitles[key] = nil }
         do {
-            try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: title)
+            try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: waiting.title)
+            waitingTitles[key] = nil
             contentRevision &+= 1
         } catch {
             log.error("the typed title of \(dir.lastPathComponent, privacy: .public) was not saved: \(error.localizedDescription, privacy: .public)")
             statusMessage = "Could not rename: \(error.localizedDescription)"
+            let reason = MeetingText.notRenamed(error.localizedDescription)
+            if waiting.reason != reason { waitingTitles[key]?.reason = reason }
         }
     }
 
@@ -2407,7 +2422,7 @@ public final class RecordingController: ObservableObject {
         let resolvedParticipants = participants.isEmpty ? (existing?.participants ?? []) : participants
         // The count goes with the participants it was read with (the one-to-one rule).
         let resolvedOtherAttendees = participants.isEmpty ? existing?.context?.calendarOtherAttendees : otherAttendees
-        let transcriber: any Transcriber = LocalTranscriber(
+        let transcriber: any Transcriber = demoTranscriber ?? LocalTranscriber(
             channelFiles: channelFiles,
             language: Self.normalizedTranscriptionLanguage(settings.transcriptionLanguage),
             // Real pauses, so the transcript splits into turns; never `.segments`
@@ -2849,6 +2864,13 @@ public final class RecordingController: ObservableObject {
         }
     }
 
+    /// Several, one after another. What has a transcript by then is left alone.
+    func transcribeOnDevice(_ meetings: [RecentMeeting], receiver: SummaryReceiver) {
+        Task {
+            for meeting in meetings { await transcribeOnDevice(meeting, receiver: receiver, onlyWithoutTranscript: true) }
+        }
+    }
+
     nonisolated private static func hasTranscript(_ dir: URL) -> Bool {
         FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
     }
@@ -2870,16 +2892,12 @@ public final class RecordingController: ObservableObject {
         modelDownloadProgress = nil
     }
 
-    /// A click on the pill's "Meeting saved" confirmation: History on that
-    /// meeting. The popover's idiom (`selectedMeetingID` + the scope request);
-    /// `HistoryRouting.requestedScope` covers a window that is not open yet
-    /// (`onChange` never fires for a mount value — CLAUDE.md).
-    func openInHistory(directory: URL) {
+    /// The window on this meeting: "Meeting saved" on the pill, a `kleoth://meeting` link.
+    func openInWindow(directory: URL) {
         loadRecentMeetings()
         let key = directory.standardizedFileURL.path
-        selectedMeetingID = recentMeetings.first { $0.directory.standardizedFileURL.path == key }?.id
-        HistoryRouting.requestedScope = .meetings
-        meetingsHistoryRequest &+= 1
+        let id = recentMeetings.first { $0.directory.standardizedFileURL.path == key }?.id
+        MainWindow.shared.show(id.map { .meeting($0) } ?? .meetings)
     }
 
     // MARK: - Recent meetings discovery
@@ -2896,9 +2914,11 @@ public final class RecordingController: ObservableObject {
             options: [.skipsHiddenFiles]
         ) else {
             log.notice("loadRecentMeetings: cannot read outputDir \(self.settings.outputDir.path, privacy: .public)")
+            if isFolderReadable { isFolderReadable = false }
             recentMeetings = []
             return
         }
+        if !isFolderReadable { isFolderReadable = true }
 
         let isoParser = ISO8601DateFormatter()
         isoParser.formatOptions = [.withInternetDateTime]

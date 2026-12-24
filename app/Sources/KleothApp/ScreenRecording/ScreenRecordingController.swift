@@ -32,21 +32,13 @@ final class ScreenRecordingController: ObservableObject {
     // MARK: - Recordings library state
 
     /// Every finished movie in the recordings folder, newest first — what the
-    /// History window's **Recordings** scope lists. Reloaded off the main actor
+    /// window's Screen recordings lists. Reloaded off the main actor
     /// (`reloadRecordings()`), never scanned from a view.
     @Published private(set) var recordings: [ScreenRecordingItem] = []
     /// Standardized movie paths whose transcription is queued or running — the
     /// `RecordingController.processingPaths` idiom, and in-memory for the same
     /// reason: a quit mid-job leaves the row untranscribed, which is the truth.
     @Published private(set) var transcribingPaths: Set<String> = []
-    /// Set by the popover to deep-link History to one recording.
-    @Published var selectedRecordingID: ScreenRecordingItem.ID?
-    /// Bumped every time the popover opens History *for recordings*. The window
-    /// observes it to flip its scope — `selectedRecordingID` alone cannot carry
-    /// a repeat click on the recording that is already selected. Mirrors
-    /// `RecordingController.meetingsHistoryRequest`.
-    @Published var recordingsHistoryRequest: Int = 0
-
     /// Where a start came from — the pill or the popover row (§2.2).
     enum Origin {
         case pill

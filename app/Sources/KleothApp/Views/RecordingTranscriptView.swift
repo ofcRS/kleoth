@@ -172,7 +172,7 @@ struct RecordingTranscriptView: View {
     // Commit paths are Return (`onSubmit`) and click-away (the focus observer);
     // Esc cancels. `endEdit()` clears `editingIndex` *before* focus, so the
     // observer can never turn a commit or a cancel into a second commit —
-    // the same discipline as HistoryView's inline rename.
+    // the same discipline as the title field of a meeting.
 
     private func beginEdit(index: Int, word: RecordingWord) {
         guard record != nil, words.indices.contains(index) else { return }

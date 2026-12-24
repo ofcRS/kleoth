@@ -27,10 +27,10 @@ extension DemoDirector {
             return file
         }
         func history(_ appearance: NSAppearance.Name = .aqua) async -> DemoPage {
-            await historyPage(recording, dictation, screen, covers, size, appearance)
+            await windowPage(recording, dictation, screen, size, appearance)
         }
         func directory(_ day: Int) -> URL { meetings[day]!.directory }
-        func choose(_ day: Int) { recording.selectedMeetingID = meetings[day]!.id }
+        func choose(_ day: Int) { MainWindow.shared.pick([meetings[day]!.id]) }
         /// Changes the meeting as listed; the folder is not touched.
         func change(_ day: Int, _ change: (inout RecentMeeting) -> Void) {
             guard let index = recording.recentMeetings.firstIndex(where: { $0.id == meetings[day]!.id }) else { return failures.append("no meeting to change") }
@@ -171,7 +171,7 @@ extension DemoDirector {
         await hold(0.2)
         let model = MeetingPageModel.demoShown, x = size.width - page.width / 2
         func fromTop(_ y: CGFloat) -> CGPoint { CGPoint(x: x, y: size.height - y) }
-        for (offset, y, name) in [(page.rest, CoverPlace.bar + 6, "just under the toolbar"), (page.rest, 170, "on the band"), (0, 60, "on the whole picture"), (0, 420, "further down on it")] {
+        for (offset, y, name) in [(page.rest, CoverPlace.bar + 6, "just under the toolbar"), (page.rest, 170, "on the band"), (0, 60, "on the whole picture"), (0, 280, "further down on it")] {
             window.scroll(to: offset)
             await hold(0.2)
             let before = model?.demoOpened.count ?? 0
@@ -333,25 +333,24 @@ extension DemoDirector {
         for width in [1_100.0, 1_020, 960, 860, 760] { await buttons(width, "window") }
         window.resize(to: size)
         await window.toggleSidebar()
-        for width in [1_100.0, 760, 620, 1_100, 520, 460] { await buttons(width, "without the sidebar") }
+        for width in [1_100.0, 760, 860, 1_100, 780, 760] { await buttons(width, "without the sidebar") }
         window.resize(to: size)
         await window.toggleSidebar()
 
         // MARK: Other pages of the window
 
-        check(window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden && window.window.title.hasPrefix("The harbour"),
-              "a meeting clears the title bar and the window keeps its title")
+        check(window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden && window.window.title == WindowText.title,
+              "a meeting clears the title bar, and the window's title is not drawn")
         choose(square)
         await hold(0.5)
-        check(window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden && window.window.title == meetings[square]!.title, "also after another one")
+        check(window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden, "also after another one")
         change(square) { $0.title = "Older paint" }
         await hold(0.3)
-        check(window.window.titleVisibility == .hidden && window.window.title == "Older paint", "and with a new title")
-        // The app's own ways there would open its window on the user's screen.
-        check(window.chooseList(1), "the lists can be changed")
+        check(window.window.titlebarAppearsTransparent && window.window.title == WindowText.title, "and with a new title")
+        MainWindow.shared.enter(.dictations)
         await hold(0.8)
-        check(!window.window.titlebarAppearsTransparent && window.window.titleVisibility == .visible, "Dictations gets it back")
-        _ = window.chooseList(0)
+        check(!window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden, "Dictations gets it back")
+        MainWindow.shared.enter(.meetings)
         await hold(0.8)
         check(window.window.titlebarAppearsTransparent && window.window.titleVisibility == .hidden, "and a meeting clears it again")
 
@@ -401,13 +400,15 @@ extension DemoDirector {
             let x = size.width - 26, bar = window.color(at: CGPoint(x: x, y: size.height - 5)), under = window.color(at: CGPoint(x: x, y: size.height - 75))
             check(DemoPage.isClose(bar, under, within: 3), "\(name): the bar has the page's colour (\(bar) and \(under))")
             // The list's rows end under its header, though the title bar is clear.
-            guard let list = window.list else { failures.append("no list"); continue }
+            guard let rows = window.list else { failures.append("no list"); continue }
+            // Its scroll view goes on under the sidebar.
+            let end = rows.convert(rows.bounds, to: nil).maxX, start = end - WindowLayout.shared.list
             var heads: [[Int]] = []
             for offset in [CGFloat(400), 409, 423, 440] {
-                list.contentView.scroll(to: CGPoint(x: 0, y: offset))
-                list.reflectScrolledClipView(list.contentView)
+                rows.contentView.scroll(to: CGPoint(x: 0, y: offset))
+                rows.reflectScrolledClipView(rows.contentView)
                 await hold(0.5)
-                heads.append(window.row(fromTop: 60, x: 20...270) + window.row(fromTop: 112, x: 20...80))
+                heads.append(window.row(fromTop: 60, x: start + 12...end - 12) + window.row(fromTop: 112, x: start + 12...start + 72))
             }
             let most = heads.dropFirst().map { zip($0, heads[0]).map { abs($0 - $1) }.max() ?? 255 }.max() ?? 255
             check(most < 12, "\(name): no row of the list shows through its header (\(most))")
@@ -422,11 +423,11 @@ extension DemoDirector {
 extension DemoDirector {
     func coverScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
         let wide = 5, bare = 113, hour = 115, square = 116, short = 117, damaged = 118, light = 119
-        guard let covers, let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged, light]) else { return }
+        guard let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged, light]) else { return }
         defer { MeetingPageModel.demoReducesMotion = false }
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             let size = CGSize(width: 1_100, height: 760)
-            let window = await historyPage(recording, dictation, screen, covers, size, appearance)
+            let window = await windowPage(recording, dictation, screen, size, appearance)
             func shot(_ caption: String, _ offset: (CoverPlace) -> CGFloat) async {
                 guard let page = MeetingPageModel.demoShown?.scroll else { return failures.append("\(caption): no page") }
                 window.scroll(to: offset(page.place))
@@ -434,7 +435,7 @@ extension DemoDirector {
                 add(window, "\(name) · \(caption) · \(Int(page.offset ?? -1)) pt")
             }
             func open(_ day: Int) async {
-                recording.selectedMeetingID = meetings[day]!.id
+                MainWindow.shared.pick([meetings[day]!.id])
                 await hold(0.6)
                 await wholeTranscript(meetings[day]!.title)
             }
@@ -472,16 +473,18 @@ extension DemoDirector {
         }
     }
 
-    private func historyPage(
-        _ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController, _ covers: CoverController,
-        _ size: CGSize, _ appearance: NSAppearance.Name
+    /// The app's window, out of sight. Its last size and its sidebar are forgotten: nothing hides it but the script.
+    func windowPage(
+        _ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController,
+        _ size: CGSize, _ appearance: NSAppearance.Name = .aqua
     ) async -> DemoPage {
         let window = DemoPage(
-            HistoryView()
-                .environmentObject(recording).environmentObject(dictation).environmentObject(screen).environmentObject(covers)
+            MainWindowView()
+                .environmentObject(recording).environmentObject(dictation).environmentObject(screen)
+                .environmentObject(covers ?? CoverController())
                 .environmentObject(AfterMeetingController.sharedInstance()).environmentObject(LiveCheckController.sharedInstance())
                 .environmentObject(UpdaterController.sharedInstance()),
-            size: size, appearance: appearance, hasSidebar: true)
+            size: size, appearance: appearance, isMainWindow: true)
         await hold(1)
         return window
     }
@@ -513,14 +516,23 @@ extension DemoDirector {
 }
 
 extension DemoPage {
-    /// The meetings' list.
-    var list: NSScrollView? { views { $0 is NSTableView }.first?.enclosingScrollView }
+    /// The window's list, never the sidebar.
+    var table: NSTableView? { views { $0.identifier == ListMarker.identifier }.first as? NSTableView }
+    var list: NSScrollView? { table?.enclosingScrollView }
 
-    /// Meetings, Dictations or Screen, as a click there does it.
-    func chooseList(_ index: Int) -> Bool {
-        guard let control = views({ $0 is NSSegmentedControl }).first as? NSSegmentedControl, control.segmentCount == 3 else { return false }
-        control.selectedSegment = index
-        return control.sendAction(control.action, to: control.target)
+    /// The sidebar marks the section that is shown. SwiftUI can lose that when a count changes with it.
+    var sidebarSelects: Bool {
+        guard let sidebar = views({ ($0 as? NSTableView)?.effectiveStyle == .sourceList }).first as? NSTableView else { return false }
+        let main = MainWindow.shared, repeating = MeetingList.repeating(main.all)
+        let after = main.all.allSatisfy(\.isTranscribed) ? 5 : 7
+        let row = switch main.section {
+        case .meetings: 1
+        case .dictations: 2
+        case .screenRecordings: 3
+        case .notTranscribed: 5
+        case .repeating(let key): after + (repeating.firstIndex { $0.id == key } ?? -100)
+        }
+        return sidebar.selectedRow == row
     }
 
     /// Of the toolbar, from the window's left edge.
@@ -532,7 +544,7 @@ extension DemoPage {
     /// AppKit has put some behind its ».
     var hidesToolbarItems: Bool { !views { String(describing: type(of: $0)).contains("ClippedItems") && !$0.isHidden }.isEmpty }
 
-    private func views(_ isWanted: (NSView) -> Bool) -> [NSView] {
+    func views(_ isWanted: (NSView) -> Bool) -> [NSView] {
         var found: [NSView] = []
         func walk(_ view: NSView) {
             if isWanted(view) { found.append(view) }

@@ -89,7 +89,7 @@ struct MeetingMoreMenu: View {
             MeetingCoverMenu(meeting: meeting, hasSummary: hasSummary, scrollToRating: scrollToRating)
             item(.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([meeting.directory]) }
             Divider()
-            item(.removeTranscription) { MeetingDialogs.shared.removal = [meeting] }
+            item(.removeTranscription) { WindowQuestions.shared.removal = [meeting] }
             item(.moveToTrash) { controller.deleteMeeting(meeting) }
         } label: {
             Label("More", systemImage: "ellipsis.circle")

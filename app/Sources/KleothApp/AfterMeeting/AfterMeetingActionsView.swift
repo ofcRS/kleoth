@@ -93,7 +93,7 @@ struct AfterMeetingActionsView: View {
                     after.dismiss(action, in: directory)
                 }
                 .controlSize(.small)
-                .help("Keep this failure here but take it off History. Nothing runs again by itself.")
+                .help("Hides the mark in the list. Nothing runs again by itself.")
             }
             Button(entry == nil ? "Run" : "Run Again") {
                 after.runAgain(action, in: directory)

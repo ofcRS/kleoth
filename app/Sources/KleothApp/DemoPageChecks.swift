@@ -2,34 +2,21 @@ import AppKit
 import KleothCore
 import SwiftUI
 
-/// The `page` script: the meeting page used with mouse and keys in the real History window, out of sight. What it
+/// The `page` script: the meeting page used with mouse and keys in the real window, out of sight. What it
 /// guards is what no test can: ticks and titles land in their own meeting, the reader's place is kept, a text field
 /// keeps its keys, and following starts and stops. It writes: `make-app-demos.sh` gives it a copy of the meetings.
 extension DemoDirector {
     func pageScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
-        guard let covers, let meetings = meetingsByDay(recording, [5, 6, 13, 101, 113, 114]) else { return }
+        guard let meetings = meetingsByDay(recording, [5, 6, 13, 101, 113, 114]) else { return }
         let harbour = 6, cover = 5, hour = 113, threeHours = 114
 
-        // Never the user's clipboard.
-        let board = NSPasteboard(name: .init("kleoth-demo-\(UUID().uuidString)"))
-        let own: @convention(block) (AnyObject) -> NSPasteboard = { _ in board }
-        guard let general = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general)) else {
-            return failures.append("no clipboard to put another in the place of")
-        }
-        method_setImplementation(general, imp_implementationWithBlock(own))
-        guard NSPasteboard.general === board else { return failures.append("the clipboard is the user's") }
+        guard let board = ownClipboard() else { return }
         defer { board.releaseGlobally() }
 
         recording.userName = "Wren"
         let codex = SettingsState.status(summary: .success(.init(provider: .codex, model: "", fellThroughFrom: nil)), dictation: .failure(.noProvider))
         recording.showInDemo(providerStatus: codex)
-        let window = DemoPage(
-            HistoryView()
-                .environmentObject(recording).environmentObject(dictation).environmentObject(screen).environmentObject(covers)
-                .environmentObject(AfterMeetingController.sharedInstance()).environmentObject(LiveCheckController.sharedInstance())
-                .environmentObject(UpdaterController.sharedInstance()),
-            size: CGSize(width: 1_100, height: 760), hasSidebar: true)
-        await hold(1)
+        let window = await windowPage(recording, dictation, screen, CGSize(width: 1_100, height: 760))
 
         func check(_ isTrue: Bool, _ what: String) {
             Self.report("\(isTrue ? "ok " : "BAD") \(what)")
@@ -42,7 +29,7 @@ extension DemoDirector {
         }
         func meeting(_ day: Int) -> RecentMeeting { recording.recentMeetings.first { $0.id == meetings[day]!.id } ?? meetings[day]! }
         func directory(_ day: Int) -> URL { meetings[day]!.directory }
-        func choose(_ day: Int) { recording.selectedMeetingID = meetings[day]!.id }
+        func choose(_ day: Int) { MainWindow.shared.pick([meetings[day]!.id]) }
         func open(_ day: Int) async -> MeetingPageModel? {
             choose(day)
             await hold(0.6)
@@ -146,7 +133,7 @@ extension DemoDirector {
         await window.press(.enter)
         check(saved() == "Harbour call three" && field()?.string == "Harbour call four", "a title is refused while the job runs")
         choose(cover)
-        await soon("and kept when the page is left") { recording.waitingTitles[harbourPath] == "Harbour call four" }
+        await soon("and kept when the page is left") { recording.waitingTitles[harbourPath]?.title == "Harbour call four" }
         check(saved() == "Harbour call three" && engine.state == .running, "not written while the job runs")
         engine.state = .stopped
         await soon("and written when the job ends") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
@@ -242,7 +229,7 @@ extension DemoDirector {
         }
 
         // macOS 26 crashes when the view that opened a sheet goes while it opens.
-        let dialogs = MeetingDialogs.shared
+        let dialogs = WindowQuestions.shared
         for gap in [0, 0.05, 0.2, 0.45] {
             guard let transcript = await open(harbour)?.transcript?.value else { return failures.append("no transcript to name speakers in") }
             dialogs.renameSpeakers(of: transcript, in: directory(harbour), startingWith: "speaker_1")
@@ -261,8 +248,26 @@ extension DemoDirector {
     }
 }
 
+extension DemoDirector {
+    /// Another one in the place of the user's, for the rest of the run.
+    func ownClipboard() -> NSPasteboard? {
+        let board = NSPasteboard(name: .init("kleoth-demo-\(UUID().uuidString)"))
+        let own: @convention(block) (AnyObject) -> NSPasteboard = { _ in board }
+        guard let general = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general)) else {
+            failures.append("no clipboard to put another in the place of")
+            return nil
+        }
+        method_setImplementation(general, imp_implementationWithBlock(own))
+        guard NSPasteboard.general === board else {
+            failures.append("the clipboard is the user's")
+            return nil
+        }
+        return board
+    }
+}
+
 /// Waits for the script, then stops as a run cut short does: nothing is written, no AI is asked.
-private final class HeldTranscriber: Transcriber, @unchecked Sendable {
+final class HeldTranscriber: Transcriber, @unchecked Sendable {
     enum State { case waiting, running, stopped }
 
     let usdPerHour = 0.0

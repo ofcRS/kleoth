@@ -254,7 +254,6 @@ struct MeetingDetailView: View {
         }
         .onKeyPress(phases: [.down, .repeat], action: page.press)
         .frame(minWidth: 440, minHeight: 320)
-        .navigationTitle(meeting.title)
         .toolbar {
             MeetingBarItem(scroll: page.scroll, title: meeting.title, cover: cover, modifiedAt: meeting.coverModifiedAt)
             ToolbarItem {
@@ -444,7 +443,7 @@ struct MeetingDetailView: View {
 
     private func renameSpeakers(_ speakerId: String?) {
         guard let transcript else { return }
-        MeetingDialogs.shared.renameSpeakers(of: transcript, in: meeting.directory, startingWith: speakerId)
+        WindowQuestions.shared.renameSpeakers(of: transcript, in: meeting.directory, startingWith: speakerId)
     }
 }
 

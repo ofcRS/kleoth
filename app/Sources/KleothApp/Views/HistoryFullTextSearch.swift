@@ -2,7 +2,7 @@ import SwiftUI
 import KleothCore
 import os
 
-/// History's full-text search (meetings-MCP design §7): the same search as
+/// The window's full-text search (meetings-MCP design §7): the same search as
 /// `kleoth search` and the MCP server, run off the main actor, one index per
 /// meetings folder. Its cache lives in `~/Library/Caches` (a demo launch keeps
 /// its own in the temporary folder).
@@ -37,7 +37,7 @@ enum HistoryFullTextSearch {
         }
     }
 
-    /// Brings the cache up to date in the background (History opening), so
+    /// Brings the cache up to date in the background (the window opening), so
     /// the first search does not wait for it.
     static func warm(root: URL) {
         let index = indexes.index(for: root)
@@ -80,7 +80,7 @@ private final class IndexShelf: @unchecked Sendable {
     }
 }
 
-/// A search hit under a History row: where it matched, then the words around
+/// A search hit under a meeting's row: where it matched, then the words around
 /// it with the matched ones in bold.
 struct HistorySearchSnippet: View {
     let hit: MeetingSearchHit
@@ -95,7 +95,7 @@ struct HistorySearchSnippet: View {
     }
 
     /// "12:34 · Alice", "Summary", "Task · Bob", …
-    private var place: String {
+    nonisolated var place: String {
         switch hit.kind {
         case .transcript:
             return [hit.start.map(ClockTime.text), speaker].compactMap { $0 }.joined(separator: " · ")
@@ -108,7 +108,7 @@ struct HistorySearchSnippet: View {
         }
     }
 
-    private var speaker: String? { hit.speaker.map { SpeakerDisplay.name(id: $0, name: nil) } }
+    private nonisolated var speaker: String? { hit.speaker.map { SpeakerDisplay.name(id: $0, name: nil) } }
 
     private var attributed: AttributedString {
         var result = AttributedString(place.isEmpty ? "" : place + "  ")
