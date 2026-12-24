@@ -114,13 +114,15 @@ kleoth_meeting: "meeting-2026-01-15-100000"
   account of your default list, else in iCloud, else On My Mac. If no account takes a new list, the
   action fails and says so: make a list yourself and pick it.
 - **Each item once.** Kleoth remembers which items it added. Run Again adds only new or reworded items.
-  Kleoth never changes, completes or deletes a reminder: one you deleted stays deleted. If Kleoth could
-  not record a reminder it made, the next try finds it in the list (by its link) instead of adding it
-  again.
+  Before it adds one, it looks in all your lists for a reminder with the meeting's link and the same title,
+  so one you moved to another list is not added again. Kleoth never changes, completes or deletes a
+  reminder: one you deleted stays deleted. Ticks in Kleoth don't change it.
 - No e-mail address goes into a reminder: an owner known only by an address is named by the part
   before the `@`.
-- Kleoth asks for access to Reminders when you turn this on. macOS has no "add only" access for
-  reminders, so it is full access; Kleoth uses it to find its list and add reminders.
+- **Add to Reminders** on the meeting page works with this off too: beside **Tasks** for the open tasks this
+  automation would add, on a task for that one. On a task it also adds one again that you deleted.
+- Kleoth asks for access to Reminders when you turn this on or first click Add to Reminders. macOS has no "add only" access for
+  reminders, so it is full access; Kleoth uses it to find its list, look for reminders it already made, and add new ones.
 - `kleoth actions run` (the command line) cannot add reminders: the access belongs to the app.
 
 ## Webhook

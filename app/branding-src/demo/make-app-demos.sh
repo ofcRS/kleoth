@@ -7,7 +7,10 @@
 #     → <dir>/frame-000N-….png: the meeting page with a cover (verification, no GIF; nothing under docs/)
 #       KLEOTH_DEMO_SCRIPT=rating: the cover's rating row and Settings' Covers section instead, no window on screen
 #       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the popover, Settings and the welcome steps, light
-#       and dark, no window on screen; data-dir from make-pages-data.ts. ~4 min
+#       and dark, no window on screen; data-dir from make-pages-data.ts. ~6 min; the screen has to be on
+#       KLEOTH_DEMO_SCRIPT=page: checks of the meeting page with mouse and keys (ticks, playing and following, titles,
+#       reloading, quick switching) in a window below the desktop picture, over a copy of the data; data-dir from
+#       make-pages-data.ts. ~2 min; the screen has to be on
 #       KLEOTH_DEMO_SCRIPT=settings: every Settings page off, on, lacking what it needs, with a local server here and
 #       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~5 min
 #
@@ -95,7 +98,7 @@ film() { # <script> <out dir>
   sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
     "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (pages: 300 s, settings: 600 s)
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page: 300 s, pages and settings: 600 s)
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
   done
@@ -131,6 +134,10 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
+  if [ "${KLEOTH_DEMO_SCRIPT:-}" = page ]; then    # it ticks, renames and changes files
+    cp -Rp "$DATA" "$WORK/page-data"
+    DATA="$WORK/page-data"
+  fi
   film "${KLEOTH_DEMO_SCRIPT:-cover}" "$FRAMES"
   ls -1 "$FRAMES"/frame-*.png
   exit 0

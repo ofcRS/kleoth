@@ -1,786 +1,439 @@
-import SwiftUI
 import AppKit
-import QuickLook
+import Combine
 import KleothCore
+import QuickLook
+import SwiftUI
 
-/// Detail pane for a single meeting: the cover across the top, the title and
-/// TL;DR, the chip row, the audio player, the rendered summary + transcript in
-/// one scroll, and toolbar actions (reveal in Finder, copy the summary or file
-/// paths, rename speakers, transcribe with the other engine, delete).
+/// What an open meeting page has: its files, its ticks, its player. One per meeting (`.id(meeting.id)`).
+@MainActor final class MeetingPageModel: ObservableObject {
+    /// The small files, read at once, so nothing jumps.
+    @Published private(set) var content: MeetingPageContent
+    /// Read in the background; nil until then.
+    @Published private(set) var transcript: MeetingPageContent.Part<Transcript>?
+    /// There is sound that can be played.
+    @Published private(set) var canPlay = false
+
+    /// The page opened last, for a demo's pictures and checks.
+    static weak var demoShown: MeetingPageModel?
+
+    // The page watches none of these: each would lay the whole transcript out again.
+    let ticks: MeetingTicksModel
+    let drawing = TranscriptDrawing()
+    let player = MeetingPlayer()
+    let scroll = MeetingPageScroll()
+    let clipboard = MeetingPageClipboard()
+    let title = MeetingTitleEditor()
+
+    private let directory: URL
+    private var readings = 0
+    /// The turn to scroll to once its block is drawn.
+    private var wanted: (turn: Int, blocks: Int)?
+    private var watching: Set<AnyCancellable> = []
+
+    init(directory: URL) {
+        self.directory = directory
+        content = MeetingPageContent(from: directory)
+        ticks = MeetingTicksModel(directory: directory)
+        player.playing.$index.sink { [weak self] turn in
+            MainActor.assumeIsolated {
+                guard let self, self.scroll.isFollowing else { return }
+                self.show(turn)
+            }
+        }
+        .store(in: &watching)
+        drawing.$blocks.sink { [weak self] blocks in
+            MainActor.assumeIsolated { self?.showWanted(drawn: blocks) }
+        }
+        .store(in: &watching)
+        // Also gone when the sound can't go on after headphones came or went.
+        player.$isLoaded.removeDuplicates().sink { [weak self] isLoaded in
+            MainActor.assumeIsolated { self?.canPlay = isLoaded }
+        }
+        .store(in: &watching)
+    }
+
+    // MARK: - Reading
+
+    /// `sound`: nil while it is saved, or without any.
+    func open(sound: URL?) {
+        if DemoMode.isOn { Self.demoShown = self }
+        player.load(sound)
+        readTranscript()
+    }
+
+    /// Something changed, in this meeting or another one.
+    func reload(sound: URL?) {
+        content = MeetingPageContent(from: directory)
+        ticks.reload()
+        player.reloadIfReplaced()
+        player.load(sound)
+        readTranscript()
+    }
+
+    func close() {
+        readings += 1
+        player.stop()
+    }
+
+    /// One equal to the shown one changes nothing, and a reading that another one has overtaken is dropped.
+    private func readTranscript() {
+        readings += 1
+        guard content.hasTranscriptFile else {
+            transcript = .missing
+            player.timeline = nil
+            return
+        }
+        if case .missing? = transcript { transcript = nil }
+        let reading = readings, directory = directory, shown = transcript?.value
+        Task { [weak self] in
+            let new = await Task.detached(priority: .userInitiated) { () -> (MeetingPageContent.Part<Transcript>, TranscriptTimeline?)? in
+                let read = MeetingPageContent.transcript(in: directory)
+                if let shown, read.value == shown { return nil }
+                return (read, read.value.map(TranscriptTimeline.init))
+            }.value
+            guard let self, self.readings == reading, let (read, timeline) = new else { return }
+            self.transcript = read
+            self.player.timeline = timeline
+        }
+    }
+
+    // MARK: - Playing
+
+    func togglePlaying() {
+        let follows = !player.isPlaying && scroll.transcriptIsOnScreen
+        player.toggle()
+        guard follows else { return }
+        scroll.isFollowing = true
+        show(player.playing.index)
+    }
+
+    /// A click on a time.
+    func play(from seconds: Double) {
+        guard player.isLoaded, seconds < player.duration else { return }
+        scroll.isFollowing = true
+        player.play(from: seconds)
+        show(player.playing.index)
+    }
+
+    // MARK: - Keys
+
+    /// Has the focus when the page has it (`MeetingPageFocus`).
+    fileprivate weak var keyView: NSView?
+    var hasKeys: Bool { keyView.map { $0.window?.firstResponder === $0 } ?? false }
+
+    func takeKeys() { keyView?.window?.makeFirstResponder(keyView) }
+
+    /// With words selected. One closure for the page's whole life: `onKeyPress` puts it into the environment, and a new
+    /// one at every change of the page would lay the whole transcript out again.
+    private(set) lazy var press: (KeyPress) -> KeyPress.Result = { [weak self] press in
+        MainActor.assumeIsolated {
+            guard let self, self.scroll.hasSelectedWords else { return .ignored }
+            return self.handle(press.key, press.modifiers, isRepeat: press.phase == .repeat) ? .handled : .ignored
+        }
+    }
+
+    /// Only with the focus on the page or on selected words: text fields, the list and a focused button keep their keys.
+    fileprivate func handle(_ key: KeyEquivalent, _ modifiers: EventModifiers, isRepeat: Bool) -> Bool {
+        let modifiers = modifiers.intersection([.command, .option, .control, .shift])
+        if canPlay {
+            switch (key, modifiers) {
+            case (.space, []):
+                if !isRepeat { togglePlaying() }
+                return true
+            case (.leftArrow, .option):
+                player.skip(-15)
+                return true
+            case (.rightArrow, .option):
+                player.skip(15)
+                return true
+            default: break
+            }
+        }
+        return modifiers.isEmpty && scroll.scroll(by: key)
+    }
+
+    // MARK: -
+
+    /// A turn that isn't drawn yet waits for its block: drawing everything up to it at once would stop the window for
+    /// seconds. Another turn takes its place.
+    private func show(_ turn: Int?) {
+        wanted = nil
+        guard let turn, let turns = transcript?.value?.utterances.count else { return }
+        let needed = TranscriptBlocks(turns: turns).needed(toShow: turn)
+        if drawing.blocks >= needed { scroll.show(turn: turn, isAnimated: true) } else { wanted = (turn, needed) }
+    }
+
+    private func showWanted(drawn blocks: Int) {
+        guard let wanted, blocks >= wanted.blocks else { return }
+        self.wanted = nil
+        // Scrolled by hand meanwhile.
+        if scroll.isFollowing { scroll.show(turn: wanted.turn, isAnimated: false) }
+    }
+}
+
+/// A meeting's page: the summary, the tasks, the transcript, a player over the bottom, and Copy and "…" in the toolbar.
+/// It loads the parts and puts them in order.
 struct MeetingDetailView: View {
     @EnvironmentObject private var controller: RecordingController
     @EnvironmentObject private var covers: CoverController
-    @Environment(\.openSettings) private var openSettings
-
-    let meeting: RecentMeeting
-
-    @State private var transcript: Transcript?
-    @State private var summary: MeetingSummary?
-    @State private var metadata: MeetingMetadata?
-    /// Used only on the rare error path: on-disk `summary.md` shown as plain text
-    /// when the structured summary can't be loaded. Empty in the normal case
-    /// (the structured `MeetingSummaryView` renders instead).
-    @State private var fallbackMarkdown: String = ""
-    @State private var loadError: String?
-    @State private var showRename = false
-    @State private var confirmDelete = false
-    @State private var confirmRemoval = false
-    @State private var copied = false
-    /// Reverts the copy button's "Copied!" checkmark; cancelled and restarted on
-    /// every copy so the checkmark stays visible a full beat from the last one.
-    @State private var copiedResetTask: Task<Void, Never>?
-    /// Whether this meeting has no transcript on disk yet (audio-only). Decided in
-    /// `reload()` from the disk, not the (possibly stale) `meeting.isProcessed`
-    /// flag, so an in-place transcribe surfaces the result without a relaunch.
-    @State private var isUnprocessed = false
-    /// Every transcript tier on disk for this meeting — the active one plus any
-    /// archived `variants/<tier>/` sets. More than one turns the tier badge into
-    /// a switcher menu; refreshed by `reload()` (i.e. with `contentRevision`).
-    @State private var availableTiers: [String] = []
-    /// The cover to show full size in the Quick Look panel; set by a click on
-    /// the band (`MeetingCoverBand`), cleared by the panel closing, by the
-    /// picture going away (Remove Cover while the panel is open), and by the
-    /// picture changing under the same URL (New Cover).
+    @EnvironmentObject private var after: AfterMeetingController
+    @StateObject private var page: MeetingPageModel
+    /// The cover in the Quick Look panel.
     @State private var previewURL: URL?
 
+    private let meeting: RecentMeeting
+
+    init(meeting: RecentMeeting) {
+        self.meeting = meeting
+        _page = StateObject(wrappedValue: MeetingPageModel(directory: meeting.directory))
+    }
+
     var body: some View {
-        // The pane's width drives the band's height (`CoverHeroGeometry`); the
-        // reader sits at the page level, never inside the scroll content.
-        GeometryReader { geometry in
-            // One scroll for every state of the page: the band, the title
-            // block, the player and banners, then the content — so they move
-            // together, and the band can lag the page. One tree, too: the
-            // player keeps its identity (and its playback) when a meeting
-            // finishes transcribing, loses its transcript or restores a
-            // variant. At rest the band's top is `.scrollView` minY 0: the
-            // toolbar's top inset is outside that space (probed on macOS 26,
-            // plan 2026-09-25 Task 6 report, A.5), so the band starts under
-            // the toolbar and is not stretched.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    hero(paneWidth: geometry.size.width)
-                    VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
-                        pageChrome
-                        pageContent
+        let commands = commands
+        // Also keeps the split view from asking for the page's ideal size, which lays out the whole transcript.
+        GeometryReader { pane in
+            let isNarrow = pane.size.width < MeetingPageMetrics.narrow
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let picture = covers.showsCovers ? meeting.coverImageURL : nil
+                        if let picture {
+                            MeetingCoverBand(
+                                meeting: meeting, picture: picture, width: pane.size.width, hasSummary: summary != nil,
+                                previewURL: $previewURL, scrollToRating: page.scroll.showRating)
+                        }
+                        parts(commands, isNarrow: isNarrow, isWide: pane.size.width > 640)
+                            .frame(maxWidth: MeetingPageMetrics.column, alignment: .leading)
+                            .padding(.horizontal, isNarrow ? MeetingPageMetrics.narrowSidePadding : MeetingPageMetrics.sidePadding)
+                            .padding(.top, picture == nil ? 0 : KleothMetrics.spacingL)
+                            .padding(.bottom, MeetingPageMetrics.bottomPadding)
+                            .frame(maxWidth: .infinity)
                     }
-                    .padding([.horizontal, .bottom])
+                    .background { MeetingPageMarker(part: .page, scroll: page.scroll) }
+                    .background { MeetingPageScroller(scroll: page.scroll, proxy: proxy) }
                 }
-                // The unprocessed and load-error states (plan 2026-09-25
-                // `## Design` 7) centre in the height the header leaves
-                // (`maxHeight: .infinity`) when the page fits, and the page
-                // scrolls when it doesn't: a reverted meeting keeps its cover
-                // (§3.5), and a band up to 400 pt tall above "Not transcribed."
-                // would otherwise push the Transcribe buttons below the
-                // bottom of a default-size window.
-                .frame(minHeight: centresContent ? geometry.size.height : nil, alignment: .top)
+                .kleothSoftScrollEdge()
+                .mask { fade.ignoresSafeArea() }
             }
-            .kleothSoftScrollEdge()
-            // Not beside Delete's dialog below: one of two on the same view never opens.
-            .confirmationDialog(SettingsText.removeTranscripts(1), isPresented: $confirmRemoval, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { controller.removeTranscriptions([meeting]) }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(SettingsText.removeGoesToTrash)
+            .overlay(alignment: .bottom) {
+                if page.canPlay { player(isNarrow: isNarrow) }
             }
         }
+        .background {
+            // Behind the page, not the page itself: that would take Space from a text field in it.
+            MeetingPageFocus(page: page)
+            // The menu's item has no shortcut before the menu was opened.
+            Button("Copy Summary") { summaryMarkdown.map(page.clipboard.copy) }
+                .keyboardShortcut(MeetingCopyMenu.shortcut)
+                .disabled(summary == nil)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .onKeyPress(phases: [.down, .repeat], action: page.press)
         .frame(minWidth: 440, minHeight: 320)
         .navigationTitle(meeting.title)
-        .toolbar { toolbarContent }
+        .toolbar {
+            ToolbarItem {
+                MeetingCopyMenu(
+                    meeting: meeting, clipboard: page.clipboard, summary: summaryMarkdown,
+                    tasks: { summary.flatMap { copiedTasks($0) } }, transcript: transcriptPart == .readable ? transcript : nil)
+            }
+            ToolbarItem {
+                MeetingMoreMenu(
+                    meeting: meeting, commands: commands, runs: runs, hasSummary: summary != nil,
+                    scrollToRating: page.scroll.showRating, renameSpeakers: { renameSpeakers(nil) })
+            }
+        }
         .quickLookPreview($previewURL)
-        // Remove Cover (or a Trash move from Finder) while the panel is open:
-        // the URL now points into the Trash. New Cover keeps the URL but
-        // changes the picture. Either way, close the panel.
+        // Remove Cover while the panel is open: the file is in the Trash. New Cover: another picture at the same place.
         .onChange(of: meeting.coverImageURL) { _, _ in previewURL = nil }
         .onChange(of: meeting.coverModifiedAt) { _, _ in previewURL = nil }
-        .onAppear(perform: reload)
-        // Reload from disk when this meeting's content changes in place (speaker
-        // rename, re-transcribe, re-summarize). The detail's view identity is
-        // pinned with `.id(meeting.id)`, so `onAppear` fires only once and a pure
-        // rename changes no `RecentMeeting` field — without this reactive signal
-        // the new names would surface only after the app is relaunched.
-        .onChange(of: controller.contentRevision) { _, _ in reload() }
-        .onDisappear { copiedResetTask?.cancel() }
-        .sheet(isPresented: $showRename) {
-            if let transcript {
-                SpeakerRenameView(
-                    meetingDir: meeting.directory,
-                    transcript: transcript,
-                    onSaved: { reload() }
-                )
-                .environmentObject(controller)
+        .onAppear { page.open(sound: sound) }
+        .onDisappear { page.close() }
+        .onChange(of: controller.contentRevision) { _, _ in page.reload(sound: sound) }
+        // Its files are there once it is saved. A sound can come later.
+        .onChange(of: isBeingSaved) { _, _ in page.reload(sound: sound) }
+        .onChange(of: sound) { _, sound in page.player.load(sound) }
+        // The lines name the AI that Automatic comes to now, not at launch.
+        .task { await controller.refreshProviderStatus() }
+    }
+
+    // MARK: - The parts, in order
+
+    @ViewBuilder
+    private func parts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
+        let content = page.content
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
+            MeetingPageHeader(meeting: meeting, content: content, editor: page.title, userNames: userNames)
+            cards(.underFacts)
+            switch content.summary {
+            case .missing:
+                EmptyView()
+            case .unreadable(let savedText):
+                MeetingPartNotice(MeetingText.summaryUnreadable, savedText: savedText, file: file("summary.json"))
+            case .value(let summary):
+                MeetingSummaryText(summary.tldr)
+                MeetingTasksSection(meeting: meeting, summary: summary, ticks: page.ticks, userNames: userNames, isNarrow: isNarrow)
+            }
+            if covers.showsCovers, meeting.coverImageURL != nil {
+                MeetingRating(meeting: meeting, isWide: isWide)
+                    .id(MeetingPageScroll.ratingID)
+            }
+            MeetingChecksSection(content.checks, canPlay: page.canPlay) { play(from: $0) }
+            if let summary {
+                if let overview = MeetingPageFacts.overview(summary.overview) {
+                    MeetingOverviewSection(first: overview.first, rest: overview.rest)
+                }
+                MeetingSaidSection(highlights: summary.perSpeakerHighlights, transcript: transcript, isNarrow: isNarrow)
+            }
+            cards(.aboveTranscript)
+            transcriptSection(canRename: commands.items.contains { $0.command == .renameSpeakers && $0.isEnabled }, isNarrow: isNarrow)
+            if summary != nil {
+                AfterMeetingActionsView(directory: meeting.directory, waitsForSummary: meeting.status.outdatedSummary)
             }
         }
-        .confirmationDialog(
-            "Move “\(meeting.title)” to the Trash?",
-            isPresented: $confirmDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Move to Trash", role: .destructive) { controller.deleteMeeting(meeting) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The whole meeting folder — audio, transcript, and summary — goes to the Trash.")
-        }
     }
 
-    /// Whether the page's content is a centred state that fills the pane.
-    private var centresContent: Bool { isUnprocessed || loadError != nil }
-
-    /// What the page shows under the header and its chrome: the "Not
-    /// transcribed." state, the load error, the rare plain-text fallback,
-    /// or the rendered summary + transcript.
-    @ViewBuilder
-    private var pageContent: some View {
-        if isUnprocessed {
-            unprocessedState
-        } else if let loadError {
-            ContentUnavailableCompat(
-                title: "Could not load meeting",
-                systemImage: "exclamationmark.triangle",
-                message: loadError
-            )
-        } else if !fallbackMarkdown.isEmpty {
-            // Rare error path: the structured summary couldn't be loaded, but
-            // a pre-rendered summary.md exists on disk — show it as plain text.
-            Text(fallbackMarkdown)
-                .font(.body)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            MeetingSummaryView(summary: summary, transcript: transcript, showsTLDR: false)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private func cards(_ place: MeetingStateCards.Place) -> some View {
+        MeetingStateCards(meeting: meeting, content: page.content, transcript: transcriptPart, runs: runs, place: place)
     }
 
-    /// What the page shows between the header and its content: the audio
-    /// player, the in-flight banner and the last failure's card — the same
-    /// three views as before, now scroll content.
     @ViewBuilder
-    private var pageChrome: some View {
-        if let audio = audioURL {
-            MeetingAudioPlayer(url: audio, revision: controller.contentRevision)
-        }
-        // Live progress while THIS (already-transcribed) meeting is being
-        // upgraded with ElevenLabs Scribe or summarized: a determinate bar
-        // during the audio upload, indeterminate while Scribe works server-side.
-        // Keyed to this meeting's folder — other meetings processing in the
-        // background don't banner here. The unprocessed state shows its own spinner.
-        if controller.isProcessingMeeting(meeting.directory) && !isUnprocessed {
-            transcriptionProgressBanner
-        }
-        // What failed or is missing, one card each. A run hides the last
-        // failure; what is wrong with the sound stays (`MeetingCondition`).
-        ForEach(condition.notes) { note in
-            noteCard(note)
-        }
-        // After this meeting (design 2026-12-06 §9): only with a summary, the trigger.
-        if summary != nil {
-            AfterMeetingActionsView(directory: meeting.directory, waitsForSummary: meeting.status.outdatedSummary)
-        }
-    }
-
-    // MARK: - Header
-
-    /// The page's header (plan 2026-09-25 `## Design` 1–2, 6): the cover across
-    /// the full width when the meeting has one and covers are shown, then the
-    /// title, the TL;DR as the headline, and the wrapping chip row — on the page
-    /// background, no card. Deliberately money-free — per-meeting costs stay in
-    /// `meta.json`, and account usage lives in Settings → Usage.
-    @ViewBuilder
-    private func hero(paneWidth: CGFloat) -> some View {
-        // `summary` is this view's loaded state, not the list's `hasSummary`:
-        // a summary that just landed enables Draw Cover on the same
-        // `contentRevision` reload that shows it.
-        if covers.showsCovers, let picture = meeting.coverImageURL {
-            MeetingCoverBand(
-                meeting: meeting, picture: picture, width: paneWidth, hasSummary: summary != nil,
-                previewURL: $previewURL
-            )
-            coverRating(isWide: paneWidth > 640)
-        }
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            Text(meeting.title)
-                .font(.title.weight(.semibold))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let headline {
-                Text(headline)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            metaChipRow
-                .padding(.top, KleothMetrics.spacingXS)
-            if saysNoAI { noAILine(SettingsText.noAI) }
-        }
-        .padding(.horizontal)
-        .padding(.top, KleothMetrics.spacingL)
-        .padding(.bottom, KleothMetrics.spacingM)
-    }
-
-    /// The rating row right under the cover: a question for a new cover, the
-    /// stars for a rated one, nothing for any other (`CoverRatingState`).
-    @ViewBuilder
-    private func coverRating(isWide: Bool) -> some View {
-        switch covers.ratingState(for: meeting.directory) {
-        case .none, .dismissed:
+    private func transcriptSection(canRename: Bool, isNarrow: Bool) -> some View {
+        switch transcriptPart {
+        case .missing:
             EmptyView()
-        case .ask(let record):
-            ratingRow(record, nil, isWide: isWide)
-        case .rated(let record, let rating):
-            ratingRow(record, rating, isWide: isWide)
+        case .unreadable:
+            MeetingPartNotice(MeetingText.transcriptUnreadable, savedText: savedTranscript, file: file("transcript.json"))
+        case .empty:
+            MeetingPartNotice(MeetingText.noWords)
+        case .unread, .readable:
+            MeetingTranscriptSection(
+                transcript: transcript, drawing: page.drawing, playing: page.player.playing,
+                tier: page.content.metadata?.transcriptTier ?? page.content.versions.first,
+                canPlay: page.canPlay, canRename: canRename, isNarrow: isNarrow,
+                play: { turn in transcript?.utterances[turn].start.map { play(from: $0) } },
+                rename: { renameSpeakers($0) })
+                .background { MeetingPageMarker(part: .transcript, scroll: page.scroll) }
         }
     }
 
-    private func ratingRow(_ record: CoverRecord, _ rating: CoverRating?, isWide: Bool) -> some View {
-        CoverRatingRow(
-            directory: meeting.directory, record: record, rating: rating,
-            draft: covers.ratingDraft(for: record, in: meeting.directory), isWide: isWide
-        )
-        .id(record.createdAt)
-        .padding(.horizontal)
-        .padding(.top, KleothMetrics.spacingM)
+    private func player(isNarrow: Bool) -> some View {
+        MeetingPlayerBar(player: page.player, isNarrow: isNarrow, toggle: page.togglePlaying) { page.takeKeys() }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
     }
 
-    /// The TL;DR, when the summary has one: the headline under the title.
-    private var headline: String? {
-        guard let tldr = summary?.tldr.trimmingCharacters(in: .whitespacesAndNewlines), !tldr.isEmpty else { return nil }
-        return tldr
-    }
-
-    /// The wrapping row of metadata chips that sits under the title.
-    @ViewBuilder
-    private var metaChipRow: some View {
-        KleothFlowLayout(spacing: KleothMetrics.spacingS) {
-            KleothPill(dateTimeChip, systemImage: "calendar")
-            if let duration = MeetingFormat.duration(meeting.durationSecs ?? metadata?.cost?.audioDurationSecs) {
-                KleothPill(duration, systemImage: "clock")
-            }
-            if let size = MeetingFormat.fileSize(meeting.sizeBytes) {
-                KleothPill(size, systemImage: "internaldrive")
-            }
-            // The model that wrote the summary, so only beside one: `meta.json`
-            // from an older failed run still names the model that failed.
-            if summary != nil, let model = metadata?.model, !model.isEmpty {
-                KleothPill(model, systemImage: "sparkles")
-            }
-            if let tier = metadata?.transcriptTier {
-                if availableTiers.count > 1 {
-                    tierSwitcher(activeTier: tier)
-                } else {
-                    KleothTierBadge(isSOTA: TranscriptTier.isSOTA(tier))
-                }
-            }
-            // Nothing runs, and no card below says so with its Try Again.
-            if hasNoSummary, !saysNoAI {
-                KleothPill("No summary", systemImage: "doc.text", tint: KleothPalette.pendingTint)
-                summarizeButton
-            }
-            // The cover's control when there is no picture (the band has its
-            // own menu): Draw Cover / No cover / Cover failed / a spinner.
-            if covers.showsCovers, meeting.coverImageURL == nil {
-                MeetingCoverChip(meeting: meeting, hasSummary: summary != nil)
-            }
+    /// The page fades out under the player. A mask: a gradient over it would need the window's colour, which the
+    /// desktop picture tints.
+    private var fade: some View {
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(
+                stops: [.init(color: .black, location: 0), .init(color: page.canPlay ? .clear : .black, location: 0.7)],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: MeetingPageMetrics.bottomPadding)
         }
     }
 
-    /// Summarizes this meeting in place on the current summary provider.
-    private var summarizeButton: some View {
-        let availability = summarizeAvailability
-        // As drawn: the click sends to nobody the tooltip doesn't name.
-        let receiver = shownReceiver
-        return Button("Summarize") {
-            Task { await controller.summarize(meeting, receiver: receiver) }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(!availability.isEnabled)
-        .help(availability.help)
-        // The AI named is the one Automatic comes to now, not at launch.
-        .task { await controller.refreshProviderStatus() }
+    // MARK: - What it shows
+
+    private var summary: MeetingSummary? { page.content.summary.value }
+    private var transcript: Transcript? { page.transcript?.value }
+
+    private var savedTranscript: String? {
+        if case .unreadable(let savedText)? = page.transcript { return savedText }
+        return nil
     }
 
-    private var condition: MeetingCondition { controller.condition(of: meeting) }
-
-    /// The AI that would write a summary now.
-    private var summaryAI: AIInUse { controller.aiInUse(.summary) }
-
-    /// Who the page says gets the transcript, for the click to check.
-    private var shownReceiver: SummaryReceiver {
-        SummaryReceiver(summaryAI, localServer: controller.settings.effectiveProviderSettings.localServerURL)
+    private var transcriptPart: MeetingPageCommands.Part {
+        page.content.hasTranscriptFile ? .init(transcript: page.transcript) : .missing
     }
 
-    /// A transcript without a summary, and nothing running or failed about it.
-    private var hasNoSummary: Bool {
-        summary == nil && transcript != nil && condition.state == .noSummary
+    private var userNames: Set<String> {
+        AfterMeetingReminders.userNames(speakerNames: page.content.speakerNames, userName: controller.userName)
     }
 
-    /// No summary because no AI is set up: said in one line, instead of the
-    /// chip and a Summarize that can't run. Not while providers are looked up.
-    private var saysNoAI: Bool {
-        hasNoSummary && summaryAI == .notSetUp
-    }
+    /// What a new summary sets off.
+    private var runs: [AfterSummaryStep] { after.afterSummary(in: meeting.directory) }
 
-    private func noAILine(_ text: String) -> some View {
-        HStack(spacing: KleothMetrics.spacingS) {
-            Text(text)
-                .foregroundStyle(.secondary)
-            Button("Open Settings") {
-                SettingsRouting.shared.go(to: .aiAndKeys, anchor: .provider)
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                openSettings()
-            }
-            .controlSize(.small)
-        }
-        .font(.callout)
-    }
-
-    /// Whether Summarize can run now, and its tooltip. Disabled while this
-    /// meeting is busy, and when no provider resolves for summaries — the
-    /// tooltip then gives the provider's reason instead of a click that can
-    /// only fail. A `nil` status means detection hasn't finished yet: stay
-    /// enabled, since `summarize(_:)` resolves the provider itself and says on
-    /// this meeting's card who would get the transcript, or why nobody can.
-    private var summarizeAvailability: (isEnabled: Bool, help: String) {
-        let isBusy = controller.isProcessingMeeting(meeting.directory)
-        switch controller.providerStatus?.summary {
-        case let .failure(error)?:
-            return (false, obstacle(to: .summarize) ?? error.localizedDescription)
-        case let .success(selection)?:
-            return (!isBusy, "Summarize with \(selection.provider.displayName)")
-        case nil:
-            return (!isBusy, "Summarize with your AI")
+    private var isBeingSaved: Bool {
+        switch controller.condition(of: meeting).state {
+        case .saving, .recording: return true
+        default: return false
         }
     }
 
-    /// Why this Try Again could only fail now.
-    private func obstacle(to retry: MeetingRetry) -> String? {
-        retry.obstacle(summary: controller.providerStatus?.summary,
-                       pick: controller.settings.effectiveProviderSettings.pick, hasCloudKey: controller.hasElevenLabsKey)
+    /// Nil while it is saved, or without any.
+    private var sound: URL? { isBeingSaved ? nil : RecordingController.meetingAudioURL(in: meeting.directory) }
+
+    private var commands: MeetingPageCommands {
+        let obstacle = MeetingRetry.summarize.obstacle(
+            summary: controller.providerStatus?.summary, pick: controller.settings.effectiveProviderSettings.pick,
+            hasCloudKey: controller.hasElevenLabsKey)
+        return MeetingPageCommands(
+            state: controller.condition(of: meeting).state, transcript: transcriptPart, summary: .init(summary: page.content.summary),
+            versions: page.content.versions,
+            hasSound: page.content.hasUnfinishedSound || RecordingController.meetingAudioURL(in: meeting.directory) != nil,
+            hasCloudKey: controller.hasElevenLabsKey, canSummarize: obstacle == nil && controller.aiInUse(.summary) != .notSetUp)
     }
 
-    /// The tier badge as a menu when more than one transcript variant exists on
-    /// disk — picking a tier swaps the active transcript/summary set in place.
-    private func tierSwitcher(activeTier: String) -> some View {
-        Menu {
-            ForEach(availableTiers, id: \.self) { tier in
-                Button {
-                    controller.switchVariant(meeting, to: tier)
-                } label: {
-                    if tier == activeTier {
-                        Label(TranscriptTier.label(tier), systemImage: "checkmark")
-                    } else {
-                        Text(TranscriptTier.label(tier))
-                    }
-                }
-                .disabled(tier == activeTier)
-            }
-        } label: {
-            KleothTierBadge(isSOTA: TranscriptTier.isSOTA(activeTier))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
-        .fixedSize()
-        .disabled(controller.isProcessingMeeting(meeting.directory))
-        .help("Switch between this meeting's transcripts (one per engine)")
-    }
+    private func file(_ name: String) -> URL { meeting.directory.appendingPathComponent(name) }
 
-    /// "May 31, 2026 · 5:26 PM" (or just the date when the start time is unknown).
-    private var dateTimeChip: String {
-        let dateStr = metadata?.date ?? meeting.date
-        if let time = MeetingFormat.time(meeting) {
-            return "\(dateStr) · \(time)"
-        }
-        return dateStr
-    }
+    // MARK: - Copying
 
-    // MARK: - Transcription progress
-
-    /// What runs on this meeting now: a determinate bar during its upload
-    /// (`transcriptionProgress`), else a spinner, or a clock while it waits.
-    private var transcriptionProgressBanner: some View {
-        VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-            HStack(spacing: KleothMetrics.spacingS) {
-                if condition.state == .waiting {
-                    Image(systemName: "clock").foregroundStyle(.secondary)
-                } else if uploadProgress == nil {
-                    ProgressView().controlSize(.small)
-                }
-                Text(workText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            if let uploadProgress {
-                ProgressView(value: uploadProgress)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .kleothCard(padding: KleothMetrics.spacingM)
-    }
-
-    /// The upload's fraction, only while this meeting is transcribed: the
-    /// queue runs one job at a time, so the upload is then its own.
-    private var uploadProgress: Double? {
-        condition.state == .transcribing ? controller.transcriptionProgress : nil
-    }
-
-    /// Never the shared status line, which may be about another meeting.
-    private var workText: String {
-        switch condition.state {
-        case .waiting: return SettingsText.waiting
-        case .saving: return "Saving…"
-        case .summarizing: return "Writing the summary…"
-        default: return uploadProgress.map { "Uploading to ElevenLabs… \(Int($0 * 100))%" } ?? "Transcribing…"
+    private var summaryMarkdown: String? {
+        summary.map {
+            MarkdownRenderer.render(
+                summary: $0, transcript: Transcript(utterances: []),
+                metadata: page.content.metadata ?? MeetingMetadata(title: meeting.title, date: meeting.date), includeTranscript: false)
         }
     }
 
-    // MARK: - Notes
+    private func copiedTasks(_ summary: MeetingSummary) -> String? {
+        let tasks = MeetingPageFacts.tasks(summary.actionItems)
+        return tasks.isEmpty ? nil : MeetingCopyText.tasks(tasks, userNames: userNames, isDone: page.ticks.ticks.isDone)
+    }
 
-    /// What failed or is missing, dismissible, with Try Again when the same
-    /// step can be run again, and beside it what that sends and to whom.
-    private func noteCard(_ note: MeetingNote) -> some View {
-        let tint = note.kind == .failure || note.kind == .message ? KleothPalette.failureTint : KleothPalette.pendingTint
-        return HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(tint)
-                .symbolRenderingMode(.hierarchical)
-            VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-                Text(note.title)
-                    .font(note.detail == nil ? .callout : .callout.weight(.semibold))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let detail = note.detail {
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let retry = note.retry {
-                    Group {
-                        // Try Again could only fail.
-                        if retry == .summarize, summaryAI == .notSetUp { noAILine(SettingsText.noAISetUp) } else { tryAgain(retry) }
-                    }
-                    .padding(.top, KleothMetrics.spacingXS)
-                }
-            }
-            Spacer(minLength: 0)
-            Button {
-                controller.dismiss(note, in: meeting.directory)
-            } label: {
-                Image(systemName: "xmark")
-                    .imageScale(.small)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
+    // MARK: - Clicks and keys
+
+    private func play(from seconds: Double) {
+        page.play(from: seconds)
+        page.takeKeys()
+    }
+
+    private func renameSpeakers(_ speakerId: String?) {
+        guard let transcript else { return }
+        MeetingDialogs.shared.renameSpeakers(of: transcript, in: meeting.directory, startingWith: speakerId)
+    }
+}
+
+/// Has the focus for the page, behind it. An AppKit view: SwiftUI's `focusable` takes the focus too, but its `FocusState`
+/// is told so only for the first meeting opened in a window, and Space did nothing for every other one.
+private struct MeetingPageFocus: NSViewRepresentable {
+    let page: MeetingPageModel
+
+    func makeNSView(context: Context) -> KeyView {
+        let view = KeyView()
+        view.page = page
+        page.keyView = view
+        return view
+    }
+
+    func updateNSView(_ view: KeyView, context: Context) {}
+
+    final class KeyView: NSView {
+        weak var page: MeetingPageModel?
+
+        override var acceptsFirstResponder: Bool { true }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func keyDown(with event: NSEvent) {
+            guard let key = event.charactersIgnoringModifiers?.first, let page else { return super.keyDown(with: event) }
+            var modifiers: EventModifiers = []
+            for (flag, modifier) in [(NSEvent.ModifierFlags.command, EventModifiers.command), (.option, .option), (.control, .control), (.shift, .shift)]
+            where event.modifierFlags.contains(flag) { modifiers.insert(modifier) }
+            if !page.handle(KeyEquivalent(key), modifiers, isRepeat: event.isARepeat) { super.keyDown(with: event) }
         }
-        .padding(KleothMetrics.spacingM)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            tint.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusCard, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KleothMetrics.cornerRadiusCard, style: .continuous)
-                .strokeBorder(tint.opacity(0.25), lineWidth: KleothMetrics.hairline)
-        )
-    }
-
-    private func tryAgain(_ retry: MeetingRetry) -> some View {
-        let obstacle = obstacle(to: retry)
-        let localServer = controller.settings.effectiveProviderSettings.localServerURL
-        // As drawn: the click sends to nobody this line doesn't name.
-        let receiver = shownReceiver
-        return HStack(spacing: KleothMetrics.spacingS) {
-            Button("Try Again") {
-                Task { await controller.retry(retry, meeting, receiver: receiver) }
-            }
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(obstacle != nil)
-            if let line = obstacle ?? retry.sends(summaryAI: summaryAI, localServer: localServer) {
-                Text(line)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        // The AI named is the one Automatic comes to now, not at launch.
-        .task { await controller.refreshProviderStatus() }
-    }
-
-    // MARK: - Unprocessed (audio-only) state
-
-    @ViewBuilder
-    private var unprocessedState: some View {
-        if controller.isProcessingMeeting(meeting.directory) {
-            // Queued or running — the content fills in by itself
-            // (`contentRevision` reloads this view on save).
-            VStack(spacing: KleothMetrics.spacingM) {
-                if condition.state == .waiting {
-                    Image(systemName: "clock")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                } else if uploadProgress == nil {
-                    ProgressView()
-                        .controlSize(.large)
-                }
-                Text(workText)
-                    .font(.headline)
-                if let uploadProgress {
-                    ProgressView(value: uploadProgress)
-                        .frame(maxWidth: 320)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding()
-        } else {
-            VStack(spacing: KleothMetrics.spacingM) {
-                if let image = KleothAssets.illustration(.notTranscribed) {
-                    KleothIllustration(image: image, size: 120)
-                } else {
-                    Image(systemName: "waveform.badge.exclamationmark")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Not transcribed.")
-                    .font(.headline)
-                Text("This recording is saved. Transcribe it on-device for free, or in the cloud with ElevenLabs Scribe.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    Task { await controller.transcribeSaved(meeting) }
-                } label: {
-                    Label("Transcribe", systemImage: "sparkles")
-                        .padding(.horizontal, KleothMetrics.spacingS)
-                }
-                .kleothProminentButton()
-                .controlSize(.large)
-                Button {
-                    Task { await controller.fullyTranscribe(meeting) }
-                } label: {
-                    Label("Transcribe in cloud", systemImage: "cloud")
-                        .padding(.horizontal, KleothMetrics.spacingS)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!controller.hasElevenLabsKey)
-                .help(controller.hasElevenLabsKey
-                      ? "Transcribe in the cloud with ElevenLabs Scribe — higher accuracy, diarized."
-                      : "Add an ElevenLabs API key in Settings to enable.")
-                // Crash-mid-switch recovery: the root transcript is gone but an
-                // archived variant survived on disk — offer to restore it
-                // instead of paying for a re-transcription.
-                ForEach(availableTiers, id: \.self) { tier in
-                    Button {
-                        controller.switchVariant(meeting, to: tier)
-                    } label: {
-                        Label(
-                            "Restore \(TranscriptTier.label(tier)) transcript",
-                            systemImage: "arrow.uturn.backward"
-                        )
-                        .padding(.horizontal, KleothMetrics.spacingS)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding()
-        }
-    }
-
-    // MARK: - Toolbar
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup {
-            // Playback is handled by the inline MeetingAudioPlayer; the toolbar
-            // keeps the file/share/edit actions. `.help` gives every icon-only
-            // button an accessible hint.
-            Button { revealInFinder() } label: {
-                Label("Reveal in Finder", systemImage: "folder")
-            }
-            .help("Show the meeting folder in Finder")
-            // Copy actions: the rendered summary as Markdown, or the on-disk file
-            // paths (handy for piping a meeting into other tools).
-            Menu {
-                Button("Copy Summary") { copySummary() }
-                    .disabled(summary == nil)
-                Divider()
-                Button("Copy Transcript Path") { copyPath("transcript.md") }
-                    .disabled(!hasFile("transcript.md"))
-                Button("Copy Summary Path") { copyPath("summary.md") }
-                    .disabled(!hasFile("summary.md"))
-            } label: {
-                Label(copied ? "Copied!" : "Copy", systemImage: copied ? "checkmark" : "doc.on.clipboard")
-            }
-            .help("Copy the summary as Markdown, or the transcript/summary file path")
-            Button { showRename = true } label: {
-                Label("Rename speakers", systemImage: "person.2")
-            }
-            // Not while a run owns the folder: a Summarize or pipeline run
-            // rewrites the same files, and the rename would race it.
-            .disabled(transcript == nil || (transcript?.utterances.isEmpty ?? true)
-                      || controller.isProcessingMeeting(meeting.directory))
-            .help("Assign names to the detected speakers")
-            // Each engine's action shows only while NO variant from that engine
-            // exists anywhere (active or archived) — once both exist, the tier
-            // badge's switcher menu is the way to move between them.
-            if !availableTiers.contains(TranscriptTier.sotaScribe) {
-                Button { Task { await controller.fullyTranscribe(meeting) } } label: {
-                    Label("Fully transcribe", systemImage: "sparkles")
-                }
-                // Gated per-meeting: other meetings processing in the background
-                // don't block this one (jobs queue up and run one at a time).
-                .disabled(controller.isProcessingMeeting(meeting.directory) || !controller.hasElevenLabsKey)
-                .help(controller.hasElevenLabsKey
-                      ? "Re-transcribe in the cloud with ElevenLabs Scribe — higher accuracy, diarized."
-                      : "Add an ElevenLabs API key in Settings to enable.")
-            }
-            if transcript != nil, !availableTiers.contains(TranscriptTier.local) {
-                Button { Task { await controller.transcribeOnDevice(meeting) } } label: {
-                    Label("Transcribe on device", systemImage: "desktopcomputer")
-                }
-                .disabled(controller.isProcessingMeeting(meeting.directory))
-                .help("Re-transcribe with the free on-device engine — the current transcript is kept as a variant.")
-            }
-            Button { confirmRemoval = true } label: {
-                Label("Remove Transcription…", systemImage: "text.badge.minus")
-            }
-            .disabled(isUnprocessed || controller.isProcessingMeeting(meeting.directory))
-            .help("Revert to the saved audio — the transcript and summary move to the Trash; the title and recording stay.")
-            Button(role: .destructive) { confirmDelete = true } label: {
-                Label("Delete", systemImage: "trash")
-            }
-            .help("Move this meeting to the Trash")
-        }
-    }
-
-    /// The best available audio file co-located with the meeting, if any. Shares
-    /// the single lookup in `RecordingController` so the two never diverge.
-    private var audioURL: URL? {
-        RecordingController.meetingAudioURL(in: meeting.directory)
-    }
-
-    private func revealInFinder() {
-        NSWorkspace.shared.activateFileViewerSelecting([meeting.directory])
-    }
-
-    // MARK: - Loading
-
-    private func reload() {
-        copiedResetTask?.cancel()
-        copied = false
-        metadata = loadMetadata()
-        let store = MeetingStore(baseDir: meeting.directory.deletingLastPathComponent())
-        // Computed before the unprocessed early-return: after a crashed variant
-        // switch the root has no transcript but archived variants survive, and
-        // the unprocessed state offers to restore them.
-        availableTiers = store.availableVariantTiers(in: meeting.directory)
-
-        // Decide from the disk, not the handed-in `meeting.isProcessed` flag:
-        // transcribing an audio-only meeting in place writes transcript.json, and
-        // the reactive `contentRevision` reload must reflect that immediately even
-        // if the RecentMeeting value we were passed is momentarily stale. No
-        // transcript file → genuinely audio-only ("Not transcribed.").
-        let transcriptURL = meeting.directory.appendingPathComponent("transcript.json")
-        guard FileManager.default.fileExists(atPath: transcriptURL.path) else {
-            transcript = nil
-            summary = nil
-            fallbackMarkdown = ""
-            loadError = nil
-            isUnprocessed = true
-            return
-        }
-
-        do {
-            // `loadTranscript` applies speakers.json, so utterances already carry
-            // You/Them names — the structured view renders them natively.
-            transcript = try store.loadTranscript(in: meeting.directory)
-            summary = try store.loadSummary(in: meeting.directory)
-            fallbackMarkdown = ""
-            loadError = nil
-            isUnprocessed = false
-        } catch {
-            // transcript.json exists but couldn't be decoded: fall back to any
-            // pre-rendered summary.md (plain text), else surface the error.
-            transcript = nil
-            summary = nil
-            isUnprocessed = false
-            if let onDisk = try? String(
-                contentsOf: meeting.directory.appendingPathComponent("summary.md"),
-                encoding: .utf8
-            ) {
-                fallbackMarkdown = onDisk
-                loadError = nil
-            } else {
-                fallbackMarkdown = ""
-                loadError = error.localizedDescription
-            }
-        }
-    }
-
-    private func loadMetadata() -> MeetingMetadata {
-        let url = meeting.directory.appendingPathComponent("meta.json")
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? decoder.decode(MeetingMetadata.self, from: data) {
-            return decoded
-        }
-        return MeetingMetadata(title: meeting.title, date: meeting.date)
-    }
-
-    // MARK: - Copy actions
-
-    private func copySummary() {
-        guard let summary, let metadata else { return }
-        // The rendered summary as Markdown (TL;DR → Summary → Action Items →
-        // Per-Speaker Highlights), without the full transcript.
-        let text = MarkdownRenderer.render(
-            summary: summary,
-            transcript: transcript ?? Transcript(utterances: [], languageCode: nil, durationSecs: nil),
-            metadata: metadata,
-            includeTranscript: false
-        )
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        flashCopied()
-    }
-
-    /// Copies the absolute path of a file in the meeting folder (e.g.
-    /// `transcript.md`) — handy for handing a meeting to other tools.
-    private func copyPath(_ filename: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(meeting.directory.appendingPathComponent(filename).path, forType: .string)
-        flashCopied()
-    }
-
-    /// Shows the "Copied!" checkmark, then reverts it after a short beat. Rapid
-    /// repeated copies cancel-and-restart the reset so the checkmark stays a
-    /// full 1.5 s from the most recent copy.
-    private func flashCopied() {
-        copiedResetTask?.cancel()
-        copied = true
-        copiedResetTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            copied = false
-        }
-    }
-
-    /// Whether `filename` exists in this meeting's folder.
-    private func hasFile(_ filename: String) -> Bool {
-        FileManager.default.fileExists(atPath: meeting.directory.appendingPathComponent(filename).path)
     }
 }

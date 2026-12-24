@@ -260,10 +260,10 @@ public struct AfterMeetingEngine: Sendable {
             let existing = entry.reminders ?? []
             let outcome: AfterMeetingOutcome
             do {
-                outcome = try await withDeadline(seconds: remindersDeadline) {
+                outcome = try await AfterMeetingReminders.withStop(seconds: remindersDeadline) { isStopped in
                     await AfterMeetingReminders.sync(
                         meeting: meeting, settings: settings, userName: userName,
-                        existing: existing, backend: reminders,
+                        existing: existing, backend: reminders, isStopped: isStopped,
                         made: { link in
                             // Saved as each one is made: a failure part-way keeps them.
                             let updated = box.append(link)
@@ -278,7 +278,7 @@ public struct AfterMeetingEngine: Sendable {
                 }
             } catch {
                 entry = box.entry
-                return .transient("Reminders didn't answer within \(Int(remindersDeadline)) s.")
+                return .transient(AfterMeetingReminders.noAnswer(within: remindersDeadline))
             }
             entry = box.entry
             return outcome

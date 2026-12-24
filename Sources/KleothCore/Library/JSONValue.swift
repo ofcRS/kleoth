@@ -150,6 +150,7 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
 extension JSONValue {
     /// `.string`, or `.null` for nil.
     public static func optional(_ value: String?) -> JSONValue { value.map(JSONValue.string) ?? .null }
+    public static func optional(_ value: Bool?) -> JSONValue { value.map(JSONValue.bool) ?? .null }
     /// `.double` rounded to `places`, or `.null` for nil.
     public static func optional(_ value: Double?, places: Int = 1) -> JSONValue {
         guard let value, value.isFinite else { return .null }

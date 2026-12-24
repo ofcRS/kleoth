@@ -226,6 +226,38 @@ final class AfterMeetingController: ObservableObject {
         }
     }
 
+    /// Add to Reminders on the meeting page, whether or not the automation is
+    /// on. Asks for access if macOS never did; no setting is written.
+    func addToReminders(_ items: [ActionItem], in directory: URL) async -> ReminderAddResult {
+        guard !DemoMode.isOn else { return .failed("Off in a demo.") }
+        // The list picked in Settings would not be known.
+        guard Keychain.isAvailable else { return .failed(RecordingController.settingsUnreadableMessage) }
+        if ReminderStore.access == .notAsked { await requestRemindersAccess() }
+        guard ReminderStore.access == .granted else { return .noAccess }
+        let settings = settings, userName = RecordingController.shared?.userName ?? ""
+        let result = await Task.detached(priority: .userInitiated) { () -> ReminderAddResult in
+            do {
+                return await AfterMeetingReminders.add(
+                    items, of: try AfterMeetingMeeting.load(from: directory), settings: settings, userName: userName,
+                    backend: ReminderStore.shared)
+            } catch {
+                return .failed((error as? AfterMeetingMeeting.LoadError)?.description ?? error.localizedDescription)
+            }
+        }.value
+        refreshRecord(at: directory)
+        return result
+    }
+
+    /// What a summary written now would start by itself in this meeting, for
+    /// the page to say before the click (`summaryWritten` here and in
+    /// `CoverController` decide the same).
+    func afterSummary(in directory: URL) -> [AfterSummaryStep] {
+        let covers = RecordingController.shared?.settings.coverSettings ?? CoverSettings()
+        let draws = covers.engine != nil && covers.automatic && CoverStore().acceptsAutomaticCover(in: directory)
+        return AfterMeetingPlan.afterSummary(
+            enabled: setup.readyActions, record: record(for: directory) ?? AfterMeetingRecord(), cover: draws ? covers.engine : nil)
+    }
+
     /// Dismiss on the meeting page: the failure stays in `actions.json` but
     /// leaves History's mark; nothing starts again by itself.
     func dismiss(_ action: AfterMeetingAction, in directory: URL) {
@@ -504,11 +536,11 @@ final class AfterMeetingController: ObservableObject {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// What Settings shows in a demo picture. Nothing is written.
+    /// What Settings and a meeting's page show in a demo picture. Nothing is written.
     func showInDemo(
         settings: AfterMeetingSettings, liveCheck: LiveCheckSettings, remindersAccess: ReminderStore.Access,
         reminderLists: [ReminderList] = [], lastResults: [AfterMeetingAction: AfterMeetingScan.LastResult] = [:],
-        testResult: TestResult? = nil
+        testResult: TestResult? = nil, records: [URL: AfterMeetingRecord] = [:]
     ) {
         guard DemoMode.isOn else { return }
         self.settings = settings
@@ -517,6 +549,7 @@ final class AfterMeetingController: ObservableObject {
         self.reminderLists = reminderLists
         self.lastResults = lastResults
         self.testResult = testResult
+        self.records = Dictionary(uniqueKeysWithValues: records.map { (Self.key($0.key), $0.value) })
     }
 
     // MARK: - Helpers

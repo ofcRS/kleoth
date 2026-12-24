@@ -48,8 +48,12 @@ enum KleothMetrics {
 
 // MARK: - Fonts
 
-/// Settings' two sizes besides the system's 13 pt.
+/// The sizes besides the system's 13 pt.
 enum KleothFont {
+    /// A meeting's title.
+    static let pageTitle = Font.system(size: 22, weight: .bold)
+    /// A meeting's summary; the view adds 4 pt between lines.
+    static let lead = Font.system(size: 15)
     /// A section's title.
     static let section = Font.system(size: 15, weight: .semibold)
     /// The line under a row's title.

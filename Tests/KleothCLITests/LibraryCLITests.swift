@@ -49,4 +49,46 @@ import KleothCore
         // The test runner is not Kleoth.app/Contents/Helpers/kleoth.
         #expect(KleothVersion.current == "dev")
     }
+
+    // MARK: Ticks: what `kleoth show` prints, from the built tool
+
+    private final class Marker {}
+
+    private func show(_ dir: URL, _ arguments: String...) throws -> (out: String, err: String) {
+        let process = Process(), out = Pipe(), err = Pipe()
+        process.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("kleoth")
+        process.arguments = ["show", dir.lastPathComponent, "--dir", dir.deletingLastPathComponent().path] + arguments
+        process.standardOutput = out
+        process.standardError = err
+        try process.run()
+        let texts = [out, err].map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        return (texts[0], texts[1])
+    }
+
+    @Test func showSaysWhichTasksAreDone() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-show-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appendingPathComponent("meeting-2026-01-05-100000", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let summary = #"{"tldr":"The lamp is late.","overview":"","per_speaker_highlights":[],"action_items":[{"owner":"Wren","task":"Send the draft to Ines","due":"Friday"},{"owner":"Tomas","task":"Order the lamp glass"}]}"#
+        try Data(summary.utf8).write(to: dir.appendingPathComponent("summary.json"))
+        try Data(#"{"title":"Harbour call","date":"2026-01-05","participants":[]}"#.utf8).write(to: dir.appendingPathComponent("meta.json"))
+        try MeetingTaskStore().set(true, for: ActionItem(owner: "Wren", task: "Send the draft to Ines"), at: .now, in: dir)
+
+        let text = try show(dir)
+        #expect(text.out.contains("\n- [x] Wren: Send the draft to Ines (due Friday)\n- [ ] Tomas: Order the lamp glass\n"))
+        #expect(text.err.isEmpty)
+        func done(_ out: String) throws -> [JSONValue?]? {
+            try JSONValue.parse(Data(out.utf8))["summary"]?["action_items"]?.arrayValue?.map { $0["done"] }
+        }
+        #expect(try done(show(dir, "--json").out) == [true, false])
+
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("tasks.json"))
+        let unreadable = try show(dir)
+        #expect(unreadable.out.contains("\n- Wren: Send the draft to Ines (due Friday)\n- Tomas: Order the lamp glass\n"))
+        #expect(unreadable.err == "Ticks can't be read (tasks.json).\n")
+        #expect(try done(show(dir, "--json").out) == [.null, .null])
+    }
 }

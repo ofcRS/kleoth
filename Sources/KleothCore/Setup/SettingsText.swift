@@ -143,7 +143,6 @@ public enum SettingsText {
 
     public static let backgroundTranscription = "Sends the whole call's sound to ElevenLabs, also when you never press."
     public static let welcome = "Records meetings and transcribes them on this Mac. For a summary, the transcript goes to your AI."
-    public static let tryAgainCloud = "Sends the sound to ElevenLabs again."
     public static let dictationTurnOn = "Dictation sends its sound to ElevenLabs, so it needs a key. Kept in your Keychain."
     /// `LiveCheckSettings.turnedOnValues`.
     public static let checkThatTurnOn = "Turns on Read up when the meeting starts and Transcribe during the call too. You can turn either off."
@@ -229,8 +228,8 @@ public enum SettingsText {
     }
 
     public static func reminders(everyone: Bool) -> String {
-        let whose = everyone ? "everyone's tasks" : "your tasks and those without an owner"
-        return "Adds \(whose), each with the meeting's title, date and link. The list may sync with iCloud."
+        let whose = everyone ? "everyone's tasks, with owner," : "your tasks and those without an owner, with"
+        return "Adds \(whose) due date, meeting title, date and link. The list may sync with iCloud. Ticks in Kleoth don't change it."
     }
 
     /// "Details": the title, start time, length, language, link and id (`AfterMeetingWebhook.body`).
@@ -244,7 +243,7 @@ public enum SettingsText {
         return "The transcript goes to \(name)."
     }
 
-    /// The summary AI writes the scene, the engine draws it.
+    /// The summary AI writes the scene, the engine draws it. "Other covers": the nearby meetings' and this one's earlier ones.
     public static func covers(engine: CoverEngine, summaryAI: AIInUse) -> String {
         guard let writer = summaryAI.name else { return "No AI is set up, so no cover can be drawn." }
         let drawer = switch engine {
@@ -252,7 +251,7 @@ public enum SettingsText {
         case .codex: AIInUse.named(.codex).name
         case .openRouter: AIInUse.named(.openRouter).name
         }
-        let reads = "\(sentenceStart(writer)) gets the title, summary, tasks, nearby covers and your comments"
+        let reads = "\(sentenceStart(writer)) gets the title, summary, tasks, other covers and your comments"
         let scene = "the scene, with product, project and company names."
         // One AI for both has read the names in the title and summary: they are taken out of the scene only.
         guard let drawer, drawer != writer else {

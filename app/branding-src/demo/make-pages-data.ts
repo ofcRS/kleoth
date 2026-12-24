@@ -4,9 +4,10 @@
 //   bun app/branding-src/demo/make-pages-data.ts <new folder>
 //   KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <the folder>
 //
-// Twelve meetings, two dictations and a screen recording, written by hand: no network, no AI, nothing read from or written
-// to your real ~/Kleoth. Needs ffmpeg; a few seconds.
+// Twelve meetings in January 2026, those a page rarely shows in December 2025, two dictations and a screen recording,
+// written by hand: no network, no AI, nothing read from or written to your real ~/Kleoth. Needs ffmpeg; a few seconds.
 import { $ } from "bun";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -42,6 +43,11 @@ const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringif
 
 /** A quiet tone, `seconds` long. */
 async function tone(path: string, seconds: number) {
+  if (seconds > 600) {
+    await tone(path + ".minute.m4a", 60);
+    await $`ffmpeg -loglevel error -y -stream_loop -1 -i ${path + ".minute.m4a"} -t ${seconds} -c copy ${path}`.quiet();
+    return rmSync(path + ".minute.m4a");
+  }
   await $`ffmpeg -loglevel error -y -f lavfi -i ${`sine=frequency=220:sample_rate=16000:duration=${seconds}`} -af volume=0.02 -ac 1 -c:a aac -b:a 24k ${path}`.quiet();
 }
 
@@ -67,7 +73,9 @@ function transcript(turns: Turn[], seconds: number, language: string) {
 }
 
 type Failure = { step: "transcription" | "summary"; message: string; engine?: "cloud" | "on_device"; not_sent?: true };
+type Check = { at: number; answer: string };
 type Meeting = {
+  /** Of January 2026; from 101 on of December 2025. */
   day: number;
   title: string;
   seconds: number;
@@ -80,6 +88,15 @@ type Meeting = {
   failure?: Failure;
   microphoneMissing?: boolean;
   outdatedSummary?: boolean;
+  /** Tasks ticked in Kleoth, by their text. */
+  ticked?: string[];
+  checks?: Check[];
+  codex?: boolean;
+  sound?: false;
+  /** Transcripts put away under `variants/`. */
+  putAway?: ("local-whisper" | "sota-scribe")[];
+  /** Files as they are, over what the rest writes. */
+  files?: Record<string, string>;
 };
 
 // speaker_2 is Tomas, whom nobody has named yet.
@@ -109,6 +126,26 @@ const relaunchSummary = (title: string) => ({
     { speaker: "speaker_2", highlights: ["The generator needs new filters"] },
   ],
 });
+/** The tasks a page can show: ticked and not, yours, somebody's and nobody's, with a due date and without. */
+const harbourTasks = [
+  { task: "Send the relaunch notice to the harbour office, with the fog signal", owner: "Wren", due: "Friday" },
+  { task: "Order new filters and check the generator before the lens goes in", owner: "Tomas", due: "before the lens comes on Thursday morning" },
+  { task: "Book the pier for Thursday morning", owner: "Wren" },
+  { task: "Find someone who keeps the light on during the open day", owner: "unassigned" },
+];
+const harbourSummary = {
+  ...relaunchSummary("Harbour office call"),
+  overview: [
+    "The three went through the last week before the relaunch. The lens is on its way and is due on Thursday.",
+    "The generator needs new filters first. Tomas orders them today and checks it before the lens goes in.",
+    "The harbour office has to hear about the light and the fog signal in time: the last notice went out a week late.",
+  ].join("\n\n"),
+  action_items: harbourTasks,
+};
+const harbourChecks: Check[] = [
+  { at: 34, answer: "The harbour calendar has one entry that day, a ferry at 13:00.\n\nSay: The pier is free on Thursday until noon." },
+  { at: 68, answer: "The last notice went out on 12 December, for a light that changed on 5 December." },
+];
 const complete = { seconds: 95, turns: relaunch, names: twoNamed, tier: "local-whisper" as const };
 
 const longLines = [
@@ -140,7 +177,7 @@ const meetings: Meeting[] = [
   { day: 3, title: "Rope and buoys", ...complete, summary: relaunchSummary("Rope and buoys"), outdatedSummary: true },
   { day: 4, title: "Open day talk", ...complete, failure: { step: "summary", not_sent: true, message: "The transcript would go to Codex. Try Again sends it." } },
   { day: 5, title: "Lighthouse relaunch", ...complete, tier: "sota-scribe", summary: relaunchSummary("Lighthouse relaunch"), cover: true },
-  { day: 6, title: "Harbour office call", ...complete, summary: relaunchSummary("Harbour office call") },
+  { day: 6, title: "Harbour office call", ...complete, summary: harbourSummary, ticked: [harbourTasks[0].task, harbourTasks[2].task], checks: harbourChecks, codex: true },
   {
     day: 7, title: "Quick check with Ines", seconds: 40, names: twoNamed, tier: "local-whisper",
     turns: [[0, "Is the pier free on Thursday?"], [1, "It is, from nine in the morning."]],
@@ -175,22 +212,63 @@ const meetings: Meeting[] = [
       ],
     },
   },
+
+  // What a page rarely shows.
+  { day: 101, title: "Ticks that can't be read", ...complete, summary: relaunchSummary("Ticks that can't be read"), files: { "tasks.json": "not JSON" } },
+  {
+    day: 102, title: "Lamp oil order", ...complete,
+    files: { "summary.json": "not JSON", "summary.md": "# Lamp oil order\n\n## TL;DR\nThe oil comes on Monday.\n\n## Transcript\n**Wren:** Morning.\n" },
+  },
+  { day: 103, title: "Paint for the railing", ...complete, files: { "summary.json": "not JSON" } },
+  {
+    day: 104, title: "Keys to the tower", seconds: 95, tier: "local-whisper", summary: relaunchSummary("Keys to the tower"),
+    files: { "transcript.json": "not JSON", "transcript.md": "**Wren** [0:00]: Morning.\n\n**Ines** [0:13]: The new lens arrives on Thursday.\n" },
+  },
+  { day: 105, title: "Nobody on the line", seconds: 40, turns: [], tier: "local-whisper" },
+  {
+    day: 106, title: "Note to self", seconds: 40, tier: "local-whisper", language: "",
+    turns: [[0, "The fog signal is silent for twenty seconds between two blasts."]],
+    summary: { title: "Note to self", tldr: "The fog signal is silent for twenty seconds between two blasts.", overview: "", action_items: [], per_speaker_highlights: [] },
+  },
+  { day: 107, title: "Pier inspection", seconds: 95, sound: false },
+  { day: 108, title: "Storm damage", ...complete, summary: relaunchSummary("Storm damage"), sound: false },
+  { day: 109, title: "Night watch", seconds: 95, sound: false, files: { "mic.recording.aac": "\0".repeat(2000) } },
+  { day: 110, title: "Ferry timetable", ...complete, summary: relaunchSummary("Ferry timetable"), putAway: ["sota-scribe"] },
+  { day: 111, title: "Winter storage", seconds: 95, putAway: ["sota-scribe"] },
+  {
+    day: 112, title: "Talk with the doctor", ...complete, summary: relaunchSummary("Talk with the doctor"), codex: true,
+    files: { "cover.json": JSON.stringify({ state: "skipped", created_at: "2025-12-12T12:00:00Z" }) },
+  },
+  { day: 113, title: "An hour of planning", ...long(800, 3600) },
+  { day: 114, title: "Three hours of planning", ...long(2400, 3 * 3600) },
 ];
 
-const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}`;
+/** Every turn says which one it is, so a picture shows where the page is. */
+function long(count: number, seconds: number) {
+  const said = ["the lens needs new mounts before Thursday", "the generator runs evenly but the filters are old", "the harbour office wants the new dates in writing", "the volunteers meet at the pier at nine"];
+  return {
+    seconds, names: { speaker_0: "Wren", speaker_1: "Ines", speaker_2: "Tomas" }, tier: "sota-scribe" as const,
+    turns: Array.from({ length: count }, (_, i): Turn => [i % 3, `Point ${i + 1}: ${said[i % 4]}, and ${said[(i * 7 + 1) % 4]}.`]),
+    summary: relaunchSummary("Planning"),
+  };
+}
+
+const day = (n: number) => `${n > 100 ? "2025-12" : "2026-01"}-${String(n % 100).padStart(2, "0")}`;
+/** `AfterMeetingReminders.itemKey`. */
+const taskKey = (task: string) => createHash("sha256").update(task.toLowerCase().split(/\s+/).filter(Boolean).join(" ")).digest("hex").slice(0, 16);
 for (const m of meetings) {
   const dir = join(OUT, `meeting-${day(m.day)}-100000`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir);
-  await tone(join(dir, "meeting.m4a"), m.seconds);
+  if (m.sound !== false) await tone(join(dir, "meeting.m4a"), m.seconds);
   json(join(dir, "meta.json"), {
     title: m.title,
     date: day(m.day),
     started_at: `${day(m.day)}T10:00:00Z`,
     participants: [],
     consent_acknowledged: true,
-    ...(m.turns && { transcript_tier: m.tier, language_code: m.language ?? "en" }),
-    ...(m.summary && { model: "z-ai/glm-5.3-flash", summary_provider: "openrouter" }),
+    ...(m.tier && { transcript_tier: m.tier, language_code: m.language === "" ? undefined : m.language ?? "en" }),
+    ...(m.summary && (m.codex ? { model: "invented-model", summary_provider: "codex" } : { model: "z-ai/glm-5.3-flash", summary_provider: "openrouter" })),
     cost: { transcription_cost: 0, summary_cost: 0, audio_duration_secs: m.seconds },
   });
   if (m.turns) {
@@ -210,6 +288,28 @@ for (const m of meetings) {
       ...(m.outdatedSummary && { outdated_summary: true }),
     });
   }
+  if (m.ticked) {
+    json(join(dir, "tasks.json"), { version: 1, tasks: m.ticked.map((task) => ({ key: taskKey(task), done_at: `${day(m.day)}T14:00:00Z` })) });
+  }
+  if (m.checks) {
+    json(join(dir, "live-help.json"), {
+      version: 1, meeting_id: basename(dir), threads: [],
+      checks: m.checks.map((check, i) => ({
+        kind: "press", asked_at: `${day(m.day)}T10:0${i + 1}:00Z`, number: i + 1, window_start: 0, window_end: check.at, new_from: 0,
+        audio_seconds: check.at, characters_sent: 400, outcome: "answered", answer: check.answer, started_thread: i === 0, is_retry: false,
+      })),
+    });
+  }
+  if (m.cover) {
+    json(join(dir, "cover.json"), { state: "drawn", engine: "codex", style: "film-poster", created_at: `${day(m.day)}T12:00:00Z`, subject: "the lighthouse relaunch" });
+  }
+  for (const tier of m.putAway ?? []) {
+    const version = join(dir, "variants", tier);
+    mkdirSync(version, { recursive: true });
+    json(join(version, "transcript.json"), transcript(relaunch, m.seconds, "en"));
+    json(join(version, "variant.json"), { tier });
+  }
+  for (const [name, text] of Object.entries(m.files ?? {})) writeFileSync(join(dir, name), text);
   // As old as the meeting: a failure counts only when it is newer than the files.
   const written = new Date(`${day(m.day)}T12:00:00Z`);
   for (const name of readdirSync(dir)) utimesSync(join(dir, name), written, written);

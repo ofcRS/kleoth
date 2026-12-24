@@ -4,9 +4,17 @@ import Foundation
 /// speaker map, metadata) to a per-meeting directory under `baseDir`.
 public struct MeetingStore {
     public let baseDir: URL
+    /// Called before each change to a file, for the tests: a copy of the folder
+    /// then is what a crash there leaves.
+    let beforeWrite: @Sendable () -> Void
 
     public init(baseDir: URL) {
+        self.init(baseDir: baseDir, beforeWrite: {})
+    }
+
+    init(baseDir: URL, beforeWrite: @escaping @Sendable () -> Void) {
         self.baseDir = baseDir
+        self.beforeWrite = beforeWrite
     }
 
     /// Saves all artifacts for a meeting into an explicit directory and returns
@@ -34,6 +42,13 @@ public struct MeetingStore {
     /// summary failure. `summaryIsNew: false` = the same summary with other
     /// names in it: a summary failure stays. A new transcript without its
     /// summary marks one left in the folder (`outdated_summary`).
+    ///
+    /// A new transcript never replaces one that isn't put away first: that one,
+    /// with its summary, is copied to `variants/<its tier>/`, whatever the
+    /// caller thought was in the folder. Of another tier, it leaves the folder
+    /// with its summary; of the same tier, the summary stays, marked. If the copy
+    /// fails, the folder stays as it was and the new transcript is kept beside
+    /// (`MeetingStoreError.transcriptUnsaved`).
     @discardableResult
     public func save(
         in dir: URL,
@@ -45,54 +60,88 @@ public struct MeetingStore {
         metadata: MeetingMetadata,
         summaryIsNew: Bool = true
     ) throws -> URL {
-        let fm = FileManager.default
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Before the lock: a long transcript takes longer to encode than to save.
+        let raw = try raw.map { try Self.makeEncoder().encode($0) }
+        return try locked(dir) {
+            try write(in: dir, raw: raw, transcript: transcript, summary: summary, summaryMarkdown: summaryMarkdown,
+                      speakerMap: speakerMap, metadata: metadata, summaryIsNew: summaryIsNew)
+        }
+    }
 
+    static let lockName = ".save.lock"
+
+    /// One writer per meeting folder, `kleoth` beside the app included. Taken
+    /// before `.status.lock`, never the other way round, and never twice.
+    private func locked<Value>(_ dir: URL, _ change: () throws -> Value) rethrows -> Value {
+        let lock = AfterMeetingLock(dir.appendingPathComponent(Self.lockName), wait: true)
+        defer { lock?.release() }
+        return try change()
+    }
+
+    /// `save` for a caller that holds the lock.
+    @discardableResult
+    private func write(
+        in dir: URL,
+        raw: Data?,
+        transcript: Transcript,
+        summary: MeetingSummary?,
+        summaryMarkdown: String?,
+        speakerMap: SpeakerMap?,
+        metadata: MeetingMetadata,
+        summaryIsNew: Bool = true
+    ) throws -> URL {
         let encoder = Self.makeEncoder()
         let status = MeetingStatusStore()
         let before = status.load(in: dir)
-        let outdatesSummary = raw != nil && summary == nil
-            && fm.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
+        func hasOldSummary() -> Bool {
+            raw != nil && summary == nil && FileManager.default.fileExists(atPath: dir.appendingPathComponent("summary.json").path)
+        }
+        var outdatesSummary = hasOldSummary()
+        let metaData = try encoder.encode(metadata)
 
         // transcript.json holds the raw Scribe response (only when present).
         if let raw {
-            let data = try encoder.encode(raw)
-            // Marked first: who reads the new transcript finds the mark.
-            if outdatesSummary { try? status.setOutdatedSummary(true, in: dir) }
+            let tier = metadata.transcriptTier ?? TranscriptTier.local
+            // First, so that nothing that fails below loses it: it may be paid.
+            let unsaved = dir.appendingPathComponent(Self.unsavedTranscriptName(tier))
+            try put(raw, at: unsaved)
             do {
-                try data.write(to: dir.appendingPathComponent("transcript.json"), options: .atomic)
+                // Again: the engine may have run for minutes.
+                try checkNothingLocked(in: dir)
+                // No stop between two writes leaves a transcript under another
+                // engine's name. For a moment there is none; the page offers the
+                // one put away.
+                if let earlier = try keepTranscriptAsVariant(in: dir), earlier != tier {
+                    try removeActiveVariant(in: dir)
+                    outdatesSummary = hasOldSummary()
+                }
+                try put(metaData, at: dir.appendingPathComponent("meta.json"))
+                // Marked first: who reads the new transcript finds the mark.
+                if outdatesSummary { try? status.setOutdatedSummary(true, in: dir) }
+                try move(unsaved, over: dir.appendingPathComponent("transcript.json"))
             } catch {
                 try? status.setOutdatedSummary(before.outdatedSummary, in: dir)
-                throw error
+                throw MeetingStoreError.transcriptUnsaved(file: unsaved.lastPathComponent, reason: MeetingProblem.reason(for: error))
             }
         }
 
         if let summary {
-            let data = try encoder.encode(summary)
-            try data.write(to: dir.appendingPathComponent("summary.json"), options: .atomic)
+            try put(encoder.encode(summary), at: dir.appendingPathComponent("summary.json"))
         }
 
         if let speakerMap {
-            let data = try encoder.encode(speakerMap)
-            try data.write(to: dir.appendingPathComponent("speakers.json"), options: .atomic)
+            try put(encoder.encode(speakerMap), at: dir.appendingPathComponent("speakers.json"))
         }
 
         // meta.json is always written.
-        let metaData = try encoder.encode(metadata)
-        try metaData.write(to: dir.appendingPathComponent("meta.json"), options: .atomic)
+        if raw == nil { try put(metaData, at: dir.appendingPathComponent("meta.json")) }
 
         // transcript.md is the human-readable rendering of the utterances.
-        let transcriptText = Self.renderTranscriptLines(transcript)
-        try Data(transcriptText.utf8).write(
-            to: dir.appendingPathComponent("transcript.md"),
-            options: .atomic
-        )
+        try put(Data(Self.renderTranscriptLines(transcript).utf8), at: dir.appendingPathComponent("transcript.md"))
 
         if let summaryMarkdown {
-            try Data(summaryMarkdown.utf8).write(
-                to: dir.appendingPathComponent("summary.md"),
-                options: .atomic
-            )
+            try put(Data(summaryMarkdown.utf8), at: dir.appendingPathComponent("summary.md"))
         }
 
         // Best-effort: a problem with status.json never fails a save.
@@ -112,6 +161,36 @@ public struct MeetingStore {
         return dir
     }
 
+    // MARK: - Single writes
+
+    private func put(_ data: Data, at url: URL) throws {
+        beforeWrite()
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func remove(_ url: URL) throws {
+        beforeWrite()
+        try FileManager.default.removeItem(at: url)
+    }
+
+    /// In one step, in place of a file that is there.
+    private func move(_ source: URL, over target: URL) throws {
+        beforeWrite()
+        guard rename(source.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// Whole or not at all, with its date: `status.json` compares by it.
+    private func copy(_ source: URL, over target: URL) throws {
+        let part = source.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).new")
+        try? FileManager.default.removeItem(at: part)
+        beforeWrite()
+        try FileManager.default.copyItem(at: source, to: part)
+        try move(part, over: target)
+    }
+
+    /// Where a new transcript stays when it can't be put in its place.
+    static func unsavedTranscriptName(_ tier: String) -> String { "transcript.\(tier).unsaved.json" }
+
     /// Saves a summary a model has just written, and its Markdown. The title
     /// and speaker names on disk now stay: `kleoth rename` or another Mac may
     /// have given them while the model wrote, and it knew only `names`, the map
@@ -125,24 +204,27 @@ public struct MeetingStore {
         includeTranscript: Bool = true,
         in dir: URL
     ) throws -> (summary: MeetingSummary, transcript: Transcript, metadata: MeetingMetadata) {
-        var (summary, transcript, metadata) = (summary, transcript, metadata)
-        if let title = try? loadMetadata(in: dir).title { metadata.title = title }
-        if let now = loadSpeakerMap(in: dir), now.names != names?.names {
-            summary = SpeakerMapper.apply(now, toSummary: summary, previousTranscript: transcript)
-            transcript = SpeakerMapper.apply(now, to: transcript)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return try locked(dir) {
+            var (summary, transcript, metadata) = (summary, transcript, metadata)
+            if let title = try? loadMetadata(in: dir).title { metadata.title = title }
+            if let now = loadSpeakerMap(in: dir), now.names != names?.names {
+                summary = SpeakerMapper.apply(now, toSummary: summary, previousTranscript: transcript)
+                transcript = SpeakerMapper.apply(now, to: transcript)
+            }
+            // Adopt the model's title only when the current one is an auto-generated
+            // placeholder — a calendar- or user-supplied title is always kept — and
+            // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
+            // Before rendering: the Markdown's heading is the title.
+            if let title = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
+                metadata.title = title
+            }
+            let markdown = MarkdownRenderer.render(
+                summary: summary, transcript: transcript, metadata: metadata, includeTranscript: includeTranscript)
+            try write(in: dir, raw: nil, transcript: transcript, summary: summary, summaryMarkdown: markdown,
+                      speakerMap: nil, metadata: metadata)
+            return (summary, transcript, metadata)
         }
-        // Adopt the model's title only when the current one is an auto-generated
-        // placeholder — a calendar- or user-supplied title is always kept — and
-        // only a real one, never placeholder text (`MeetingNaming.titleToAdopt`).
-        // Before rendering: the Markdown's heading is the title.
-        if let title = MeetingNaming.titleToAdopt(generated: summary.title, replacing: metadata.title) {
-            metadata.title = title
-        }
-        let markdown = MarkdownRenderer.render(
-            summary: summary, transcript: transcript, metadata: metadata, includeTranscript: includeTranscript)
-        try save(in: dir, raw: nil, transcript: transcript, summary: summary, summaryMarkdown: markdown,
-                 speakerMap: nil, metadata: metadata)
-        return (summary, transcript, metadata)
     }
 
     /// Loads the normalized transcript stored in `dir`, with speaker names
@@ -213,35 +295,37 @@ public struct MeetingStore {
     /// The title is the caller's responsibility to validate (trim / non-empty).
     @discardableResult
     public func renameMeeting(in dir: URL, to title: String) throws -> MeetingMetadata {
-        var metadata = try loadMetadata(in: dir)
-        metadata.title = title
+        try locked(dir) {
+            var metadata = try loadMetadata(in: dir)
+            metadata.title = title
 
-        if let transcript = try? loadTranscript(in: dir) {
-            let summary = (try? loadSummary(in: dir)) ?? nil
-            let markdown = MarkdownRenderer.render(
-                summary: summary,
-                transcript: transcript,
-                metadata: metadata,
-                includeTranscript: true
-            )
-            try save(
-                in: dir,
-                raw: nil,
-                transcript: transcript,
-                summary: nil,
-                // Mirror the pipeline guard: never write a summary.md for a
-                // transcript-only meeting (summarization failed / no key), or
-                // other readers would treat the empty file as a real summary.
-                summaryMarkdown: summary == nil ? nil : markdown,
-                speakerMap: nil,
-                metadata: metadata
-            )
-        } else {
-            // No transcript yet (e.g. processing failed): persist just the title.
-            let data = try Self.makeEncoder().encode(metadata)
-            try data.write(to: dir.appendingPathComponent("meta.json"), options: .atomic)
+            if let transcript = try? loadTranscript(in: dir) {
+                let summary = (try? loadSummary(in: dir)) ?? nil
+                let markdown = MarkdownRenderer.render(
+                    summary: summary,
+                    transcript: transcript,
+                    metadata: metadata,
+                    includeTranscript: true
+                )
+                try write(
+                    in: dir,
+                    raw: nil,
+                    transcript: transcript,
+                    summary: nil,
+                    // Mirror the pipeline guard: never write a summary.md for a
+                    // transcript-only meeting (summarization failed / no key), or
+                    // other readers would treat the empty file as a real summary.
+                    summaryMarkdown: summary == nil ? nil : markdown,
+                    speakerMap: nil,
+                    metadata: metadata
+                )
+            } else {
+                // No transcript yet (e.g. processing failed): persist just the title.
+                let data = try Self.makeEncoder().encode(metadata)
+                try put(data, at: dir.appendingPathComponent("meta.json"))
+            }
+            return metadata
         }
-        return metadata
     }
 
     // MARK: - Transcript variants
@@ -263,43 +347,116 @@ public struct MeetingStore {
         variantsDir(in: dir).appendingPathComponent(tier, isDirectory: true)
     }
 
-    /// Moves the active (root) transcript set into `variants/<tier>/`, where
+    /// Puts the active (root) transcript set away into `variants/<tier>/`, where
     /// `<tier>` is the tier recorded in `meta.json` (`nil` → local). A no-op when
     /// there is no root `transcript.json`. Re-archiving a tier replaces its
-    /// previous archive, so there is at most one copy per tier. The files are
-    /// *moved*, not copied — which also removes today's stale-summary hazard
-    /// (`save` never deletes an old `summary.json` when a rerun's summary fails).
+    /// previous archive, so there is at most one copy per tier. The files leave
+    /// the root — which also removes today's stale-summary hazard (`save` never
+    /// deletes an old `summary.json` when a rerun's summary fails) — but only
+    /// once the copy is whole.
     public func archiveActiveVariant(in dir: URL) throws {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else {
-            return
+        try locked(dir) { try putActiveVariantAway(in: dir) }
+    }
+
+    private func putActiveVariantAway(in dir: URL) throws {
+        guard try keepTranscriptAsVariant(in: dir) != nil else { return }
+        try removeActiveVariant(in: dir)
+        try? MeetingStatusStore().clearFailure([.summary], in: dir)
+    }
+
+    /// `transcript.json` first: a summary without it is nobody's.
+    private func removeActiveVariant(in dir: URL) throws {
+        for url in Self.variantArtifacts.map(dir.appendingPathComponent) where FileManager.default.fileExists(atPath: url.path) {
+            try remove(url)
         }
+    }
+
+    private func activeVariantInfo(in dir: URL) -> TranscriptVariantInfo {
         let metadata = try? loadMetadata(in: dir)
-        // Before the files move: a failure older than its file is none.
         let status = MeetingStatusStore().load(in: dir)
-        let tier = metadata?.transcriptTier ?? TranscriptTier.local
-        let target = variantDir(for: tier, in: dir)
-        if fm.fileExists(atPath: target.path) {
-            try fm.removeItem(at: target)
-        }
-        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        // What the status says about this summary goes with it. Written before the
-        // files move: a crash or a full disk in between loses none of it.
-        let info = TranscriptVariantInfo(
-            transcriptTier: tier,
+        return TranscriptVariantInfo(
+            transcriptTier: metadata?.transcriptTier ?? TranscriptTier.local,
             model: metadata?.model,
+            // None in `meta.json` is OpenRouter's; none in `variant.json` is not known.
+            summaryProvider: metadata?.summaryProvider ?? (metadata?.model == nil ? nil : AIProvider.openRouter.rawValue),
             languageCode: metadata?.languageCode,
             cost: metadata?.cost,
             outdatedSummary: status.outdatedSummary ? true : nil,
             summaryFailure: status.failure?.step == .summary ? status.failure : nil
         )
-        try info.write(to: target.appendingPathComponent("variant.json"))
-        for name in Self.variantArtifacts {
-            let source = dir.appendingPathComponent(name)
-            guard fm.fileExists(atPath: source.path) else { continue }
-            try fm.moveItem(at: source, to: target.appendingPathComponent(name))
+    }
+
+    /// Copies the active transcript set to `variants/<tier>/` and returns the
+    /// tier; nil without a transcript. A copy, so one that fails changes nothing.
+    /// It replaces the tier's earlier copy, only once it is whole.
+    private func keepTranscriptAsVariant(in dir: URL) throws -> String? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else { return nil }
+        let info = activeVariantInfo(in: dir)
+        let tier = info.transcriptTier ?? TranscriptTier.local
+        let target = variantDir(for: tier, in: dir)
+        // Hidden: `availableVariantTiers` never takes half a copy for a version.
+        let copy = variantsDir(in: dir).appendingPathComponent(".\(tier).new", isDirectory: true)
+        if fm.fileExists(atPath: copy.path) { try fm.removeItem(at: copy) }
+        do {
+            try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+            beforeWrite()
+            try info.write(to: copy.appendingPathComponent("variant.json"))
+            for name in Self.variantArtifacts where fm.fileExists(atPath: dir.appendingPathComponent(name).path) {
+                beforeWrite()
+                try fm.copyItem(at: dir.appendingPathComponent(name), to: copy.appendingPathComponent(name))
+            }
+            if fm.fileExists(atPath: target.path) { beforeWrite(); try fm.removeItem(at: target) }
+            beforeWrite()
+            try fm.moveItem(at: copy, to: target)
+        } catch {
+            try? fm.removeItem(at: copy)
+            throw error
         }
-        try? MeetingStatusStore().clearFailure([.summary], in: dir)
+        return tier
+    }
+
+    /// Before a run that costs time or money, the first one too: throws when the
+    /// folder can't take a new transcript, or the one in it could not be put away.
+    public func checkTranscriptCanBeReplaced(in dir: URL) throws {
+        let fm = FileManager.default
+        func checkFolder(_ folder: URL) throws {
+            let isFolder = (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            guard isFolder, fm.isWritableFile(atPath: folder.path) else {
+                throw MeetingStoreError.transcriptNotPutAway(folder: folder.lastPathComponent)
+            }
+        }
+        // `save` makes a folder that isn't there: what it would be made in counts.
+        var place = dir.standardizedFileURL
+        while !fm.fileExists(atPath: place.path), place.path != "/" { place.deleteLastPathComponent() }
+        try checkNothingLocked(in: place)
+        try checkFolder(place)
+        guard fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path) else { return }
+        let tier = activeVariantInfo(in: dir).transcriptTier ?? TranscriptTier.local
+        for name in Self.variantArtifacts + ["meta.json"] {
+            let file = dir.appendingPathComponent(name)
+            guard fm.fileExists(atPath: file.path) else { continue }
+            guard let handle = try? FileHandle(forReadingFrom: file) else { throw MeetingStoreError.transcriptFileUnreadable(name) }
+            try? handle.close()
+        }
+        for folder in [variantsDir(in: dir), variantDir(for: tier, in: dir)] where fm.fileExists(atPath: folder.path) {
+            try checkFolder(folder)
+        }
+    }
+
+    /// A file locked in Finder can be read but neither replaced nor removed, and
+    /// a copy of it is locked too: a save or a restore would stop half-way.
+    private func checkNothingLocked(in dir: URL) throws {
+        // Not `resourceValues`: a URL keeps the values it has read.
+        func isLocked(_ url: URL) -> Bool {
+            (try? FileManager.default.attributesOfItem(atPath: url.path))?[.immutable] as? Bool == true
+        }
+        if isLocked(dir) { throw MeetingStoreError.locked(dir.lastPathComponent) }
+        let versions = FileManager.default.enumerator(atPath: variantsDir(in: dir).path)?.compactMap { $0 as? String } ?? []
+        let names = Self.variantArtifacts + ["meta.json", "speakers.json", MeetingStatusStore.fileName]
+            + [TranscriptTier.local, TranscriptTier.sotaScribe].map(Self.unsavedTranscriptName)
+            + ["variants"] + versions.map { "variants/" + $0 }
+        if let name = names.first(where: { isLocked(dir.appendingPathComponent($0)) }) { throw MeetingStoreError.locked(name) }
     }
 
     /// Every transcript tier available for this meeting: the active (root) one
@@ -337,10 +494,14 @@ public struct MeetingStore {
     /// Activating the already-active tier is a no-op. Everything that can
     /// ordinarily fail (decoding meta and the variant's transcript) is
     /// pre-validated BEFORE any file moves, so a corrupt variant can never
-    /// strand the root mid-swap; the remaining failure window is a crash or
-    /// disk-full during the moves/save themselves, ordered so a crash leaves a
-    /// re-runnable state: archive → promote → render + meta.
+    /// strand the root mid-swap. A crash or a full disk leaves a folder where the
+    /// same switch works again: archive → summary → meta + Markdown →
+    /// transcript, and the archived copy goes last.
     public func activateVariant(_ tier: String, in dir: URL) throws {
+        try locked(dir) { try promoteVariant(tier, in: dir) }
+    }
+
+    private func promoteVariant(_ tier: String, in dir: URL) throws {
         let fm = FileManager.default
         let source = variantDir(for: tier, in: dir)
         let hasActive = fm.fileExists(atPath: dir.appendingPathComponent("transcript.json").path)
@@ -354,6 +515,8 @@ public struct MeetingStore {
         guard fm.fileExists(atPath: dir.appendingPathComponent("meta.json").path) else {
             throw MeetingStoreError.metadataMissing
         }
+
+        try checkNothingLocked(in: dir)
 
         // 1. Pre-validate: decode the current meta, the variant's transcript,
         //    and its sidecar up front, before anything on disk is touched.
@@ -370,44 +533,31 @@ public struct MeetingStore {
 
         // 2. Archive the current root set under its own tier (no-op when the
         //    root is already empty, e.g. recovering from a crashed switch).
-        try archiveActiveVariant(in: dir)
+        try putActiveVariantAway(in: dir)
 
         // Before the files: who reads the pair finds the mark.
         try? MeetingStatusStore().setOutdatedSummary(variantHasSummary && info.outdatedSummary == true, in: dir)
         try? MeetingStatusStore().replaceSummaryFailure(info.summaryFailure, in: dir)
 
-        // 3. Promote the variant's JSON to root. The archived `.md` files are
-        //    deliberately left behind (and removed with the emptied dir below):
-        //    they are re-rendered fresh in step 4. A root `context.json` still
-        //    here belongs to no transcript (the archive moves the active one):
-        //    it never describes the promoted summary.
-        try? fm.removeItem(at: dir.appendingPathComponent(PersonalContextFiles.recordFileName))
-        for name in ["transcript.json", "summary.json", PersonalContextFiles.recordFileName] {
+        // 3. Copy the variant's summary to root. Its `.md` files are left behind
+        //    (and removed with the dir below): they are rendered in step 4. What a
+        //    switch cut short left here belongs to no transcript (the archive took
+        //    the active one's): it never describes the promoted transcript.
+        try removeActiveVariant(in: dir)
+        for name in ["summary.json", PersonalContextFiles.recordFileName] {
             let promoted = source.appendingPathComponent(name)
             guard fm.fileExists(atPath: promoted.path) else { continue }
-            let destination = dir.appendingPathComponent(name)
-            if fm.fileExists(atPath: destination.path) {
-                try fm.removeItem(at: destination)
-            }
-            try fm.moveItem(at: promoted, to: destination)
-        }
-        // A summaryless variant must not inherit another tier's leftover
-        // summary (possible when a crashed switch left the root without a
-        // transcript, so the archive above no-oped): drop the stale artifacts.
-        if !variantHasSummary {
-            for name in ["summary.json", "summary.md", PersonalContextFiles.recordFileName] {
-                let stale = dir.appendingPathComponent(name)
-                if fm.fileExists(atPath: stale.path) {
-                    try fm.removeItem(at: stale)
-                }
-            }
+            try copy(promoted, over: dir.appendingPathComponent(name))
         }
 
         // 4. Swap the transcript-derived meta fields from the variant's sidecar
-        //    and re-render the root Markdown; one `save` writes transcript.md,
+        //    and re-render the root Markdown; one `write` writes transcript.md,
         //    summary.md (only when a summary exists), and meta.json atomically.
+        //    The transcript comes after the engine's name, as in `write`.
         metadata.transcriptTier = info.transcriptTier ?? tier
         metadata.model = info.model
+        // Not known in one put away by 0.10.0 and older: no AI is named.
+        metadata.summaryProvider = info.summaryProvider ?? (info.model == nil ? nil : TranscriptVariantInfo.unknownProvider)
         metadata.languageCode = info.languageCode
         metadata.cost = info.cost
 
@@ -422,7 +572,7 @@ public struct MeetingStore {
             metadata: metadata,
             includeTranscript: true
         )
-        try save(
+        try write(
             in: dir,
             raw: nil,
             transcript: transcript,
@@ -432,17 +582,21 @@ public struct MeetingStore {
             metadata: metadata
         )
 
-        // 5. Drop the emptied variant dir (and `variants/` itself when empty).
+        try copy(source.appendingPathComponent("transcript.json"), over: dir.appendingPathComponent("transcript.json"))
+
+        // 5. Drop the promoted variant dir (and `variants/` itself when empty).
+        beforeWrite()
         try? fm.removeItem(at: source)
         if let remaining = try? fm.contentsOfDirectory(atPath: variantsDir(in: dir).path),
            remaining.isEmpty {
+            beforeWrite()
             try? fm.removeItem(at: variantsDir(in: dir))
         }
     }
 
     /// Reverts a meeting to "Untranscribed": removes the four root transcript
     /// artifacts, the entire `variants/` archive, the transcript from before a
-    /// relabel and what `status.json` says of them, keeping the audio files and
+    /// relabel, one that could not be put in its place and what `status.json` says of them, keeping the audio files and
     /// `speakers.json` (so a rename like You→Anna survives re-transcription —
     /// the pipeline re-applies the map and `writeDefaultSpeakerMapIfNeeded`
     /// never clobbers an existing one). `meta.json` is KEPT, with its
@@ -453,10 +607,15 @@ public struct MeetingStore {
     /// `trash: false` to delete outright. Idempotent — a second call is a clean
     /// no-op.
     public func removeTranscription(in dir: URL, trash: Bool = true) throws {
+        try locked(dir) { try removeAll(in: dir, trash: trash) }
+    }
+
+    private func removeAll(in dir: URL, trash: Bool) throws {
         let fm = FileManager.default
         var doomed = Self.variantArtifacts.map { dir.appendingPathComponent($0) }
         doomed.append(variantsDir(in: dir))
         doomed.append(dir.appendingPathComponent(Self.relabelBackupName))
+        doomed += [TranscriptTier.local, TranscriptTier.sotaScribe].map { dir.appendingPathComponent(Self.unsavedTranscriptName($0)) }
         for url in doomed where fm.fileExists(atPath: url.path) {
             if trash {
                 try fm.trashItem(at: url, resultingItemURL: nil)
@@ -522,13 +681,17 @@ public struct MeetingStore {
     /// time by it). The summary's own text is NOT redone, and a failure in
     /// `status.json` stays.
     public func replaceRawTranscript(in dir: URL, with raw: ScribeResponse) throws {
-        let fm = FileManager.default
         let folderModified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         defer {
             if let folderModified {
-                try? fm.setAttributes([.modificationDate: folderModified], ofItemAtPath: dir.path)
+                try? FileManager.default.setAttributes([.modificationDate: folderModified], ofItemAtPath: dir.path)
             }
         }
+        try locked(dir) { try relabel(in: dir, with: raw) }
+    }
+
+    private func relabel(in dir: URL, with raw: ScribeResponse) throws {
+        let fm = FileManager.default
         let transcriptURL = dir.appendingPathComponent("transcript.json")
         let backupURL = dir.appendingPathComponent(Self.relabelBackupName)
         if !fm.fileExists(atPath: backupURL.path) {
@@ -570,13 +733,18 @@ public struct MeetingStore {
     /// Idempotent: a corrected value no longer matches the old combine's length.
     @discardableResult
     public func correctStoredAudioDurations(in dir: URL, lanes: MeetingAudioLanes) throws -> [URL] {
+        guard !storedAudioDurationsNeedingCorrection(in: dir, lanes: lanes).isEmpty else { return [] }
         let folderModified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        var rewritten: [URL] = []
         defer {
-            if !rewritten.isEmpty, let folderModified {
+            if let folderModified {
                 try? FileManager.default.setAttributes([.modificationDate: folderModified], ofItemAtPath: dir.path)
             }
         }
+        return try locked(dir) { try correctCosts(in: dir, lanes: lanes) }
+    }
+
+    private func correctCosts(in dir: URL, lanes: MeetingAudioLanes) throws -> [URL] {
+        var rewritten: [URL] = []
         for url in costFiles(in: dir) {
             if url.lastPathComponent == "meta.json" {
                 var metadata = try Self.makeDecoder().decode(MeetingMetadata.self, from: Data(contentsOf: url))
@@ -678,16 +846,21 @@ public struct MeetingStore {
 public struct TranscriptVariantInfo: Codable, Sendable {
     public var transcriptTier: String?
     public var model: String?
+    /// `AIProvider`'s raw value or `unknownProvider`; none in a file of 0.10.0 and older.
+    public var summaryProvider: String?
     public var languageCode: String?
     public var cost: CostBreakdown?
     /// `MeetingStatus.outdatedSummary` of this transcript and summary.
     public var outdatedSummary: Bool?
+    /// Beside a model whose AI nobody wrote down.
+    static let unknownProvider = "unknown"
     /// The last try at this version's summary failed (`MeetingStatus.failure`).
     public var summaryFailure: MeetingFailure?
 
     public init(
         transcriptTier: String?,
         model: String? = nil,
+        summaryProvider: String? = nil,
         languageCode: String? = nil,
         cost: CostBreakdown? = nil,
         outdatedSummary: Bool? = nil,
@@ -695,6 +868,7 @@ public struct TranscriptVariantInfo: Codable, Sendable {
     ) {
         self.transcriptTier = transcriptTier
         self.model = model
+        self.summaryProvider = summaryProvider
         self.languageCode = languageCode
         self.cost = cost
         self.outdatedSummary = outdatedSummary
@@ -705,6 +879,7 @@ public struct TranscriptVariantInfo: Codable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         transcriptTier = try values.decodeIfPresent(String.self, forKey: .transcriptTier)
         model = try values.decodeIfPresent(String.self, forKey: .model)
+        summaryProvider = try values.decodeIfPresent(String.self, forKey: .summaryProvider)
         languageCode = try values.decodeIfPresent(String.self, forKey: .languageCode)
         cost = try values.decodeIfPresent(CostBreakdown.self, forKey: .cost)
         outdatedSummary = try values.decodeIfPresent(Bool.self, forKey: .outdatedSummary)
@@ -734,6 +909,14 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
     case metadataMissing
     /// `transcript.before-relabel.json` holds other words than `transcript.json`.
     case staleRelabelBackup
+    /// The transcript in the folder can't be put away, so no other is written.
+    case transcriptNotPutAway(folder: String)
+    /// The same, for a file of it.
+    case transcriptFileUnreadable(String)
+    /// A file or a folder a save changes, by its path in the meeting's folder.
+    case locked(String)
+    /// The new transcript is written, but not in its place.
+    case transcriptUnsaved(file: String, reason: String)
 
     public var errorDescription: String? {
         switch self {
@@ -743,6 +926,14 @@ public enum MeetingStoreError: Error, LocalizedError, Equatable {
             return "The meeting has no metadata file to update."
         case .staleRelabelBackup:
             return "\(MeetingStore.relabelBackupName) belongs to an earlier transcript of this meeting. Move it away to re-label this one."
+        case .transcriptNotPutAway(let folder):
+            return "\"\(folder)\" is not a folder Kleoth can write to."
+        case .transcriptFileUnreadable(let file):
+            return "\"\(file)\" can't be read."
+        case .locked(let name):
+            return "\"\(name)\" is locked in Finder."
+        case .transcriptUnsaved(let file, let reason):
+            return "The new transcript is not lost: it is in \"\(file)\" in the meeting's folder. \(reason)"
         }
     }
 }

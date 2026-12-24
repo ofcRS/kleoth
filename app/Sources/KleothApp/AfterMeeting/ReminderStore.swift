@@ -129,27 +129,28 @@ final class ReminderStore: RemindersBackend, @unchecked Sendable {
         return try result.get()
     }
 
-    func remindersMade(inList listId: String, link: String) async -> [String: String] {
-        await withCheckedContinuation { continuation in
+    func remindersMade(link: String) async throws -> [MadeReminder] {
+        try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 guard Self.access == .granted else {
                     self.store = nil
-                    continuation.resume(returning: [:])
+                    continuation.resume(throwing: RemindersBackendError.noAccess)
                     return
                 }
                 let store = self.store ?? EKEventStore()
                 self.store = store
-                guard let calendar = store.calendar(withIdentifier: listId) else {
-                    continuation.resume(returning: [:])
-                    return
-                }
+                // Every list: the user may have moved one, or picked another list since.
                 // Completed ones too: a reminder the user ticked off is never made again.
-                store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { reminders in
-                    var found: [String: String] = [:]
-                    for reminder in reminders ?? [] {
+                store.fetchReminders(matching: store.predicateForReminders(in: nil)) { reminders in
+                    guard let reminders else {
+                        continuation.resume(throwing: RemindersBackendError.searchFailed)
+                        return
+                    }
+                    var found: [MadeReminder] = []
+                    for reminder in reminders {
                         let notesLink = (reminder.notes ?? "").split(separator: "\n").contains { $0 == link }
                         guard notesLink || reminder.url?.absoluteString == link, let title = reminder.title else { continue }
-                        found[title] = found[title] ?? reminder.calendarItemIdentifier
+                        found.append(MadeReminder(id: reminder.calendarItemIdentifier, title: title))
                     }
                     continuation.resume(returning: found)
                 }

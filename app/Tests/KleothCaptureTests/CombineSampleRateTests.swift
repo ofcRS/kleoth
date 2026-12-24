@@ -201,6 +201,31 @@ import Testing
         #expect(abs((systemOnset - micOnset) - 0.5) < 0.002)
     }
 
+    /// A click on 1:00 has to play what was said there, also in a file with the
+    /// old wrong rate that the launch repair made again.
+    @Test(arguments: [false, true])
+    func aMinuteInIsAMinuteIn(rebuilt: Bool) throws {
+        let dir = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mic = dir.appendingPathComponent("mic.m4a")
+        let system = dir.appendingPathComponent("system.m4a")
+        let combined = dir.appendingPathComponent("meeting.m4a")
+        try writeBurst(mic, sampleRate: 16_000, channels: 1, seconds: 62, at: 60)
+        try writeBurst(system, sampleRate: 48_000, channels: 2, seconds: 62, at: 60)
+        if rebuilt {
+            // The old combine: the other side's 48 kHz frames at the microphone's rate.
+            try writeBurst(combined, sampleRate: 16_000, channels: 2, seconds: 186, at: 180)
+            #expect(try MeetingAudioRepair.rebuildCombinedFile(in: dir) != nil)
+        } else {
+            try Recorder.combineChannels(micURL: mic, systemURL: system, outputURL: combined)
+        }
+
+        for index in 0...1 {
+            let heard = try channel(index, of: combined)
+            #expect(abs(onset(heard.samples, sampleRate: heard.sampleRate) - 60) < 0.005, "channel \(index)")
+        }
+    }
+
     /// A quiet lane with loud bursts gets a big gain: its ±0.97 ceiling holds
     /// at the OUTPUT rate. Clipped first and resampled after, it overshot.
     @Test func theCeilingHoldsAfterResampling() throws {

@@ -491,6 +491,64 @@ import Foundation
         #expect(withAlice?["note"]?.stringValue != nil)
     }
 
+    // MARK: Ticks (redesign §5.1)
+
+    private func tick(_ task: String, in dir: URL) throws {
+        try MeetingTaskStore().set(true, for: ActionItem(owner: "", task: task), at: Date(timeIntervalSince1970: 1_767_607_200), in: dir)
+    }
+
+    @Test func tasksSayWhetherTheyAreTicked() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let server = server(fixture), roadmap = fixture.root.appendingPathComponent("meeting-2026-06-01-100000")
+        try tick("Review the spec", in: roadmap)
+        func done() -> [[JSONValue?]] {
+            let (meeting, _, _) = call(server, "get_meeting", ["meeting": "2026-06-01"])
+            let (list, _, _) = call(server, "list_action_items", ["participant": "alice"])
+            return [meeting?["summary"]?["action_items"], list?["action_items"]].map { $0?.arrayValue?.map { $0["done"] } ?? [] }
+        }
+        #expect(done() == [[false, true], [false, true]])
+        // The other meeting's tasks are its own.
+        let (hiring, _, _) = call(server, "list_action_items", ["owner": "bob"])
+        #expect(hiring?["action_items"]?.arrayValue?.map { $0["done"] } == [false])
+
+        try Data("not json".utf8).write(to: roadmap.appendingPathComponent("tasks.json"))
+        #expect(done() == [[.null, .null], [.null, .null]])
+    }
+
+    /// The tick is looked up before the text is cut: a cut text has another key.
+    @Test func aTaskCutForSizeKeepsItsTick() throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.remove() }
+        let long = "Order the lamp glass " + String(repeating: "x", count: 2_000)
+        let dir = try fixture.meeting(
+            "meeting-2026-06-04-100000", startedAt: "2026-06-04T12:00:00Z",
+            summary: LibraryFixture.summary(
+                tldr: "Lamps.",
+                actionItems: [("Wren", "Call the harbour office", nil), ("Wren", long, nil)]
+                    + (0..<60).map { ("Tomas", "Task \($0) " + String(repeating: "y", count: 1_000), nil) }))
+        try tick(long, in: dir)
+        let server = server(fixture)
+        let (meeting, _, _) = call(server, "get_meeting", ["meeting": "2026-06-04"])
+        let (list, _, _) = call(server, "list_action_items", [:])
+        for items in [meeting?["summary"]?["action_items"]?.arrayValue, list?["action_items"]?.arrayValue] {
+            let task = try #require(items?.dropFirst().first)
+            #expect((task["task"]?.stringValue?.count ?? .max) <= 1_000)
+            #expect(items?.prefix(3).map { $0["done"] } == [false, true, false])
+        }
+    }
+
+    @Test func theToolsSayWhatDoneMeans() throws {
+        let fixture = try fixture()
+        defer { fixture.remove() }
+        let tools = try #require(request(server(fixture), "tools/list", ["_meta": Self.modernMeta])["result"]?["tools"]?.arrayValue)
+        for name in ["get_meeting", "list_action_items"] {
+            let text = try #require(tools.first { $0["name"]?.stringValue == name }?["description"]?.stringValue)
+            #expect(text.contains("ticked in Kleoth") && text.contains("null when the ticks can't be read"))
+            #expect(!text.contains("does not track"))
+        }
+    }
+
     @Test func badArgumentsAreToolErrorsTheModelCanFix() throws {
         let fixture = try fixture()
         defer { fixture.remove() }

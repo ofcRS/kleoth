@@ -1,9 +1,42 @@
 import SwiftUI
 import KleothCore
 
-/// The quiet question under a new cover (covers looks and rating design §4.1):
-/// five stars, then two optional comments once a star is chosen. Saved, it
-/// shrinks to the stars with Edit; Not now puts it away for this cover.
+/// The rating of a meeting's cover: a question for a new one, what was saved
+/// after Rate This Cover… for a rated one, else nothing.
+struct MeetingRating: View {
+    @EnvironmentObject private var covers: CoverController
+
+    private let meeting: RecentMeeting
+    private let isWide: Bool
+
+    init(meeting: RecentMeeting, isWide: Bool) {
+        self.meeting = meeting
+        self.isWide = isWide
+    }
+
+    var body: some View {
+        switch covers.ratingState(for: meeting.directory) {
+        case .none, .dismissed:
+            EmptyView()
+        case .ask(let record):
+            row(record, nil)
+        case .rated(let record, let rating):
+            if covers.isRatingReopened(in: meeting.directory) { row(record, rating) }
+        }
+    }
+
+    private func row(_ record: CoverRecord, _ rating: CoverRating?) -> some View {
+        CoverRatingRow(
+            directory: meeting.directory, record: record, rating: rating,
+            draft: covers.ratingDraft(for: record, in: meeting.directory), isWide: isWide
+        )
+        .id(record.createdAt)
+    }
+}
+
+/// The quiet question about a new cover (covers looks and rating design §4.1):
+/// five stars, then two optional comments once a star is chosen. Save and Not
+/// now put it away for this cover.
 ///
 /// Give it `.id(record.createdAt)`: a new cover is a new row with nothing
 /// typed in it. What is typed is mirrored to `CoverController` so it survives
@@ -12,7 +45,6 @@ struct CoverRatingRow: View {
     @EnvironmentObject private var covers: CoverController
     /// Names the AI that gets what is written here (`aiInUse`).
     @EnvironmentObject private var controller: RecordingController
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let directory: URL
     let record: CoverRecord
@@ -22,7 +54,6 @@ struct CoverRatingRow: View {
     let isWide: Bool
 
     @State private var draft: CoverRatingDraft
-    @State private var isEditing: Bool
     @State private var problem: String?
     /// A write is on its way: a second Save or Not now waits for it.
     @State private var isSaving = false
@@ -33,68 +64,45 @@ struct CoverRatingRow: View {
         self.rating = rating
         self.isWide = isWide
         _draft = State(initialValue: draft ?? CoverRatingDraft(record: record, rating: rating))
-        _isEditing = State(initialValue: rating != nil && draft != nil)
     }
-
-    private var isCompact: Bool { rating != nil && !isEditing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            if isCompact, let rating {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    CoverStars(stars: rating.stars ?? 0)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Your rating of this cover")
-                        .accessibilityValue(CoverStars.spoken(rating.stars ?? 0))
-                        .help([rating.liked, rating.disliked].compactMap { $0 }.joined(separator: "\n"))
-                    Button("Edit") { edit() }
+            HStack(spacing: KleothMetrics.spacingS) {
+                Text(rating == nil ? "Rate this cover" : "Your rating")
+                    .foregroundStyle(.secondary)
+                CoverStarsControl(stars: $draft.stars)
+                Spacer(minLength: 0)
+                if draft.stars == 0 {
+                    Button("Not now") { putAway() }
                         .buttonStyle(.link)
-                        .accessibilityLabel("Edit your rating")
+                        .help("Hide this for this cover. Rate This Cover… in the … menu brings it back.")
                 }
-            } else {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    Text(rating == nil ? "Rate this cover" : "Your rating")
+            }
+            if draft.stars > 0 {
+                comments
+                HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
+                    Text(SettingsText.coverRating(summaryAI: controller.aiInUse(.summary)))
+                        .font(KleothFont.small)
                         .foregroundStyle(.secondary)
-                    CoverStarsControl(stars: $draft.stars)
-                    Spacer(minLength: 0)
-                    if draft.stars == 0 {
-                        Button("Not now") { putAway() }
-                            .buttonStyle(.link)
-                            .help("Hide this for this cover. Rate This Cover… in the cover's menu brings it back.")
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: KleothMetrics.spacingM)
+                    Button(rating == nil ? "Not now" : "Cancel") { putAway() }
+                    Button("Save") { save() }
+                        .buttonStyle(.borderedProminent)
                 }
-                if draft.stars > 0 {
-                    comments
-                    HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
-                        Text(SettingsText.coverRating(summaryAI: controller.aiInUse(.summary)))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: KleothMetrics.spacingM)
-                        Button(rating == nil ? "Not now" : "Cancel") { putAway() }
-                        Button("Save") { save() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .controlSize(.small)
-                }
+                .controlSize(.small)
             }
             if let problem {
                 Text(problem)
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(KleothPalette.pendingText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onExitCommand { if !isCompact { putAway() } }
-        .onChange(of: draft) { _, new in covers.keep(isCompact ? nil : new, in: directory) }
-        // Saved by New Cover or Remove Cover, not by this row's Save.
-        .onChange(of: rating) { _, new in
-            guard let new else { return }
-            isEditing = false
-            draft = CoverRatingDraft(record: record, rating: new)
-        }
+        .onExitCommand { putAway() }
+        .onChange(of: draft) { _, new in covers.keep(new, in: directory) }
     }
 
     @ViewBuilder
@@ -111,7 +119,7 @@ struct CoverRatingRow: View {
     private func comment(_ question: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             Text(question)
-                .font(.caption)
+                .font(KleothFont.small)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField(question, text: text, prompt: Text("Optional"), axis: .vertical)
@@ -126,14 +134,6 @@ struct CoverRatingRow: View {
 
     // MARK: - Actions
 
-    private func edit() {
-        problem = nil
-        change {
-            draft = CoverRatingDraft(record: record, rating: rating)
-            isEditing = true
-        }
-    }
-
     private func save() {
         guard draft.stars > 0, !isSaving else { return }
         isSaving = true
@@ -142,24 +142,15 @@ struct CoverRatingRow: View {
             defer { isSaving = false }
             do {
                 try await covers.saveRating(draft, in: directory)
-                problem = nil
-                change { isEditing = false }
             } catch {
                 problem = "Couldn't save your rating — \(error.localizedDescription)"
             }
         }
     }
 
-    /// Not now for a cover nobody rated; Cancel for a rating being edited.
+    /// Not now for a cover nobody rated; Cancel for a rated one.
     private func putAway() {
-        guard rating == nil else {
-            problem = nil
-            change {
-                isEditing = false
-                draft = CoverRatingDraft(record: record, rating: rating)
-            }
-            return
-        }
+        guard rating == nil else { return covers.closeRating(in: directory) }
         guard !isSaving else { return }
         isSaving = true
         Task {
@@ -170,10 +161,6 @@ struct CoverRatingRow: View {
                 problem = "Couldn't save that — \(error.localizedDescription)"
             }
         }
-    }
-
-    private func change(_ body: () -> Void) {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2), body)
     }
 }
 
@@ -190,24 +177,6 @@ struct CoverRatingDraft: Equatable {
         stars = rating?.stars ?? 0
         liked = rating?.liked ?? ""
         disliked = rating?.disliked ?? ""
-    }
-}
-
-/// Five stars, drawn only.
-private struct CoverStars: View {
-    let stars: Int
-
-    var body: some View {
-        HStack(spacing: KleothMetrics.spacingXS) {
-            ForEach(1...5, id: \.self) { star in
-                Image(systemName: star <= stars ? "star.fill" : "star")
-                    .foregroundStyle(star <= stars ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.tertiary))
-            }
-        }
-    }
-
-    static func spoken(_ stars: Int) -> String {
-        stars == 0 ? "Not rated" : "\(stars) of 5 stars"
     }
 }
 
@@ -229,7 +198,7 @@ private struct CoverStarsControl: View {
                     .contentShape(Rectangle())
                     .onTapGesture { set(star) }
                     .onHover { hovered = $0 ? star : (hovered == star ? nil : hovered) }
-                    .help(CoverStars.spoken(star))
+                    .help(Self.spoken(star))
             }
         }
         .font(.title3)
@@ -244,7 +213,7 @@ private struct CoverStarsControl: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Rating")
-        .accessibilityValue(CoverStars.spoken(stars))
+        .accessibilityValue(Self.spoken(stars))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: set(min(5, stars + 1))
@@ -252,6 +221,10 @@ private struct CoverStarsControl: View {
             @unknown default: break
             }
         }
+    }
+
+    private static func spoken(_ stars: Int) -> String {
+        stars == 0 ? "Not rated" : "\(stars) of 5 stars"
     }
 
     @discardableResult

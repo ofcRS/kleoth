@@ -50,6 +50,11 @@ public struct MeetingPipeline {
         // audio stay together; otherwise derive a fresh, collision-free folder.
         let dir = meetingDir ?? MeetingStore.uniqueMeetingDirectory(in: store.baseDir)
 
+        // Before the engine runs, or is paid: every meeting transcription, the
+        // first one too, comes through here. The transcript there stays as it
+        // is until the new one is saved.
+        try store.checkTranscriptCanBeReplaced(in: dir)
+
         // 1. Transcribe with the configured engine (Scribe, or on-device local).
         onPhase?(.transcribing)
         let raw = try await transcriber.transcribe(fileURL: audioFile, options: options)

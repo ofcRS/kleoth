@@ -183,7 +183,8 @@ public struct AfterMeetingStore: Sendable {
         let decoder = Self.decoder
         for (key, value) in actions {
             guard let action = AfterMeetingAction(rawValue: key) else { continue }
-            if let data = try? JSONSerialization.data(withJSONObject: value),
+            // `data(withJSONObject:)` raises on anything but an object or a list.
+            if let value = value as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: value),
                let entry = try? decoder.decode(AfterMeetingEntry.self, from: data) {
                 record[action] = entry
             } else {
@@ -214,6 +215,41 @@ public struct AfterMeetingStore: Sendable {
         return entry
     }
 
+    /// Adds or replaces the reminder of `link.itemKey` in the `reminders`
+    /// entry's raw JSON, so everything else in the file stays as it is, also
+    /// what this version doesn't know. False, and nothing written: there is no
+    /// entry, or it (or its list) is not what Kleoth writes.
+    @discardableResult
+    public func addReminder(_ link: ReminderLink, in dir: URL) throws -> Bool {
+        let name = AfterMeetingAction.reminders.rawValue
+        func entry(_ object: [String: Any]?) -> [String: Any]? {
+            (object?["actions"] as? [String: Any])?[name] as? [String: Any]
+        }
+        guard entry(rawObject(in: dir)) != nil else { return false }    // no lock file either
+        let lock = AfterMeetingLock(dir.appendingPathComponent(Self.writeLockName), wait: true)
+        defer { lock?.release() }
+        guard var object = rawObject(in: dir), var actions = object["actions"] as? [String: Any],
+              var entry = entry(object) else { return false }
+        let stored = entry["reminders"] ?? NSNull()
+        guard stored is NSNull || stored is [Any] else { return false }
+
+        var links = stored as? [Any] ?? []
+        func isSame(_ value: Any) -> Bool { (value as? [String: Any])?["item_key"] as? String == link.itemKey }
+        var replaced = links.first(where: isSame) as? [String: Any] ?? ["item_key": link.itemKey]
+        replaced["reminder_id"] = link.reminderId
+        if let index = links.firstIndex(where: isSame) {
+            links[index] = replaced
+            links = links.enumerated().filter { $0.offset <= index || !isSame($0.element) }.map(\.element)
+        } else {
+            links.append(replaced)
+        }
+        entry["reminders"] = links
+        actions[name] = entry
+        object["actions"] = actions
+        try writeUnlocked(object, in: dir)
+        return true
+    }
+
     private func saveUnlocked(_ entry: AfterMeetingEntry, for action: AfterMeetingAction, in dir: URL) throws {
         var object = rawObject(in: dir) ?? [:]
         var actions = object["actions"] as? [String: Any] ?? [:]
@@ -221,6 +257,10 @@ public struct AfterMeetingStore: Sendable {
         actions[action.rawValue] = try JSONSerialization.jsonObject(with: data)
         object["actions"] = actions
         object["version"] = Self.formatVersion
+        try writeUnlocked(object, in: dir)
+    }
+
+    private func writeUnlocked(_ object: [String: Any], in dir: URL) throws {
         let out = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try out.write(to: url(in: dir), options: .atomic)
     }

@@ -310,4 +310,79 @@ import Foundation
         #expect(try store.loadSummary(in: dir)?.tldr == "Tldr.")
         #expect(store.availableVariantTiers(in: dir) == [TranscriptTier.local])
     }
+
+    // MARK: - A new transcript over one that is there
+
+    private func contents(_ dir: URL, _ name: String) -> Data? {
+        try? Data(contentsOf: dir.appendingPathComponent(name))
+    }
+
+    /// Whoever writes: a page that thought the meeting had no transcript, too.
+    @Test func anOnDeviceRunPutsTheCloudTranscriptAway() throws {
+        let baseDir = makeBaseDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let store = MeetingStore(baseDir: baseDir)
+        let dir = MeetingStore.uniqueMeetingDirectory(in: baseDir)
+        try saveVariant(store: store, dir: dir, text: "CloudWords", tier: TranscriptTier.sotaScribe, model: "m",
+                        cost: CostBreakdown(transcriptionUSD: 0.22, summaryUSD: 0.02, audioDurationSecs: 60),
+                        summary: MeetingSummary(tldr: "Cloud tldr."))
+        let context = Data(#"{"block":"x"}"#.utf8)
+        try context.write(to: dir.appendingPathComponent("context.json"))
+
+        try saveVariant(store: store, dir: dir, text: "LocalWords", tier: TranscriptTier.local)
+
+        #expect(try rootTranscriptText(store: store, dir: dir) == "LocalWords")
+        #expect(store.availableVariantTiers(in: dir) == [TranscriptTier.local, TranscriptTier.sotaScribe])
+        // The Cloud summary went with its transcript.
+        #expect(try store.loadSummary(in: dir) == nil)
+        #expect(contents(dir, "summary.md") == nil)
+        #expect(contents(dir, "context.json") == nil)
+        #expect(!MeetingStatusStore().load(in: dir).outdatedSummary)
+
+        try store.activateVariant(TranscriptTier.sotaScribe, in: dir)
+        #expect(try rootTranscriptText(store: store, dir: dir) == "CloudWords")
+        #expect(try store.loadSummary(in: dir)?.tldr == "Cloud tldr.")
+        #expect(contents(dir, "context.json") == context)
+        let meta = try store.loadMetadata(in: dir)
+        #expect(meta.transcriptTier == TranscriptTier.sotaScribe)
+        #expect(meta.model == "m")
+        #expect(meta.cost?.transcriptionUSD == 0.22)
+    }
+
+    /// The same engine again: one version is shown, the one before it stays on disk, and its summary is marked.
+    @Test func theSameEngineAgainKeepsTheTranscriptBefore() throws {
+        let baseDir = makeBaseDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let store = MeetingStore(baseDir: baseDir)
+        let dir = MeetingStore.uniqueMeetingDirectory(in: baseDir)
+        try saveVariant(store: store, dir: dir, text: "First", tier: TranscriptTier.local, summary: MeetingSummary(tldr: "First tldr."))
+        let first = contents(dir, "transcript.json")
+
+        try saveVariant(store: store, dir: dir, text: "Second", tier: TranscriptTier.local)
+
+        #expect(try rootTranscriptText(store: store, dir: dir) == "Second")
+        #expect(contents(dir, "variants/\(TranscriptTier.local)/transcript.json") == first)
+        #expect(contents(dir, "variants/\(TranscriptTier.local)/summary.json") != nil)
+        #expect(store.availableVariantTiers(in: dir) == [TranscriptTier.local])
+        #expect(try store.loadSummary(in: dir)?.tldr == "First tldr.")
+        #expect(MeetingStatusStore().load(in: dir).outdatedSummary)
+    }
+
+    /// Can't be put away: nothing is written over it.
+    @Test func aTranscriptThatCantBePutAwayStays() throws {
+        let baseDir = makeBaseDir()
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let store = MeetingStore(baseDir: baseDir)
+        let dir = MeetingStore.uniqueMeetingDirectory(in: baseDir)
+        try saveVariant(store: store, dir: dir, text: "CloudWords", tier: TranscriptTier.sotaScribe, summary: MeetingSummary(tldr: "Cloud tldr."))
+        // A file where the folder of versions would be.
+        try Data("x".utf8).write(to: dir.appendingPathComponent("variants"))
+
+        #expect(throws: (any Error).self) { try saveVariant(store: store, dir: dir, text: "LocalWords", tier: TranscriptTier.local) }
+
+        #expect(try rootTranscriptText(store: store, dir: dir) == "CloudWords")
+        #expect(try store.loadSummary(in: dir)?.tldr == "Cloud tldr.")
+        #expect(try store.loadMetadata(in: dir).transcriptTier == TranscriptTier.sotaScribe)
+        #expect(!MeetingStatusStore().load(in: dir).outdatedSummary)
+    }
 }

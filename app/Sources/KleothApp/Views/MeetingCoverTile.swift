@@ -78,7 +78,7 @@ struct MeetingCoverTile: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
         // One element to VoiceOver that says what it is, not an unnamed image
-        // or a lone progress indicator; label and value match the band's chip.
+        // or a lone progress indicator.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Meeting cover")
         .accessibilityValue(isBusy ? "Drawing cover" : "")

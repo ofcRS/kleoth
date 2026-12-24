@@ -275,7 +275,8 @@ public enum MeetingsMCP {
             title: "Get a meeting",
             description: """
             One meeting: title, time, length, participants, its calendar and call context, and its summary (TL;DR, \
-            overview, action items with owners and due dates, highlights per speaker). The transcript itself comes from \
+            overview, action items with owners and due dates, highlights per speaker). An action item's `done` is what \
+            the user ticked in Kleoth, null when the ticks can't be read. The transcript itself comes from \
             get_transcript. \(quotedContent)
             """,
             inputSchema: inputSchema
@@ -301,10 +302,13 @@ public enum MeetingsMCP {
             }
             guard let summary else { return .object(object) }
 
+            // Before anything is cut: a tick belongs to the whole text of its task.
+            let ticks = library.ticks(for: listing)
+            let done = summary.actionItems.map(ticks.isDone)
             // The whole summary if it fits; else less of it, step by step.
             for step in SummaryTrim.allCases {
                 var answer = object
-                answer["summary"] = step.summary(summary)
+                answer["summary"] = step.summary(summary, done: done)
                 if step != .whole {
                     answer["meta"] = nil
                     answer["note"] = .string(step.note(summary))
@@ -333,7 +337,8 @@ public enum MeetingsMCP {
             [.whole, .noHighlights] + [200, 100, 50, 25, 10, 0].map { .shortened(items: $0) }
         }
 
-        func summary(_ summary: MeetingSummary) -> JSONValue {
+        /// `done`: the ticks of `summary`'s own (uncut) tasks, by position.
+        func summary(_ summary: MeetingSummary, done: [Bool?]) -> JSONValue {
             var shown = summary
             switch self {
             case .whole:
@@ -353,7 +358,7 @@ public enum MeetingsMCP {
                     return item
                 }
             }
-            return LibraryJSON.summary(shown)
+            return LibraryJSON.summary(shown, done: done)
         }
 
         func note(_ summary: MeetingSummary) -> String {
@@ -491,7 +496,8 @@ public enum MeetingsMCP {
             description: """
             Action items from meeting summaries, newest meeting first: owner, task, due date if one was said, and the \
             meeting they came from. Narrow by date, by participant (meetings with that person) or by owner. Items are \
-            what a model heard agreed; Kleoth does not track whether they were done. \(quotedContent)
+            what a model heard agreed. `done` is what the user ticked in Kleoth, null when the ticks can't be read. \
+            \(quotedContent)
             """,
             inputSchema: inputSchema
         ) { arguments in

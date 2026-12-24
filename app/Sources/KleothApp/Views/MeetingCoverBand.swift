@@ -6,8 +6,8 @@ import KleothCore
 /// `## Design` 4), wording unchanged from the old header tile: a failure line
 /// and Try Again first; with a picture, its style · engine line, New Cover ▸,
 /// Remove Cover and Show in Finder; without one, "Skipped…" when the scene
-/// step said so, then Draw Cover ▸. One view, three doors: the band's
-/// right-click, its corner button, and the header chip.
+/// step said so, then Draw Cover ▸. One view, two doors: the band's
+/// right-click and the page's "…" (`MeetingCoverMenu`).
 ///
 /// Every entry that changes a cover is disabled while there is no engine: a
 /// demo launch shows its folder's pictures with Covers Off, and nothing can be
@@ -15,6 +15,8 @@ import KleothCore
 /// nothing. Show in Finder only reads, so it stays enabled.
 struct MeetingCoverMenuItems: View {
     @EnvironmentObject private var covers: CoverController
+    /// Names the AI that writes the scene (`aiInUse`).
+    @EnvironmentObject private var controller: RecordingController
 
     let meeting: RecentMeeting
     /// Whether the page has loaded a summary. The scene is written from the
@@ -22,6 +24,11 @@ struct MeetingCoverMenuItems: View {
     let hasSummary: Bool
     /// The meeting's `cover.json`, read once by the caller.
     let record: CoverRecord?
+    /// In "…": without what stands elsewhere there (the info button names look
+    /// and engine, the menu itself has Show in Finder).
+    var isShort = false
+    /// The rating row is further down the page.
+    var scrollToRating: (() -> Void)?
 
     var body: some View {
         let isBusy = covers.isBusy(meeting.directory)
@@ -37,11 +44,18 @@ struct MeetingCoverMenuItems: View {
             Divider()
         }
         if let picture = meeting.coverImageURL {
-            Text(pictureLine)
+            if !isShort { Text(pictureLine) }
             Menu("New Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!canDraw)
-            if case .dismissed = covers.ratingState(for: meeting.directory) {
-                Button("Rate This Cover…") { covers.reopenRating(in: meeting.directory) }
+            whoGetsWhat
+            switch covers.ratingState(for: meeting.directory) {
+            case .dismissed, .rated:
+                Button("Rate This Cover…") {
+                    covers.reopenRating(in: meeting.directory)
+                    scrollToRating?()
+                }
+            case .none, .ask:
+                EmptyView()
             }
             // Not while a cover job is queued or running: it would install
             // its picture over the `removed` record afterwards, undoing the
@@ -49,16 +63,26 @@ struct MeetingCoverMenuItems: View {
             // price of a paid call.
             Button("Remove Cover") { covers.remove(meeting) }
                 .disabled(isBusy || !canDraw)
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([picture]) }
+            if !isShort {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([picture]) }
+            }
         } else {
             if record?.state == .skipped {
                 Text("Skipped: the meeting looked personal")
             }
-            // The chip that opens this menu appears only with a summary, and the
-            // band (a picture) offers New Cover instead, so `hasSummary` is a
-            // guard here, not a state anyone sees: no tooltip for it.
+            // The scene is written from the summary.
             Menu("Draw Cover") { styleButtons(isBusy: isBusy) }
                 .disabled(!hasSummary || !canDraw)
+            whoGetsWhat
+        }
+    }
+
+    /// Under the command, grey, as in "…".
+    @ViewBuilder
+    private var whoGetsWhat: some View {
+        if let engine = covers.engine {
+            let lines = MeetingText.menuLines([SettingsText.covers(engine: engine, summaryAI: controller.aiInUse(.summary))])
+            ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element) }
         }
     }
 
@@ -87,12 +111,36 @@ struct MeetingCoverMenuItems: View {
     }
 }
 
+/// Cover ▸ in the page's "…". Nothing with Covers off.
+struct MeetingCoverMenu: View {
+    @EnvironmentObject private var covers: CoverController
+
+    private let meeting: RecentMeeting
+    private let hasSummary: Bool
+    private let scrollToRating: (() -> Void)?
+
+    init(meeting: RecentMeeting, hasSummary: Bool, scrollToRating: (() -> Void)?) {
+        self.meeting = meeting
+        self.hasSummary = hasSummary
+        self.scrollToRating = scrollToRating
+    }
+
+    var body: some View {
+        if covers.showsCovers {
+            Menu("Cover") {
+                MeetingCoverMenuItems(
+                    meeting: meeting, hasSummary: hasSummary, record: covers.record(for: meeting.directory),
+                    isShort: true, scrollToRating: scrollToRating)
+            }
+        }
+    }
+}
+
 /// The cover across the top of the meeting page (plan 2026-09-25 `## Design`
 /// 1, 3, 4): the picture cropped to a 2:1 band the width of the pane, sliding
 /// slower than the page (`CoverHeroGeometry`), a click for the full-size
-/// picture (the page's Quick Look panel), the cover menu on right-click and
-/// behind the corner button. Shown only with a picture; `MeetingCoverChip`
-/// covers every other state.
+/// picture (the page's Quick Look panel), the cover menu on right-click.
+/// Shown only with a picture.
 struct MeetingCoverBand: View {
     @EnvironmentObject private var covers: CoverController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -105,6 +153,8 @@ struct MeetingCoverBand: View {
     let hasSummary: Bool
     /// Set on click; `MeetingDetailView` shows it with `.quickLookPreview`.
     @Binding var previewURL: URL?
+    /// After Rate This Cover… in the right-click menu.
+    var scrollToRating: (() -> Void)?
 
     /// One decode per picture, whatever the pane's width: the source is at
     /// most a 1536 px JPEG (ImageIO never scales a thumbnail past its source),
@@ -120,7 +170,6 @@ struct MeetingCoverBand: View {
         // `.scrollView` measures. Under Reduce Motion `CoverHeroGeometry`
         // returns no offset and no stretch (its rule is the only gate).
         let still = reduceMotion
-        let isBusy = covers.isBusy(meeting.directory)
         let record = covers.record(for: meeting.directory)
         // Through the same cache the rows use — the key carries the mtime,
         // so New Cover is a new key.
@@ -166,114 +215,16 @@ struct MeetingCoverBand: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { previewURL = picture }
-            // The picture is one button to VoiceOver, with the click's action;
-            // the corner `…` button (the overlay below) stays its own element.
+            // The picture is one button to VoiceOver, with the click's action.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Meeting cover, show full size")
             .accessibilityValue(record?.legend ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { previewURL = picture }
-            .contextMenu { MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record) }
-            .overlay(alignment: .bottomTrailing) { cornerControls(isBusy: isBusy, record: record) }
+            .contextMenu {
+                MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record, scrollToRating: scrollToRating)
+            }
             // What the picture shows and what each thing stands for.
             .help(record?.legend ?? "")
-    }
-
-    /// Bottom-trailing: the "Drawing a new cover…" capsule while a New Cover
-    /// runs (the old picture stays until the new one is saved; no full wash
-    /// over a band this size), and the `…` button that opens the menu for
-    /// people who don't right-click.
-    @ViewBuilder
-    private func cornerControls(isBusy: Bool, record: CoverRecord?) -> some View {
-        HStack(spacing: KleothMetrics.spacingS) {
-            if isBusy {
-                HStack(spacing: KleothMetrics.spacingXS) {
-                    ProgressView().controlSize(.small)
-                    Text("Drawing a new cover…").font(.caption)
-                }
-                .padding(.horizontal, KleothMetrics.spacingS)
-                .padding(.vertical, KleothMetrics.spacingXS)
-                .background(.regularMaterial, in: Capsule())
-            }
-            Menu {
-                MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 28, height: 28)
-                    .background(.regularMaterial, in: Circle())
-            }
-            // Not `.borderlessButton`: an `NSPopUpButton` keeps only a label's
-            // text or image and dropped the old tile (probed on macOS 26);
-            // `.button` + `.plain` draws the SwiftUI label as it is.
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Cover options")
-            .accessibilityLabel("Cover options")
-        }
-        .padding(KleothMetrics.spacingM)
-    }
-}
-
-/// The header's cover control when the meeting has no picture (plan
-/// 2026-09-25 `## Design` 4, 6): a chip that opens the cover menu, worded by
-/// state — "Draw Cover", "No cover" (the scene step skipped it), "Cover
-/// failed" — or a spinner chip while one is drawn. Nothing without a summary:
-/// there is nothing to draw from, and the "No summary yet" pill beside it
-/// already says so (a deviation from §3.5's disabled item with a tooltip).
-/// Nothing either while Covers is Off (`engine` nil, a demo launch included):
-/// nothing can be drawn there (plan `## Design` 6).
-struct MeetingCoverChip: View {
-    @EnvironmentObject private var covers: CoverController
-
-    let meeting: RecentMeeting
-    let hasSummary: Bool
-
-    var body: some View {
-        let isBusy = covers.isBusy(meeting.directory)
-        let failure = isBusy ? nil : covers.failure(for: meeting.directory)
-        let record = covers.record(for: meeting.directory)
-        let skipped = record?.state == .skipped
-
-        if covers.engine == nil {
-            // Covers Off has nothing to draw with; the band still shows a
-            // picture that is already there (`showsCovers`).
-            EmptyView()
-        } else if isBusy {
-            HStack(spacing: KleothMetrics.spacingXS) {
-                ProgressView().controlSize(.mini)
-                Text("Drawing cover…")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, KleothMetrics.spacingS)
-            .padding(.vertical, KleothMetrics.spacingXS)
-            .background(Color.secondary.opacity(0.14), in: Capsule())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Meeting cover")
-            .accessibilityValue("Drawing cover")
-        } else if hasSummary {
-            Menu {
-                MeetingCoverMenuItems(meeting: meeting, hasSummary: hasSummary, record: record)
-            } label: {
-                if failure != nil {
-                    KleothPill("Cover failed", systemImage: "exclamationmark.triangle", tint: KleothPalette.pendingTint)
-                } else if skipped {
-                    KleothPill("No cover", systemImage: "paintpalette")
-                } else {
-                    KleothPill("Draw Cover", systemImage: "paintpalette")
-                }
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(failure ?? (skipped ? "Skipped: the meeting looked personal" : "Draw a cover for this meeting"))
-            // The state is spoken, not only the control's name.
-            .accessibilityLabel("Meeting cover")
-            .accessibilityValue(failure != nil ? "Cover failed" : (skipped ? "No cover" : "Draw Cover"))
-        }
     }
 }

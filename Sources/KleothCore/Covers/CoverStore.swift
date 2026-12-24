@@ -77,11 +77,17 @@ public struct CoverStore: Sendable {
         FileManager.default.fileExists(atPath: meetingDir.appendingPathComponent("summary.json").path)
     }
 
-    /// `summary.json` present, no picture, no record. Any `cover.json` counts,
-    /// even an undecodable one: a file is a decision (or a hand edit), and
-    /// nothing automatic overrides it. A picture the user dropped in is kept.
+    /// `summary.json` present, and ``acceptsAutomaticCover(in:)``.
     public func isEligibleForAutomaticCover(in meetingDir: URL) -> Bool {
-        hasSummary(in: meetingDir) && imageURL(in: meetingDir) == nil && !hasRecord(in: meetingDir)
+        hasSummary(in: meetingDir) && acceptsAutomaticCover(in: meetingDir)
+    }
+
+    /// No picture, no record: a summary written now would get a cover. Any
+    /// `cover.json` counts, even an undecodable one: a file is a decision (or a
+    /// hand edit), and nothing automatic overrides it. A picture the user
+    /// dropped in is kept.
+    public func acceptsAutomaticCover(in meetingDir: URL) -> Bool {
+        imageURL(in: meetingDir) == nil && !hasRecord(in: meetingDir)
     }
 
     // MARK: - Writing

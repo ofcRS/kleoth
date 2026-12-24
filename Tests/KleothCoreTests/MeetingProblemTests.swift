@@ -15,7 +15,7 @@ import Testing
             (.noSummaryAI(.timedOut, picked: true, asked: false), .keep(.summary, ProviderError.timedOut.localizedDescription, nil)),
             (.transcriptionFailed(reason, .onDevice), .keep(.transcription, "No credit left", .onDevice)),
             (.transcriptionFailed(reason, .cloud), .keep(.transcription, "No credit left", .cloud)),
-            (.transcriptNotPutAway(reason, .cloud), .keep(.transcription, "Not started: the saved transcript can't be moved. No credit left", .cloud)),
+            (.transcriptNotPutAway(reason, .cloud), .keep(.transcription, "Not started: a new transcript can't be saved. No credit left", .cloud)),
             (.stopFailed(reason), .keep(.audio, "No credit left", nil)),
             (.soundFinishedAfterTranscript, .keep(.audio, "Part of the sound was finished after the transcript. Transcribe it again to include it.", nil)),
             (.passing("Try again in a minute."), .thisLaunch("Try again in a minute.")),
@@ -24,6 +24,13 @@ import Testing
         #expect(MeetingProblem.noSummaryAI(.timedOut, picked: true, asked: true).outcome(busy: true)
             == .statusLine("Summary failed: \(ProviderError.timedOut.localizedDescription)"))
         #expect(MeetingProblem.passing("Try again in a minute.").outcome(busy: true) == .statusLine("Try again in a minute."))
+    }
+
+    @Test func aRunThatNeverStartedSaysSo() {
+        #expect(MeetingProblem.transcription(MeetingStoreError.transcriptNotPutAway(folder: "variants"), .cloud).outcome()
+            == .keep(.transcription, "Not started: a new transcript can't be saved. \"variants\" is not a folder Kleoth can write to.", .cloud))
+        #expect(MeetingProblem.transcription(CancellationError(), .onDevice).outcome()
+            == .keep(.transcription, "Stopped before it finished.", .onDevice))
     }
 
     @Test func whatFinishingTheSoundMeans() {

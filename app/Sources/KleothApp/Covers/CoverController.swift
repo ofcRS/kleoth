@@ -12,8 +12,8 @@ import os
 /// A cover is decoration, so this controller never touches the meeting's own
 /// state: it never marks a meeting as processing (rename, re-transcribe,
 /// Remove Transcription and delete stay available), writes no status line and
-/// posts no notification. A failure shows only on the meeting page's cover
-/// chip and at the top of the cover menu, from `failures`, which is memory only.
+/// posts no notification. A failure shows only in the line under the meeting
+/// page's facts and at the top of the cover menu, from `failures`, which is memory only.
 ///
 /// Two queues, one per kind of cost:
 /// - a local-server cover joins `RecordingController`'s pipeline queue,
@@ -41,7 +41,7 @@ final class CoverController: ObservableObject {
     /// holds are shown, so the films can show the page as it looks with them.
     var showsCovers: Bool { engine != nil || DemoMode.isOn }
     /// Standardized meeting paths with a cover job queued or running — the
-    /// spinner on the row tile, the page chip and the band. Not
+    /// spinner on the row tile and in the line under the page's facts. Not
     /// `processingPaths`: a cover never blocks the meeting.
     @Published private(set) var busyPaths: Set<String> = []
     /// Standardized meeting path → the §5 line ("Couldn't draw a cover — …").
@@ -70,7 +70,7 @@ final class CoverController: ObservableObject {
     /// What the rating row holds but hasn't saved, per standardized path. Not
     /// published: a keystroke redraws the row only, not History.
     private var ratingDrafts: [String: CoverRatingDraft] = [:]
-    /// Meetings whose rating question was asked back with Rate This Cover…
+    /// Meetings whose rating row was asked back with Rate This Cover…
     private var reopenedRatings: Set<String> = []
     /// What the rating row shows, per standardized path, read off the main
     /// actor once per cover (design §11; `CoverRatingCache`): the page asks on
@@ -214,6 +214,20 @@ final class CoverController: ObservableObject {
         failures[key(dir)]
     }
 
+    /// ✕ on the page's line about it.
+    func dismissFailure(in dir: URL) {
+        failures[key(dir)] = nil
+    }
+
+    /// The cover's lines in a demo picture, and the engine they need. Nothing
+    /// is drawn there: no job is queued.
+    func showInDemo(engine: CoverEngine?, drawing: [URL] = [], failures: [URL: String] = [:]) {
+        guard DemoMode.isOn else { return }
+        self.engine = engine
+        busyPaths = Set(drawing.map(key))
+        self.failures = Dictionary(uniqueKeysWithValues: failures.map { (key($0.key), $0.value) })
+    }
+
     /// A deleted meeting: drop its failure line and unsaved rating, and cancel a running job for
     /// it so a trashed meeting doesn't cost one more paid call. No generation
     /// bump: the job is still current, so `runJob` cleans up after it as
@@ -289,9 +303,22 @@ final class CoverController: ObservableObject {
         try await write(rating, in: dir, shows: .dismissed(record))
     }
 
-    /// Rate This Cover… after a Not now.
+    /// Rate This Cover… after a Not now, or for a rated cover: its row opens
+    /// with what was saved.
     func reopenRating(in dir: URL) {
         reopenedRatings.insert(key(dir))
+        revision &+= 1
+    }
+
+    /// Whether a rated cover's row was asked back.
+    func isRatingReopened(in dir: URL) -> Bool {
+        reopenedRatings.contains(key(dir))
+    }
+
+    /// Cancel in the row of a rated cover: nothing is written.
+    func closeRating(in dir: URL) {
+        ratingDrafts[key(dir)] = nil
+        reopenedRatings.remove(key(dir))
         revision &+= 1
     }
 
@@ -388,7 +415,7 @@ final class CoverController: ObservableObject {
     }
 
     /// Resolves the scene provider and the image engine, then draws. Every
-    /// failure becomes the meeting's cover line (the page chip and the menu)
+    /// failure becomes the meeting's cover line (on the page and in the menu)
     /// through `fail(_:in:error:)`; the copy is §5's, from
     /// `CoverDrawing.message(for:engine:)`, except the one line that names no
     /// engine because no scene could be written at all.
@@ -447,7 +474,7 @@ final class CoverController: ObservableObject {
         }
     }
 
-    /// Pins `line` on `dir`'s cover chip and menu and logs `error` — unless
+    /// Pins `line` on `dir`'s page and cover menu and logs `error` — unless
     /// the job was cancelled (Covers → Off: §5 shows nothing, and a stale line
     /// must not land on a job queued after it) or the meeting is gone (deleted
     /// mid-draw: "a deleted meeting shows nothing", and `forget` has already

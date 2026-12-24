@@ -21,7 +21,7 @@ import Vision
 @MainActor
 final class DemoDirector {
     enum Script: String {
-        /// A meeting: summary → tasks → per-speaker highlights → the next meeting.
+        /// A meeting: summary → tasks → what each person said → the next meeting.
         case meeting
         /// A screen recording playing, its words highlighting as they're said.
         case viewer
@@ -39,6 +39,10 @@ final class DemoDirector {
         /// Settings, the welcome steps and the notices, light then dark. Drawn
         /// like `rating`, from what `make-pages-data.ts` writes.
         case pages
+        /// The meeting page used: ticks, playing and following, keys, a new
+        /// title, reloading, quick switching, the names sheet. Checks, on the
+        /// real window, out of sight (`DemoPageChecks.swift`).
+        case page
         /// Every Settings page, whole, with everything off, on, lacking what it
         /// needs, and with a local server here or elsewhere; then the states of
         /// the window itself. Drawn like `rating` (`DemoSettingsPictures.swift`).
@@ -88,7 +92,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, settings or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings or smoke")
         }
         // The controllers History reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -120,15 +124,15 @@ final class DemoDirector {
     private let script: Script
     private let writer: DemoFilmWriter
     private var controllers: (RecordingController, DictationController, ScreenRecordingController)?
-    private var covers: CoverController?
+    private(set) var covers: CoverController?
     private var window: NSWindow?
     private var captureTimer: Timer?
     private var started = Date()
     private var caption = ""
     /// What went wrong: any entry makes the run exit 1.
-    private var failures: [String] = []
+    var failures: [String] = []
     /// Pictures handed to the writer by `still`.
-    private var pictures = 0
+    private(set) var pictures = 0
     /// Keeps App Nap from throttling the capture timer: this app has no
     /// visible front window and is never active.
     private var activity: NSObjectProtocol?
@@ -149,7 +153,7 @@ final class DemoDirector {
         // A detail pane of about 700 pt, so the band is about 350 pt: inside
         // the 200…400 rule, not at either end (`CoverHeroGeometryTests` pins those).
         case .cover: return CGSize(width: 1000, height: 680)
-        case .rating, .pages, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
         case .smoke: return CGSize(width: 1000, height: 680)
         }
     }
@@ -162,14 +166,15 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .settings ? 600 : script == .pages ? 300 : 150))
+            try? await Task.sleep(for: .seconds(script == .settings || script == .pages ? 600 : script == .page ? 300 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.rating, .pages, .settings].contains(script) {
+            if [.rating, .pages, .page, .settings].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
+                case .page: await pageScript(recording, dictation, screen)
                 case .settings: await settingsScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
@@ -192,7 +197,7 @@ final class DemoDirector {
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
             case .cover: await coverScript(recording)
-            case .rating, .pages, .settings: break   // above, without a window
+            case .rating, .pages, .page, .settings: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -229,7 +234,8 @@ final class DemoDirector {
             .environmentObject(covers ?? CoverController())   // set in `start()`; History's views crash without one
             // Never started in demo mode: no record is read, nothing runs, no mark shows.
             .environmentObject(AfterMeetingController.sharedInstance())
-            .frame(width: windowSize.width, height: windowSize.height)
+            // Below the toolbar's 52 pt: with the window's height the page's end, where the player is, is cut off.
+            .frame(width: windowSize.width, height: windowSize.height - 52)
         return present(root, size: windowSize, title: "Meeting History")
     }
 
@@ -292,7 +298,7 @@ final class DemoDirector {
         guard recording.recentMeetings.count >= 2 else { return failures.append("need at least two meetings") }
         recording.selectedMeetingID = recording.recentMeetings[0].id
         await hold(1.0)
-        await measureSections(["Tasks", "Per-Speaker Highlights"])
+        await measureSections(["Tasks", "What each person said"])
         roll()
         caption = "A call, transcribed on your Mac and summarized"
         await hold(3.4)
@@ -300,7 +306,7 @@ final class DemoDirector {
         await scroll(toSection: "Tasks", over: 1.0)
         await hold(2.4)
         caption = "Who said what, person by person"
-        await scroll(toSection: "Per-Speaker Highlights", over: 1.0)
+        await scroll(toSection: "What each person said", over: 1.0)
         await hold(2.6)
         caption = "Every meeting is Markdown and JSON in ~/Kleoth"
         recording.selectedMeetingID = recording.recentMeetings[1].id
@@ -347,8 +353,8 @@ final class DemoDirector {
             window?.appearance = NSAppearance(named: appearance)
             await hold(0.8)
             for offset in [CGFloat(0), 140, 320] {
-                guard let window, let scrollView = detailScrollView(in: window), let document = scrollView.documentView else {
-                    return failures.append("no detail scroll view")
+                guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
+                    return failures.append("no scroll view of a meeting's page")
                 }
                 let clamped = min(offset, maxScrollOffset(of: scrollView, document: document))
                 setOffsetFromTop(clamped, clip: scrollView.contentView, document: document, in: scrollView)
@@ -370,7 +376,8 @@ final class DemoDirector {
     }
 
     /// `rating`: what `CoverRatingRow` looks like in every state, which a demo
-    /// launch never shows by itself, and what Settings says about covers.
+    /// launch never shows by itself, the page with it (a rated cover has no row
+    /// until Rate This Cover…), and what Settings says about covers.
     private func ratingScript(_ recording: RecordingController) async {
         guard let covers, let meeting = recording.recentMeetings.first(where: { $0.coverImageURL != nil }) else {
             return failures.append("no meeting with a cover in the demo folder")
@@ -387,8 +394,10 @@ final class DemoDirector {
         starsOnly.stars = 4
 
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
-            func still<Content: View>(_ content: Content, _ size: CGSize, _ caption: String) async {
-                await self.still(content.environmentObject(recording).environmentObject(covers), size, "\(name) · \(caption)", appearance)
+            func still<Content: View>(_ content: Content, _ size: CGSize, _ caption: String, isMeetingPage: Bool = false) async {
+                func inApp(_ content: Content) -> some View { content.environmentObject(recording).environmentObject(covers) }
+                await self.still(inApp(content), size, "\(name) · \(caption)", appearance, keyWindow: isMeetingPage,
+                                 isMeetingPage: isMeetingPage, grows: isMeetingPage ? { _ in inApp(content) } : nil)
             }
             func row(_ rating: CoverRating?, _ draft: CoverRatingDraft?, isWide: Bool = true) -> some View {
                 CoverRatingRow(directory: meeting.directory, record: record, rating: rating, draft: draft, isWide: isWide)
@@ -397,15 +406,17 @@ final class DemoDirector {
             await still(row(nil, nil), CGSize(width: 700, height: 60), "asks")
             await still(row(nil, starsOnly), CGSize(width: 700, height: 170), "a star chosen")
             await still(row(nil, chosen, isWide: false), CGSize(width: 440, height: 270), "filled in, narrow")
-            await still(row(rating, nil), CGSize(width: 700, height: 60), "saved")
-            await still(row(rating, chosen), CGSize(width: 700, height: 170), "being edited")
-            for (state, draft, caption) in [
-                (CoverRatingState.ask(record), CoverRatingDraft?.none, "the page asks"),
-                (.ask(record), starsOnly, "the page, a star chosen"),
-                (.rated(record, rating), nil, "the page, rated"),
+            await still(row(rating, chosen), CGSize(width: 700, height: 170), "rated, open again")
+            for (state, draft, isReopened, caption) in [
+                (CoverRatingState.ask(record), CoverRatingDraft?.none, false, "the page asks"),
+                (.ask(record), starsOnly, false, "the page, a star chosen"),
+                (.rated(record, rating), nil, false, "the page, rated: no row"),
+                (.rated(record, rating), nil, true, "the page, Rate This Cover…"),
             ] {
                 covers.demoRating = (state, draft)
-                await still(MeetingDetailView(meeting: meeting), windowSize, caption)
+                if isReopened { covers.reopenRating(in: meeting.directory) }
+                await still(MeetingDetailView(meeting: meeting), windowSize, caption, isMeetingPage: true)
+                covers.closeRating(in: meeting.directory)
             }
             covers.demoRating = nil
             for engine in [CoverEngine.offValue] + CoverEngine.allCases.map(\.rawValue) {
@@ -424,10 +435,13 @@ final class DemoDirector {
     /// ordered in: it only gives the view a window's appearance and scale.
     /// `wait` is how long the view needs until it looks the way it stays. With
     /// `grows` a page taller than `size` is drawn at its whole height. A
-    /// `keyWindow` draws as the window in use, and still never is.
+    /// `keyWindow` draws as the window in use, and still never is. `content` as
+    /// a meeting's page is also waited for until its transcript is drawn, and
+    /// `change` is called before the picture is taken.
     func still<Content: View>(
         _ content: Content, _ size: CGSize, _ caption: String, _ appearance: NSAppearance.Name,
-        wait: Double = 0.7, keyWindow: Bool = false, grows: ((CGFloat) -> Content)? = nil
+        wait: Double = 0.7, keyWindow: Bool = false, isMeetingPage: Bool = false, change: (() -> Void)? = nil,
+        grows: ((CGFloat) -> Content)? = nil
     ) async {
         var size = size
         let window = (keyWindow ? DemoWindow.self : NSWindow.self).init(
@@ -447,20 +461,45 @@ final class DemoDirector {
             host.layoutSubtreeIfNeeded()
             return host
         }
+        func settle() async {
+            await hold(wait)
+            if isMeetingPage { await wholeTranscript(caption) }
+        }
         var host = show(content)
-        await hold(wait)
-        if let grows, let scroll = detailScrollView(in: window), let document = scroll.documentView {
-            let missing = maxScrollOffset(of: scroll, document: document)
+        await settle()
+        if let grows {
+            guard let scroll = isMeetingPage ? Self.meetingScrollView(in: window) : detailScrollView(in: window),
+                  let document = scroll.documentView else {
+                return failures.append("\(caption): no scroll view of the page")
+            }
+            let missing = min(maxScrollOffset(of: scroll, document: document), 4_000 - size.height)
             if missing > 0 {
                 size.height += missing.rounded(.up)
                 host = show(grows(size.height))
-                await hold(wait)
+                await settle()
             }
+        }
+        if let change {
+            change()
+            await hold(wait)
         }
         pictures += 1
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return failures.append("\(caption): not drawn") }
         host.cacheDisplay(in: host.bounds, to: rep)
         add(rep, size, caption)
+    }
+
+    /// Waits until the meeting's page last opened has read and drawn all.
+    func wholeTranscript(_ caption: String) async {
+        for _ in 0..<800 where MeetingPageModel.demoShown?.isWhole != true { await hold(0.05) }
+        if MeetingPageModel.demoShown?.isWhole != true { failures.append("\(caption): the transcript is not drawn to its end") }
+    }
+
+    /// The window as the window server has it.
+    func add(_ page: DemoPage, _ caption: String) {
+        pictures += 1
+        guard let image = page.capture(), image.width > 1 else { return failures.append("\(caption): no capture of the window") }
+        add(NSBitmapImageRep(cgImage: image), page.window.frame.size, caption)
     }
 
     /// Hands one picture to the writer. One flat colour is a view that drew nothing.
@@ -480,22 +519,30 @@ final class DemoDirector {
         return true
     }
 
+    /// `make-pages-data.ts`'s meetings: by their day in January 2026, and by
+    /// their day plus 100 in December 2025.
+    func meetingsByDay(_ recording: RecordingController, _ days: [Int]) -> [Int: RecentMeeting]? {
+        var meetings: [Int: RecentMeeting] = [:]
+        for meeting in recording.recentMeetings {
+            meetings[(meeting.date.hasPrefix("2025") ? 100 : 0) + (Int(meeting.date.suffix(2)) ?? 0)] = meeting
+        }
+        let missing = days.filter { meetings[$0] == nil }
+        guard missing.isEmpty else {
+            failures.append("no meetings \(missing) in the demo folder (make-pages-data.ts)")
+            return nil
+        }
+        return meetings
+    }
+
     /// `pages`: every state of a meeting on its page and in the lists, and the
     /// screens and notices nobody sees by opening the app once.
     private func pagesScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
         guard let covers else { return failures.append("no covers") }
-        var meetings: [Int: RecentMeeting] = [:]
-        for meeting in recording.recentMeetings { meetings[Int(meeting.date.suffix(2)) ?? 0] = meeting }
-        let names = [
-            3: "summary out of date", 4: "not sent yet",
-            5: "cover, all there", 6: "no cover, all there", 7: "short", 8: "not transcribed", 9: "transcription failed",
-            10: "summary failed", 11: "Cloud run failed", 12: "no microphone", 13: "no summary", 14: "long",
-        ]
-        for day in names.keys.sorted() where meetings[day] == nil {
-            failures.append("no meeting of 2026-01-\(day) in the demo folder (make-pages-data.ts)")
-        }
+        guard let meetings = meetingsByDay(recording, [Int](3...14) + [Int](101...114)) else { return }
+        // The invented meetings' owner.
+        recording.userName = "Wren"
+        let listed = recording.recentMeetings.filter { $0.date.hasPrefix("2026") }
         let dictations = dictation.logStore.loadAll()
-        guard failures.isEmpty else { return }
         guard let failed = dictations.first(where: \.isPending) else { return failures.append("no failed dictation in the demo folder") }
         func path(_ day: Int) -> String { meetings[day]!.directory.standardizedFileURL.path }
         func status(_ result: Result<ProviderFactory.Selection, ProviderError>) -> ProviderStatus {
@@ -525,47 +572,19 @@ final class DemoDirector {
                 await still(inApp(content), CGSize(width: width, height: height), "\(look) · \(caption)", appearance,
                             wait: wait, grows: grows.map { build in { inApp(build($0)) } })
             }
-            func page(_ day: Int, _ caption: String, height: CGFloat = 900) async {
-                await draw(MeetingDetailView(meeting: meetings[day]!), 660, height, "page, \(caption)")
-            }
-
-            // The meeting page.
-            recording.showInDemo(providerStatus: codex)
-            for (day, name) in names.sorted(by: { $0.key < $1.key }) { await page(day, name) }
-            await page(6, "whole", height: 1500)
-            await page(14, "long, further down", height: 2400)
-            for (work, name) in [(MeetingWork.waiting, "waiting"), (.saving, "saving"), (.transcribing, "transcribing")] {
-                recording.showInDemo(work: [path(8): work], providerStatus: codex)
-                await page(8, name)
-            }
-            recording.showInDemo(work: [path(8): .transcribing], uploaded: 0.42, providerStatus: codex)
-            await page(8, "uploading")
-            recording.showInDemo(work: [path(6): .transcribing], uploaded: 0.42, providerStatus: codex)
-            await page(6, "uploading again")
-            recording.showInDemo(work: [path(13): .summarizing], providerStatus: codex)
-            await page(13, "writing the summary")
-            recording.showInDemo(work: [path(6): .transcribing], providerStatus: codex)
-            await page(6, "transcribing again")
-            recording.showInDemo(messages: [path(8): "This meeting's audio was written less than a minute ago, or it is still being recorded. Try again in a minute."], providerStatus: codex)
-            await page(8, "a passing message")
-            recording.showInDemo(providerStatus: noAI)
-            await page(13, "no summary, no AI")
-            await page(10, "summary failed, no AI")
-            recording.showInDemo(providerStatus: signedOut)
-            await page(10, "summary failed, Try Again off")
-            await page(3, "summary out of date, Try Again off")
+            await meetingPictures(meetings, look, appearance, codex: codex, noAI: noAI, signedOut: signedOut)
 
             // The lists.
             for (work, name) in [([:], "at rest"), (busy, "one waiting, one transcribing")] {
                 recording.showInDemo(work: work, providerStatus: codex)
                 await draw(VStack(spacing: KleothMetrics.spacingXS) {
-                    ForEach(recording.recentMeetings) { meeting in
+                    ForEach(listed) { meeting in
                         SidebarRowForPicture(meeting: meeting, condition: recording.condition(of: meeting))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.padding(KleothMetrics.spacingS), 300, 860, "rows, \(name)")
                 await draw(VStack(spacing: 0) {
-                    ForEach(recording.recentMeetings) { RecentMeetingRow(meeting: $0, condition: recording.condition(of: $0)) }
+                    ForEach(listed) { RecentMeetingRow(meeting: $0, condition: recording.condition(of: $0)) }
                 }.kleothCard(padding: KleothMetrics.spacingXS).padding(), 340, 800, "popover rows, \(name)")
             }
             // As in the focused list: the spinner and the texts are white there.
@@ -663,9 +682,7 @@ final class DemoDirector {
         var failures: [String] = []
         var seen: [Int: String] = [:]
         func shot(_ name: String) -> CGImage? {
-            guard let window, let image = CGWindowListCreateImage(
-                .null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]
-            ), image.width > 1 else {
+            guard let window, let image = Self.picture(of: window) else {
                 failures.append("\(name): no capture of the window")
                 return nil
             }
@@ -688,7 +705,8 @@ final class DemoDirector {
         recording.selectedMeetingID = meeting.id
         await hold(1.5)
         let meetingShot = "History · a meeting"
-        expect(Self.smokeFixturePhrase, in: shot(meetingShot), on: meetingShot)
+        let page = shot(meetingShot)
+        for text in [Self.smokeFixturePhrase, "Tasks"] { expect(text, in: page, on: meetingShot) }
         dictation.requestDictationHistory()
         await hold(1.0)
         _ = shot("History · Dictations")
@@ -762,18 +780,27 @@ final class DemoDirector {
     }
 
     private func capture() {
-        guard let window else { return }
-        // Obsoleted in the macOS 15 SDK's Swift overlay when the deployment
-        // target is 15+; at the app's 14.4 floor it builds. ScreenCaptureKit's
-        // `SCScreenshotManager` is the replacement if the floor moves.
-        // What the window server has for THIS window, obscured or not.
-        guard let image = CGWindowListCreateImage(
-            .null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]
-        ), image.width > 1 else { return }
+        guard let window, let image = Self.picture(of: window) else { return }
         writer.add(image, pointSize: window.frame.size, caption: caption, time: Date().timeIntervalSince(started))
     }
 
-    private func hold(_ seconds: Double) async {
+    /// What the window server has for this window now, obscured or not. Copied: the image it gives reads its pixels when
+    /// they are first used, and the writer comes to them later, when the page may have scrolled on.
+    static func picture(of window: NSWindow) -> CGImage? {
+        // Obsoleted in the macOS 15 SDK's Swift overlay when the deployment
+        // target is 15+; at the app's 14.4 floor it builds. ScreenCaptureKit's
+        // `SCScreenshotManager` is the replacement if the floor moves.
+        guard let image = CGWindowListCreateImage(
+            .null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]
+        ), image.width > 1, let space = image.colorSpace,
+              let copy = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)
+        else { return nil }
+        copy.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return copy.makeImage()
+    }
+
+    func hold(_ seconds: Double) async {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
@@ -795,8 +822,8 @@ final class DemoDirector {
     /// while no assistive app is attached, and nothing in the view hierarchy
     /// knows where a section starts; the pixels do.
     private func measureSections(_ titles: [String]) async {
-        guard let window, let scrollView = detailScrollView(in: window), let document = scrollView.documentView else {
-            return failures.append("no detail scroll view")
+        guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
+            return failures.append("no scroll view of a meeting's page")
         }
         let clip = scrollView.contentView
         let visible = visibleHeight(of: scrollView)
@@ -806,9 +833,7 @@ final class DemoDirector {
         while true {
             setOffsetFromTop(offset, clip: clip, document: document, in: scrollView)
             try? await Task.sleep(for: .milliseconds(300))
-            if let image = CGWindowListCreateImage(
-                .null, .optionIncludingWindow, CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]
-            ) {
+            if let image = Self.picture(of: window) {
                 let visibleRect = clip.convert(clip.bounds, to: nil)
                 // The page's own top edge, below the part of the clip that
                 // runs under the toolbar: text above it is the toolbar's.
@@ -833,14 +858,13 @@ final class DemoDirector {
         for title in titles where sectionOffsets[title] == nil { failures.append("did not find the \(title) header") }
     }
 
-    /// A line that is the title, or the title after its symbol (read as a
-    /// character or two): "tasks" can be a word in the summary.
+    /// A line that is the title, or the title and the count beside it: "tasks" can be a word in the summary.
     private nonisolated static func isHeader(_ line: String, titled title: String) -> Bool {
-        let line = line.trimmingCharacters(in: .whitespaces).lowercased(), title = title.lowercased()
-        return line == title || line.hasSuffix(" " + title) && line.count <= title.count + 3
+        let line = line.trimmingCharacters(in: .whitespaces)
+        return line == title || line.hasPrefix(title + " ") && (line.hasSuffix(" open") || line.hasSuffix("All done"))
     }
 
-    private nonisolated static func recognizeLines(in image: CGImage) -> [(String, CGRect)] {
+    nonisolated static func recognizeLines(in image: CGImage) -> [(String, CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
@@ -853,8 +877,8 @@ final class DemoDirector {
     /// Eases the meeting's scroll view until the section titled `title` sits
     /// just below the top; without a measured header, a fixed step.
     private func scroll(toSection title: String, over seconds: Double) async {
-        guard let window, let scrollView = detailScrollView(in: window), let document = scrollView.documentView else {
-            return failures.append("no detail scroll view")
+        guard let window, let scrollView = Self.meetingScrollView(in: window), let document = scrollView.documentView else {
+            return failures.append("no scroll view of a meeting's page")
         }
         let clip = scrollView.contentView
         let visible = visibleHeight(of: scrollView)
@@ -908,6 +932,17 @@ final class DemoDirector {
     /// beside the sidebar. On macOS 26 the page also runs under the sidebar, so
     /// its left edge says nothing.
     private func detailScrollView(in window: NSWindow) -> NSScrollView? {
+        Self.scrollViews(in: window)
+            .filter { $0.convert($0.bounds, to: nil).maxX > window.frame.width / 2 }
+            .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+    }
+
+    /// The meeting page's, by its name: never the list's or a text's.
+    static func meetingScrollView(in window: NSWindow) -> NSScrollView? {
+        scrollViews(in: window).first { $0.identifier?.rawValue == MeetingPageScroll.name }
+    }
+
+    private static func scrollViews(in window: NSWindow) -> [NSScrollView] {
         var found: [NSScrollView] = []
         func walk(_ view: NSView) {
             if let scroll = view as? NSScrollView { found.append(scroll) }
@@ -915,8 +950,6 @@ final class DemoDirector {
         }
         if let content = window.contentView { walk(content) }
         return found
-            .filter { $0.convert($0.bounds, to: nil).maxX > window.frame.width / 2 }
-            .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
     }
 }
 

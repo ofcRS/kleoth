@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The meeting page's "After this meeting" (design 2026-12-06 §9): one row
 /// per action that is on or ever ran here — its state, its last error,
-/// Run / Run again, and Dismiss on a failure (it leaves History's mark). Folded to one line when everything is done; open when
-/// anything failed, waits or runs. Hidden when no action is on and none ever
+/// Run / Run again, and Dismiss on a failure (it leaves History's mark). Folded unless something failed and wasn't
+/// dismissed. Hidden when no action is on and none ever
 /// ran here. Reads the controller's copy of `actions.json`: no file is read in
 /// a view.
 struct AfterMeetingActionsView: View {
@@ -34,43 +34,29 @@ struct AfterMeetingActionsView: View {
         record.shown(action)
     }
 
-    /// Open by default when something needs a look: a failure, a wait, a run.
-    private var needsAttention: Bool {
-        actions.contains { action in
-            after.isRunning(action, at: directory)
-                || (record[action] != nil && entry(action).map { $0.state != .done && $0.dismissedAt == nil } ?? false)
-        }
-    }
-
     var body: some View {
         if !actions.isEmpty {
-            DisclosureGroup(isExpanded: Binding(
-                get: { expanded ?? needsAttention },
-                set: { expanded = $0 }
-            )) {
-                VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                    ForEach(actions) { action in
-                        row(action)
-                        if action == .prompt, entry(.prompt) != nil, let answer = after.promptAnswer(at: directory) {
-                            promptAnswer(answer)
+            let isOpen = expanded ?? !record.failedActions.isEmpty
+            MeetingSection("After this meeting", detail: summaryLine) {
+                Button(isOpen ? "Hide" : "Show") { expanded = !isOpen }
+                    .buttonStyle(.link)
+                    .font(KleothFont.small)
+                    .accessibilityLabel(isOpen ? "Hide automations" : "Show automations")
+            } content: {
+                if isOpen {
+                    VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
+                        ForEach(actions) { action in
+                            row(action)
+                            if action == .prompt, entry(.prompt) != nil, let answer = after.promptAnswer(at: directory) {
+                                promptAnswer(answer)
+                            }
                         }
                     }
-                }
-                .padding(.top, KleothMetrics.spacingS)
-                .onAppear {
-                    if record[.prompt] != nil { after.loadPromptAnswer(at: directory) }
-                }
-            } label: {
-                HStack(spacing: KleothMetrics.spacingS) {
-                    Text("After this meeting")
-                        .font(.callout.weight(.semibold))
-                    Text(summaryLine)
-                        .font(.callout)
-                        .foregroundStyle(record.failedActions.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(KleothPalette.failureText))
-                        .lineLimit(1)
+                    .onAppear {
+                        if record[.prompt] != nil { after.loadPromptAnswer(at: directory) }
+                    }
                 }
             }
-            .kleothCard(padding: KleothMetrics.spacingM)
         }
     }
 
@@ -94,9 +80,9 @@ struct AfterMeetingActionsView: View {
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(action.title)
-                    .font(.callout.weight(.medium))
+                    .fontWeight(.medium)
                 Text(status(entry: entry, running: running, enabled: enabled))
-                    .font(.caption)
+                    .font(KleothFont.small)
                     .foregroundStyle(entry?.state == .failed ? AnyShapeStyle(KleothPalette.failureText) : AnyShapeStyle(.secondary))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +135,6 @@ struct AfterMeetingActionsView: View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
             ScrollView {
                 Text(answer)
-                    .font(.callout)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

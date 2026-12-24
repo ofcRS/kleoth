@@ -113,3 +113,32 @@ public enum AfterMeetingPlan {
         )
     }
 }
+
+/// One thing a new summary starts by itself.
+public enum AfterSummaryStep: Sendable, Equatable {
+    case cover(CoverEngine), action(AfterMeetingAction)
+
+    /// "Cover by Codex"; an action's as in After this meeting.
+    public var title: String {
+        switch self {
+        case .cover(.localServer): return "Cover by your local server"
+        case .cover(let engine): return "Cover by \(engine.displayName)"
+        case .action(let action): return action.title
+        }
+    }
+}
+
+extension AfterMeetingPlan {
+    /// What a summary written now would start, for the page to say before the
+    /// click: the cover, then in run order the actions of `enabled` (the ready
+    /// ones) that never ran here and those still waiting, now or for a later
+    /// try: they send the new summary. A round out of attempts is failed
+    /// without running. `cover`: the engine, if a cover would be drawn by itself.
+    public static func afterSummary(enabled: [AfterMeetingAction], record: AfterMeetingRecord, cover: CoverEngine?) -> [AfterSummaryStep] {
+        let new = automatic(enabled: enabled, record: record)
+        let waiting = due(record: record, enabled: enabled, now: .distantPast).map(\.action)
+            .filter { record[$0].map { !AfterMeetingRetry.isExhausted($0) } ?? false }
+        return (cover.map { [.cover($0)] } ?? [])
+            + AfterMeetingAction.runOrder.filter { new.contains($0) || waiting.contains($0) }.map { .action($0) }
+    }
+}

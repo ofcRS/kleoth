@@ -132,7 +132,6 @@ import Testing
         var rows: [(String, Set<String>)] = [
             (SettingsText.backgroundTranscription, ["ElevenLabs"]),
             (SettingsText.welcome, ["your AI"]),
-            (SettingsText.tryAgainCloud, ["ElevenLabs"]),
             (SettingsText.dictationTurnOn, ["ElevenLabs"]),
             (SettingsText.aiApps, ["their own AI"]),
             (SettingsText.agent, ["T3 Code agent"]),
@@ -248,6 +247,12 @@ import Testing
         #expect(text.hasSuffix("Only the scene has participants' names taken out."), "\(text)")
     }
 
+    /// All that `CoverSceneWriter.userContent` holds: "other covers" are the nearby meetings' and this one's earlier ones.
+    @Test func aCoverSaysAllTheSceneIsWrittenFrom() {
+        #expect(SettingsText.covers(engine: .openRouter, summaryAI: .named(.codex))
+            == "Codex gets the title, summary, tasks, other covers and your comments. OpenRouter gets the scene, with product, project and company names. Only participants' names are taken out.")
+    }
+
     /// A line follows its switch: it says what goes now, no more and no less.
     @Test func aLineFollowsItsSwitch() {
         // All of `LiveCheckPrompt.meetingBlock`, and the context file when there is one.
@@ -260,7 +265,11 @@ import Testing
             == "Sends the meeting's details, people, summary, tasks and full transcript to your URL.")
         #expect(SettingsText.webhook(transcript: false)
             == "Sends the meeting's details, people, summary and tasks to your URL.")
-        #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks"))
+        #expect(SettingsText.reminders(everyone: true).contains("everyone's tasks, with owner, due date"))
+        for everyone in [true, false] {
+            let text = SettingsText.reminders(everyone: everyone)
+            #expect(text.contains("due date, meeting title, date and link") && text.hasSuffix("Ticks in Kleoth don't change it."))
+        }
         #expect(SettingsText.reminders(everyone: false).contains("your tasks and those without an owner"))
     }
 

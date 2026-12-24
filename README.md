@@ -231,7 +231,7 @@ Click the picture to see it full size. There are six looks — Free hand, One se
 One story, Film poster and Brand world — and each meeting gets one at random, never one of the last
 two; or pick one for all in Settings.
 
-Under a new cover you can rate it, one to five stars, and say what you like and what you don't. A
+After a meeting's tasks you can rate its new cover, one to five stars, and say what you like and what you don't. A
 look you rate well comes up more often, and what you write shapes the next covers. The rating stays
 with the meeting (`cover-feedback.json`), also when you redraw its cover.
 
@@ -251,8 +251,8 @@ performance, pay, hiring, legal matters, family) gets no picture.
 | OpenRouter | an API key | the scene — each cover is billed to your OpenRouter account |
 
 The summary and your comments go only to the provider that writes your summaries. Right-click the
-cover on the meeting page (or use its `…` button) for **New Cover** or **Remove Cover**; a meeting without one has a
-**Draw Cover** chip; select older meetings and choose **Draw Covers** to give them one.
+cover for **New Cover**, **Rate This Cover…** or **Remove Cover**; the page's **…** menu has the same under **Cover**,
+and **Draw Cover** for a meeting without one. Select older meetings and choose **Draw Covers** to give them one.
 
 ## CLI
 
@@ -293,9 +293,9 @@ your Mac, and it starts only when the AI app starts it. Its tools:
 | - | - |
 | `search_meetings` | the best meetings for some words, with snippets: where each matched, who said it, when |
 | `list_meetings` | meetings by date, participant or title, with their TL;DR |
-| `get_meeting` | one meeting's summary, action items and calendar/call context |
+| `get_meeting` | one meeting's summary, action items with whether they are done, and calendar/call context |
 | `get_transcript` | the transcript as `[hh:mm:ss] Speaker: words`, by window, time range or speaker |
-| `list_action_items` | action items across meetings, by date, participant or owner |
+| `list_action_items` | action items across meetings with whether they are done, by date, participant or owner |
 
 **Connect in one click.** **Settings → AI and Keys** lists Claude Code, Claude Desktop, Cursor and Codex,
 says which are installed and connected, and connects or disconnects each with one button (with the

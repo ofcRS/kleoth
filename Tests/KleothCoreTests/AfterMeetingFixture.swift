@@ -64,15 +64,36 @@ enum AfterMeetingFixture {
     }
 }
 
-/// A Reminders backend that keeps everything in memory.
+/// A Reminders app that keeps everything in memory.
 final class FakeRemindersBackend: RemindersBackend, @unchecked Sendable {
+    struct Reminder {
+        var id: String, title: String, notes: String, list: String
+    }
+
     private let lock = NSLock()
     var access = true
     var lists: [String: String] = [:]        // id → title
     var failCreateAfter: Int?                // fail every create after this many
     var listError: RemindersBackendError?
+    var searchError: RemindersBackendError?
+    /// Awaited before the first reminder is saved (a slow Reminders).
+    var firstCreate: (@Sendable () async -> Void)?
+    /// Every reminder ever made, as asked for.
     private(set) var created: [(draft: ReminderDraft, list: String)] = []
+    /// What is there now: the user moves, renames and deletes.
+    private(set) var reminders: [Reminder] = []
     private(set) var resolveCalls = 0
+
+    func move(_ id: String, toList list: String) { change(id) { $0.list = list } }
+    func rename(_ id: String, _ title: String) { change(id) { $0.title = title } }
+    func delete(_ id: String) { lock.withLock { reminders.removeAll { $0.id == id } } }
+
+    private func change(_ id: String, _ body: (inout Reminder) -> Void) {
+        lock.withLock {
+            guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
+            body(&reminders[index])
+        }
+    }
 
     func hasAccess() async -> Bool { lock.withLock { access } }
 
@@ -92,23 +113,27 @@ final class FakeRemindersBackend: RemindersBackend, @unchecked Sendable {
     }
 
     func create(_ draft: ReminderDraft, inList listId: String) async throws -> String {
-        try lock.withLock {
+        let wait = lock.withLock {
+            defer { firstCreate = nil }
+            return firstCreate
+        }
+        await wait?()
+        return try lock.withLock {
             if let limit = failCreateAfter, created.count >= limit {
                 throw RemindersBackendError.saveFailed("invented failure")
             }
             created.append((draft, listId))
-            return "reminder-\(created.count)"
+            let id = "reminder-\(created.count)"
+            reminders.append(Reminder(id: id, title: draft.title, notes: draft.notes, list: listId))
+            return id
         }
     }
 
-    /// Like EventKit's search: the list's reminders whose notes carry `link`.
-    func remindersMade(inList listId: String, link: String) async -> [String: String] {
-        lock.withLock {
-            var found: [String: String] = [:]
-            for (index, item) in created.enumerated() where item.list == listId && item.draft.notes.contains(link) {
-                found[item.draft.title] = "reminder-\(index + 1)"
-            }
-            return found
+    /// Like EventKit's search: the reminders of every list whose notes carry `link`.
+    func remindersMade(link: String) async throws -> [MadeReminder] {
+        try lock.withLock {
+            if let searchError { throw searchError }
+            return reminders.filter { $0.notes.split(separator: "\n").contains { $0 == link } }.map { MadeReminder(id: $0.id, title: $0.title) }
         }
     }
 }

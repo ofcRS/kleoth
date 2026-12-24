@@ -2,6 +2,12 @@ import Testing
 @testable import KleothCore
 
 @Suite struct ClockTimeTests {
+    @Test func aPlaceInTheSoundIsSpoken() {
+        #expect([0, 1, 60, 245.9, 3600, 3725].map(ClockTime.spoken) ==
+            ["0 seconds", "1 second", "1 minute", "4 minutes 5 seconds", "1 hour", "1 hour 2 minutes 5 seconds"])
+        #expect(ClockTime.spoken(-3) == "0 seconds" && ClockTime.spoken(.nan) == "0 seconds")
+    }
+
     @Test func timesHaveOneFormat() {
         #expect([0, 65, 599.9, 3725, 36_000].map(ClockTime.text) == ["0:00", "1:05", "9:59", "1:02:05", "10:00:00"])
         #expect(ClockTime.text(-3) == "0:00" && ClockTime.text(.nan) == "0:00")

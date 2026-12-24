@@ -486,7 +486,7 @@ import Testing
         }
         func resolveList(identifier: String?, defaultTitle: String) async throws -> (id: String, title: String) { ("l", "L") }
         func create(_ draft: ReminderDraft, inList listId: String) async throws -> String { "r" }
-        func remindersMade(inList listId: String, link: String) async -> [String: String] { [:] }
+        func remindersMade(link: String) async -> [MadeReminder] { [] }
     }
 
     // MARK: 19 — a note that can't be read yet is waited for, never doubled
