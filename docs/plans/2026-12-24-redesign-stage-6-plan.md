@@ -667,7 +667,15 @@ new `DemoWindowChecks.swift`, `app/branding-src/demo/make-pages-data.ts`, `make-
 
 - [x] **Step 4: See each check fail once** by undoing its fix:
 
-MUTTABLE
+| Undone | What failed |
+|---|---|
+| The split view watches one Bool only | 7 places in the real window: the list at 175 instead of 0 |
+| Widened once | wider again at the next start |
+| A title that can't be saved waits | 3 checks |
+| A dictation opens by the click | 6 checks: the second click, ↓, Space, ⌘C, the filter |
+| Transcribe leaves alone what has a transcript | 5 checks |
+
+      The rules in KleothCore (tasks for you, columns, selection) had tests that failed first.
 
 - [ ] **Step 5: Pictures**, light and dark, 1180×780 and 760×520: every row of States, a long title in the header, Russian
       titles, the strip, the open dictation, several selected. Once linked for 14.4.
@@ -784,4 +792,4 @@ The only list of departures. The builder keeps it true.
 | Dictations "stays a `List`" with its selection | the highlight is ours | The system's covers day and margins in blue. |
 | A row opens on a click | by the table's click action | A tap gesture takes the selection away. |
 | SwiftUI's text field in the row | AppKit's | See Decisions. |
-| – | the title of a job or a full disk refuses waits in memory, with its reason in the row | It was lost. |
+| – | a title that a job or a full disk refuses waits in memory, with its reason in the row | It was lost. |

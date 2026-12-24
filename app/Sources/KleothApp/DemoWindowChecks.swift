@@ -146,7 +146,7 @@ extension DemoDirector {
                 window.resize(to: CGSize(width: width, height: 780))
                 await hold(0.25)
                 // The toolbar can come a moment later in a window that nobody sees.
-                for _ in 0..<20 where width - (window.toolbarItems.map(\.maxX).max() ?? 0) > 12 { _ = window.capture(); await hold(0.05) }
+                for _ in 0..<20 where width - (window.toolbarItems.map(\.maxX).max() ?? 0) > 12 || window.hidesToolbarItems { _ = window.capture(); await hold(0.05) }
                 let list = window.list.map { $0.convert($0.bounds, to: nil) } ?? .zero, right = window.toolbarItems.map(\.maxX).max() ?? 0
                 let columns = WindowColumns(window: width, isHiddenByUser: false)
                 func bad(_ what: String) { wrong.append("\(Int(width)): \(what)") }
@@ -226,7 +226,7 @@ extension DemoDirector {
             guard let point = await window.point(inRow: row(title)) else { return failures.append("no row to click") }
             await window.click(point, keys)
         }
-        check(Set(selected()) == ["Call with Ines", "Paint for the winter", newest.title], "Command-clicks take three (\(selected()))")
+        check(Set(selected()) == ["Call with Ines", "Paint for the winter", newest.title], "Command-clicks take three (\(selected()), list at \(window.table?.visibleRect.minY ?? -1))")
         check(words().contains("3 meetings"), "and the page says so")
         let menu = await window.menu(ofRow: row("Call with Ines"))
         check(menu.contains("Show in Finder") && menu.contains("Move 3 to Trash"), "the menu is about them (\(menu))")
@@ -482,7 +482,7 @@ extension DemoDirector {
         await window.press(.space)
         isOpen(row, "and opens it")
         await window.press(.copy)
-        check(all[row].isPending || NSPasteboard.general.string(forType: .string) == DictationListing.text(all[row]), "Command-C copies its text")
+        await soon("Command-C copies its text") { all[row].isPending || NSPasteboard.general.string(forType: .string) == DictationListing.text(all[row]) }
         main.dictationFilter = "budget"
         await hold(0.5)
         check(window.table?.numberOfRows ?? 0 < all.count && main.openDictation == all[row].id, "a filter opens nothing else")

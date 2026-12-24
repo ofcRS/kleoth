@@ -146,6 +146,8 @@ import SwiftUI
 
     /// Of the list, near its left edge and top. Rows get their heights as they are drawn: the place is asked for until it stays.
     func point(inRow row: Int, x: CGFloat = 40) async -> CGPoint? {
+        // Not half under the header that stands over the list.
+        if let table, row > 0, row < table.numberOfRows, table.rect(ofRow: row).minY < table.visibleRect.minY + 80 { table.scrollRowToVisible(row - 1) }
         for _ in 0..<20 {
             guard let table, row >= 0, row < table.numberOfRows else { return nil }
             let was = table.convert(table.rect(ofRow: row), to: nil)
