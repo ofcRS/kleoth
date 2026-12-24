@@ -44,7 +44,7 @@ pkill -x Kleoth 2>/dev/null; open -a Kleoth
 ```
 
 - [ ] The build's smoke test passed (`smoke: PASSED`; `make-app.sh release` stops before installing if
-      not). It runs the packaged app with this Mac's build folders out of reach, through History and
+      not). It runs the packaged app with this Mac's build folders out of reach, through its window and
       every Settings page: the crashes #17 and #22 only other Macs saw. CI runs it on every PR too.
       The screen has to be on (locked is fine), or its pictures are blank and it fails.
 - [ ] App launches into the menu bar.

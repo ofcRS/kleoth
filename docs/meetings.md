@@ -10,7 +10,7 @@ server. It is free and open source (Apache-2.0).
 [Back to the README](../README.md)
 
 <p align="center">
-  <img src="assets/demo-meeting.gif" alt="The History window: a meeting's TL;DR and summary, its action items with owners and due dates, per-speaker highlights, then the next meeting" width="720">
+  <img src="assets/demo-meeting.gif" alt="Kleoth's window: a meeting's TL;DR and summary, its action items with owners and due dates, per-speaker highlights, then the next meeting" width="720">
 </p>
 
 ## How it works
@@ -25,8 +25,8 @@ server. It is free and open source (Apache-2.0).
    shows its bar while it records, even with dictation off: the elapsed time, a meter for your mic
    and one for the system audio, and **Stop**. A system meter that stays flat while others talk
    means Kleoth isn't allowed to record system audio (*Privacy & Security → Screen & System Audio
-   Recording*). Stopping shows "Meeting saved" for a few seconds; click it to open the meeting in
-   History.
+   Recording*). Stopping shows "Meeting saved" for a few seconds; click it to open the
+   meeting.
 2. **Transcribe.** On device by default, with Whisper large-v3 turbo through
    [WhisperKit](https://github.com/argmaxinc/WhisperKit) on the Apple Neural Engine. It is free,
    offline after a one-time ~600 MB model download, and needs no key. The language is detected

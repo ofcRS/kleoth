@@ -58,8 +58,8 @@ About/topics don't match after a release.
    download link, the cask version and SHA, the images if their text changed, and the GitHub
    About/topics.
 4. If the pill changed this release, re-render the pill demos: `bash app/branding-src/demo/make-demos.sh`
-   (the real pill on a drawn stage; nothing is captured from the screen). If History, the meeting
-   view or the recordings viewer changed, re-render those and the screenshot:
+   (the real pill on a drawn stage; nothing is captured from the screen). If the window, the meeting
+   page or the recordings viewer changed, re-render those and the screenshot:
    `bash app/branding-src/demo/make-app-demos.sh` (~5 min; the fictional meetings are summarized
    through your Claude Code; a demo copy of the app films its own window from behind yours).
 5. If `social-preview.png` changed, upload it by hand: GitHub → Settings → General → Social

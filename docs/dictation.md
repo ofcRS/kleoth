@@ -44,18 +44,18 @@ pasted as it is. See [AI providers](ai-providers.md).
 
 A dictation that cannot be transcribed keeps its audio: Scribe timed out
 twice, the network dropped, or the key was rejected. The pill says what happened ("Timed out —
-saved to History") and offers **Retry**, which sends the same audio again and pastes the result.
-Pressing Esc while it transcribes stops waiting and keeps the audio too ("Stopped — saved to
-History"). Quitting Kleoth mid-transcription still discards it. In History, the row shows as
-*Not transcribed*. There, **Try again in cloud** or
-**Try again on device** (free, runs Whisper on this Mac) copies the text to your clipboard when
+saved in Kleoth") and offers **Retry**, which sends the same audio again and pastes the result.
+Pressing Esc while it transcribes stops waiting and keeps the audio too ("Stopped — saved in
+Kleoth"). Quitting Kleoth mid-transcription still discards it. Under Dictations in Kleoth's window, the row says
+*Not transcribed*. There, **Try Again in the Cloud** (the sound goes to ElevenLabs) or
+**Try Again On-device** (free, runs Whisper on this Mac) copies the text to your clipboard when
 it's ready. Once a dictation is transcribed, its audio is deleted.
 
-## History and dictionary
+## Dictations and dictionary
 
 Every dictation is logged in `~/Kleoth/dictations/<yyyy-MM-dd>.json`: the raw and cleaned-up text,
-the app it went to, the language and the models used. The **Dictations** tab of the History window
-lets you browse and search it, and the pill menu can paste the last one again. The personal
+the app it went to, the language and the models used. **Dictations** in Kleoth's window (⌘2)
+shows them by day, a click opens one, and the pill menu can paste the last one again. The personal
 dictionary is a plain JSON array at `~/.config/kleoth/dictionary.json`, editable in Settings →
 Summaries or Dictation, **Names and spellings**. The first 100 terms are used.
 

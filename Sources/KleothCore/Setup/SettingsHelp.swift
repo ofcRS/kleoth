@@ -20,7 +20,7 @@ public enum SettingsHelp {
 
     /// `folder`: the dictations folder, as shown to the user.
     public static func dictation(folder: String) -> String {
-        "Double-tap for hands-free, or press \(DictationDefaults.handsFreeLatchDescription) while holding. Needs Apple's keyboard. The text is pasted into the app you are in. The sound is deleted after, the text stays in \(folder). If it fails, the sound is kept in History so you can try again. Your names and spellings go to ElevenLabs, and to the AI with the text and the app's name."
+        "Double-tap for hands-free, or press \(DictationDefaults.handsFreeLatchDescription) while holding. Needs Apple's keyboard. The text is pasted into the app you are in. The sound is deleted after, the text stays in \(folder). If it fails, the sound is kept in Kleoth so you can try again. Your names and spellings go to ElevenLabs, and to the AI with the text and the app's name."
     }
 
     public static let textAround = "Up to \(number(DictationDefaults.contextBeforeCharacters)) characters before the cursor and \(number(DictationDefaults.contextAfterCharacters)) after. A selection is rewritten together with what you say, and the old text is kept with the dictation. With an AI that gets only your words, they go after the selection. Password managers are never read."

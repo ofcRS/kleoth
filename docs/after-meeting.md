@@ -44,7 +44,7 @@ attempt is tried again at the next launch. After the sixth attempt (an attempt t
 because Kleoth quit or crashed, counts), or at once for a failure that waiting will not fix (a wrong
 path, no access, HTTP 404), the action is marked **failed**:
 
-- History shows a small mark on the meeting while that action is on; its tooltip names the action.
+- The list shows a small mark on the meeting while that action is on; its tooltip names the action.
 - The meeting page's **After this meeting** lists each action with what happened, the error line,
   **Run Again**, and **Dismiss** for a failure you have dealt with (it stays listed, the mark goes).
 - Settings shows each action's last result.
@@ -94,7 +94,7 @@ kleoth_meeting: "meeting-2026-01-15-100000"
 - **Your edits are safe.** Kleoth rewrites a note (after Run Again) only if it is exactly what Kleoth
   wrote. If you edited it, yours stays and the new note goes next to it as `… (2).md`. A file with the
   same name that Kleoth did not write is never touched either.
-- The `kleoth://meeting/…` link opens the meeting in Kleoth's History.
+- The `kleoth://meeting/…` link opens the meeting in Kleoth.
 - A participant known only by an e-mail address is named by the part before the `@`, here as in the
   summary. The note never holds the calendar event's notes or ids, the cost, or your personal context.
 - **Pick a folder Kleoth may write in.** macOS guards Documents, Desktop, Downloads and iCloud Drive;
