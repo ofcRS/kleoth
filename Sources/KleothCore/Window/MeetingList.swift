@@ -89,6 +89,8 @@ public enum MeetingList {
         return Array(groups.filter { $0.count >= 3 }.prefix(5))
     }
 
+    public static func dayTitle(_ date: Date) -> String { DayTitle(now: Date(), calendar: .current, locale: .current).text(date) }
+
     public static func days(_ meetings: [ListedMeeting], now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> [Day] {
         var days: [Day] = [], places: [String: Int] = [:]
         let title = DayTitle(now: now, calendar: calendar, locale: locale)

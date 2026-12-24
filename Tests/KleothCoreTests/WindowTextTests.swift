@@ -27,6 +27,12 @@ import Testing
             == [.cover(.codex), .action(.notes), .action(.webhook)])
     }
 
+    @Test func whatASearchDidNotFind() {
+        for text in [WindowText.noMeetingFound("pier"), WindowText.noScreenRecordingFound("pier"), WindowText.noDictationFound("pier")] {
+            #expect(text.hasPrefix("No ") && text.contains("“pier”") && text.hasSuffix("."))
+        }
+    }
+
     @Test func counts() {
         #expect(WindowText.several(3) == "3 meetings")
         #expect(WindowText.deleteDictations(1) == "Delete this dictation?" && WindowText.deleteDictations(4) == "Delete 4 dictations?")

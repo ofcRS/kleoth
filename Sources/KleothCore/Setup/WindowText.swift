@@ -11,6 +11,9 @@ public enum WindowText {
     public static let noMeetingsForYou = "No meetings with tasks for you."
     public static let selectMeeting = "Select a meeting."
     public static func folderUnreadable(_ path: String) -> String { "Kleoth can't read the folder \(path)." }
+    public static func noMeetingFound(_ words: String) -> String { "No meeting has “\(words)” in its title, summary or transcript." }
+    public static let noScreenRecordings = "No screen recordings yet. Record the screen from the pill or the menu bar."
+    public static func noScreenRecordingFound(_ words: String) -> String { "No screen recording has “\(words)” in its title or transcript." }
     public static func several(_ count: Int) -> String { "\(count) meetings" }
 
     // MARK: - Transcribing several
@@ -49,6 +52,7 @@ public enum WindowText {
 
     public static let noDictations = "No dictations yet. Hold fn and shift to start."
     public static let dictationIsOff = "Dictation is off."
+    public static func noDictationFound(_ words: String) -> String { "No dictation has “\(words)” in it." }
     /// Try Again of a dictation without a text.
     public static let tryAgain = "The cloud gets the sound (ElevenLabs). The text is copied to the clipboard when it's ready."
     public static func deleteDictations(_ count: Int) -> String {
