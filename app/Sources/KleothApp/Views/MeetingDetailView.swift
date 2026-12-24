@@ -226,6 +226,8 @@ struct MeetingDetailView: View {
                 }
                 // From the window's top: the picture lies under the toolbar.
                 .ignoresSafeArea(edges: .top)
+                // The scroller begins under the bar.
+                .contentMargins(.top, CoverPlace.bar, for: .scrollIndicators)
                 .kleothSoftScrollEdge()
                 .mask { fade.ignoresSafeArea() }
             }

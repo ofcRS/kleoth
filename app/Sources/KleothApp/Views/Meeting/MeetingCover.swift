@@ -119,8 +119,12 @@ private struct MeetingToolbarShade: View {
         if #available(macOS 26, *) {
             EmptyView()
         } else {
-            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor).opacity(0.75), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 72)
+            let color = Color(nsColor: .windowBackgroundColor)
+            // Even behind the buttons, whose lower edge is at 40 pt.
+            LinearGradient(
+                stops: [.init(color: color.opacity(0.85), location: 0), .init(color: color.opacity(0.8), location: 0.5), .init(color: color.opacity(0), location: 1)],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: 84)
                 .visualEffect { content, proxy in content.offset(y: max(0, -proxy.frame(in: .scrollView).minY)) }
         }
     }

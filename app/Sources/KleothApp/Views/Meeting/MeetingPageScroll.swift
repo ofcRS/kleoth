@@ -129,6 +129,7 @@ import SwiftUI
     private func settleSoon() { settlesSoon = true }
 
     private func settleIfAsked() {
+        glidesFrom = nil
         guard settlesSoon else { return }
         settlesSoon = false
         settleNow()
@@ -137,6 +138,14 @@ import SwiftUI
     /// The clip moved: the reader, a key, a click on a time, or AppKit on its own.
     private func moved() {
         guard let view, !isPlacing else { return }
+        if let from = glidesFrom {
+            glidesFrom = nil
+            let clip = view.contentView, to = clip.bounds.minY
+            isPlacing = true
+            clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX, y: from))
+            isPlacing = false
+            return scroll(to: to, isAnimated: true)
+        }
         // A shape we didn't see yet: its markers tell in a moment, or never.
         if !keeper.moved(to: view.contentView.bounds.minY, shape(view), text: textY) { settleSoon() }
         updateBar()
@@ -199,6 +208,16 @@ import SwiftUI
     private func go(to id: String, anchor: UnitPoint, isAnimated: Bool) {
         serial += 1
         target = Target(id: id, anchor: anchor, isAnimated: isAnimated, serial: serial)
+    }
+
+    /// Where the page was before SwiftUI jumped to a target.
+    private var glidesFrom: CGFloat?
+
+    /// SwiftUI finds the target and jumps there; the way there is ours. Its own animated `scrollTo` runs a second time
+    /// when the page is moved after it: Home after a click on a time came back to the turn one time in seven.
+    fileprivate func glide(_ jump: () -> Void) {
+        glidesFrom = view?.contentView.bounds.minY
+        jump()
     }
 
     // MARK: - Scrolling by hand
@@ -353,9 +372,8 @@ struct MeetingPageScroller: View {
             // Here, not where the target is set: a turn whose block was drawn in the same step has no place before.
             .onChange(of: scroll.target) { _, target in
                 guard let target else { return }
-                withAnimation(target.isAnimated && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
-                    proxy.scrollTo(target.id, anchor: target.anchor)
-                }
+                let jump = { proxy.scrollTo(target.id, anchor: target.anchor) }
+                if target.isAnimated && !reduceMotion { scroll.glide(jump) } else { jump() }
             }
     }
 }
