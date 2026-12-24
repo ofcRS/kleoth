@@ -15,6 +15,17 @@ extension DemoDirector {
             Self.report("\(isTrue ? "ok " : "BAD") \(what)")
             if !isTrue { failures.append(what) }
         }
+        var plainPictures: [URL] = []
+        defer { plainPictures.forEach { try? FileManager.default.removeItem(at: $0) } }
+        func plainPicture(_ width: Int, _ height: Int) -> URL {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("kleoth-demo-\(width)x\(height).png")
+            plainPictures.append(file)
+            let picture = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            do { try picture?.representation(using: .png, properties: [:])?.write(to: file) } catch { failures.append("no picture: \(error)") }
+            return file
+        }
         func history(_ appearance: NSAppearance.Name = .aqua) async -> DemoPage {
             await historyPage(recording, dictation, screen, covers, size, appearance)
         }
@@ -249,6 +260,38 @@ extension DemoDirector {
                 check(page.rest == 0 && (start > 0 || page.offset == 0), "\(name): and it is gone (\(page.offset ?? -1))")
             }
         }
+        // Another picture as high as the old one gives nothing on the page another size.
+        let sameHeight = plainPicture(1_365, 768)
+        cover(wide)
+        guard let again = await open(bare) else { return }
+        window.scroll(to: 4_000)
+        await hold(0.2)
+        let oldPlace = again.place, oldHead = again.head
+        change(bare) { $0.coverImageURL = sameHeight }
+        await hold(0.4)
+        check(again.head != oldHead && again.place == oldPlace, "another cover, as high as the old one")
+        window.scroll(to: 4_600)
+        await hold(0.3)
+        check(again.offset == 4_600, "then the reader scrolls (\(again.offset ?? -1))")
+        let before = again.shownTextY ?? 0
+        covers.showInDemo(engine: .codex, drawing: [directory(bare)])
+        await hold(0.4)
+        let line = (again.shownTextY ?? 0) - before
+        check(line > 0 && again.offset == 4_600 + line, "and a line that comes moves nothing (\(again.offset ?? -1))")
+        covers.showInDemo(engine: .codex)
+
+        // A lower picture and a line that makes up for it: the page's height stays.
+        cover(wide)
+        guard let level = await open(bare) else { return }
+        window.scroll(to: level.rest)
+        let whole = level.end, rest = level.rest, lower = plainPicture(Int(level.width), Int(level.place.height - line))
+        await hold(0.3)
+        covers.showInDemo(engine: .codex, drawing: [directory(bare)])
+        change(bare) { $0.coverImageURL = lower }
+        await hold(0.4)
+        check(level.end == whole && level.offset == level.rest && level.rest == rest - line,
+              "a lower cover and a line of the same height: the page rests (\(level.offset ?? -1) for \(level.rest))")
+        cover(nil)
         covers.showInDemo(engine: nil)
 
         // MARK: Copy and "…" keep their place

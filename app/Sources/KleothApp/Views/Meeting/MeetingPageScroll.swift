@@ -62,7 +62,6 @@ import SwiftUI
 
     private var keeper = CoverPageOffset()
     private var isPlacing = false
-    private var settlesSoon = false
     private var beforeCommit: BeforeCommit?
 
     /// Of the column: on macOS 26 the document also lies under the sidebar.
@@ -102,14 +101,10 @@ import SwiftUI
             && abs((shownTextY ?? 0) - (textY ?? 0)) < 1
     }
 
-    /// The page was laid out: put it where it belongs. Each part tells when it gets another size; one that
-    /// only moves doesn't, so the page also looks once after the layout.
+    /// The page was laid out: put it where it belongs. Each part tells when it gets another size, and the last one to
+    /// tell finds the others in their places.
     fileprivate func settle() {
-        if isLaidOut { settleNow() } else { settleSoon() }
-    }
-
-    private func settleNow() {
-        guard let view, width > 0 else { return }
+        guard let view, width > 0, isLaidOut else { return }
         let clip = view.contentView
         if let offset = keeper.settle(at: clip.bounds.minY, shape(view), text: textY) {
             isPlacing = true
@@ -125,16 +120,6 @@ import SwiftUI
         updateBar()
     }
 
-    /// After the layout, but in the same frame.
-    private func settleSoon() { settlesSoon = true }
-
-    private func settleIfAsked() {
-        glidesFrom = nil
-        guard settlesSoon else { return }
-        settlesSoon = false
-        settleNow()
-    }
-
     /// The clip moved: the reader, a key, a click on a time, or AppKit on its own.
     private func moved() {
         guard let view, !isPlacing else { return }
@@ -146,8 +131,7 @@ import SwiftUI
             isPlacing = false
             return scroll(to: to, isAnimated: true)
         }
-        // A shape we didn't see yet: its markers tell in a moment, or never.
-        if !keeper.moved(to: view.contentView.bounds.minY, shape(view), text: textY) { settleSoon() }
+        keeper.moved(to: view.contentView.bounds.minY, shape(view), text: textY)
         updateBar()
     }
 
@@ -301,7 +285,8 @@ import SwiftUI
         on(NSView.boundsDidChangeNotification, of: view.contentView) { $0.moved() }
         // A lower window changes no marker.
         on(NSView.frameDidChangeNotification, of: view.contentView) { $0.settle() }
-        beforeCommit = BeforeCommit { [weak self] in self?.settleIfAsked() }
+        // A jump to where the page already is moves nothing.
+        beforeCommit = BeforeCommit { [weak self] in self?.glidesFrom = nil }
         settle()
     }
 }

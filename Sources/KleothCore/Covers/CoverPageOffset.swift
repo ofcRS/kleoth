@@ -17,8 +17,13 @@ public struct CoverPageOffset: Sendable, Equatable {
             self.head = head
         }
 
+        /// Another cover of the same height is no new shape: nothing on the page gets another size then, and nothing would
+        /// tell that it was laid out.
+        public static func == (a: Shape, b: Shape) -> Bool { a.hasLayout(of: b) && a.page == b.page }
+
         fileprivate func hasLayout(of other: Shape) -> Bool {
-            width == other.width && visible == other.visible && head == other.head
+            width == other.width && visible == other.visible
+                && CoverPlace(width: width, head: head) == CoverPlace(width: other.width, head: other.head)
         }
     }
 
@@ -32,14 +37,12 @@ public struct CoverPageOffset: Sendable, Equatable {
 
     public init() {}
 
-    /// The clip moved. `text`: where the first text under the title is in the document. False: not the reader, the page has
-    /// a shape that wasn't settled yet.
-    @discardableResult
-    public mutating func moved(to offset: CGFloat, _ shape: Shape, text: CGFloat?) -> Bool {
-        guard shape == self.shape else { return false }
-        // Under half a point it is AppKit, which puts the page on whole pixels.
-        if abs(offset - last) >= 0.5 { note(offset, shape, text) }
-        return true
+    /// The clip moved. `text`: where the first text under the title is in the document. With a shape that wasn't settled
+    /// yet it was AppKit, not the reader.
+    public mutating func moved(to offset: CGFloat, _ shape: Shape, text: CGFloat?) {
+        // Under half a point it is AppKit too, which puts the page on whole pixels.
+        guard shape == self.shape, abs(offset - last) >= 0.5 else { return }
+        note(offset, shape, text)
     }
 
     /// The page was laid out. Nil: it is where it belongs.

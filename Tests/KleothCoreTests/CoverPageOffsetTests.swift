@@ -199,4 +199,15 @@ private struct Scrolled {
         page.change { $0.width = 792 }
         #expect(page.offset == 100.3)
     }
+
+    /// Another shape, the same height: nothing on the page gets another size, so nothing tells that it was laid out.
+    @Test func afterANewCoverOfTheSameHeightTheReaderScrolls() {
+        var page = Scrolled(parts: 40_000)
+        page.scroll(to: 4_000)
+        page.head = .picture(aspect: 1_365.0 / 768)
+        #expect(page.place.height == 446)
+        page.scroll(to: 4_600)
+        page.change { $0.title = 40 }
+        #expect(page.offset == 4_640)
+    }
 }
