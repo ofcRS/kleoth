@@ -18,6 +18,10 @@ The picture and the bar get a file each. The `page` script checks it, the `cover
 **Trial:** done, 2026-12-24, an app of its own outside the repo. MacBook Air M1, macOS 26.6.2, load 1.3 to 4.8 for every
 timing. "Old look" is the same trial linked against 14.4 and run on macOS 26. It is not macOS 14 or 15.
 
+**Reviewed** the same day, corrected here: the place is kept when the page gets shorter, the bar has a width, the checks fit
+the real window (sidebar 300 pt). The numbers below were measured again after that, with the output saved. What was only looked
+at in a picture says so.
+
 ## Global Constraints
 
 - macOS 14.4. No `ScrollPosition`, no other macOS 15 call without a way for 14.
@@ -37,23 +41,34 @@ less. s: offset, 0 = whole picture. Rest = H − B.
 
 **The idea works as designed.** The first state ever drawn is at rest, with the title at 206 pt. The same for an hour of
 transcript, a short meeting, an old square cover, a picture that arrives 0.4 s later, and one meeting chosen after another. A
-film from the window server (a look every 6 to 9 ms) saw no other place and no empty frame. The design's fallback, a page
+film from the window server (a look every 5 to 7 ms) saw no other place and no empty frame. The design's fallback, a page
 that is invisible for up to 100 ms, is not needed.
 
 **Who sets the offset.** A marker view in the page's background finds the `NSScrollView` and calls `settle()` from its own
 `setFrameSize` and `setFrameOrigin`. Not from the document's `frameDidChange`: that comes before SwiftUI has placed the views.
 W is the marker's width, not the document's: on macOS 26 the document also lies under the sidebar.
 
+**AppKit moves the page too.** When the document gets shorter than the page is scrolled, AppKit moves the clip at once, before the
+markers have their new size. That is not the reader. So the owner remembers four things: W, the clip's height, the document's
+height and the head. A `boundsDidChange` while one of them differs is AppKit's and is not noted. `settle()` also runs when the
+clip's frame changes: a lower window changes no marker. The offset that is kept is the one before it was cut to the page's end,
+so narrow and wide again ends where it began. Without this a short meeting with a cover, 1,100 to 860 pt and back, was at 121
+instead of 256, and an hour read at its end was 4,928 pt off. With it both are exact.
+
+**The `.text` marker says nothing when it moves**: its own frame stays, a view around it moves. It works because the page's
+height changes in the same layout pass, and that is reported. Where something above the text and something below it change by
+the same height at once, nothing is reported. So the marker also watches the frame of the view it lies in (Task 2).
+
 | Way | Opening | Window 1,100 to 860 pt, at rest | Verdict |
 |---|---|---|---|
 | Marker and `setBoundsOrigin` in the layout pass | right in the first commit | the title moves 0 pt | taken |
 | `ScrollViewReader.scrollTo` in `onAppear` | right in the first commit | 135 pt | nothing keeps it |
-| `defaultScrollAnchor` | wrong, then jumps with the transcript's blocks (title at 428, −552 … −7,575 pt) | 135 pt | out |
-| `contentMargins(.top, H)` | title at 484 pt | 135 pt | out; a click on a time also lands 780 pt off |
+| `defaultScrollAnchor` | wrong, then jumps with the transcript's blocks (title at 411, −570 … −7,592 pt) | 135 pt | out |
+| `contentMargins(.top, H)` | title at 462 pt | 135 pt | out; a click on a time also lands 745 pt off |
 
-**Width changes.** At rest, half way up, at the top, 120 pt below rest, 9,000 pt down, 40 steps of 20 pt each: wrong after a step
-0, wrong when committed 0, picture off by 0.0 pt. Also with scroll bars that always show, and when the sidebar is hidden or
-shown. A step costs 0.18 s with an hour of transcript, 0.17 s without a cover: the text costs, not the picture.
+**Width changes**, an hour of transcript. At rest, half way up, at the top, 120 pt below rest, 9,000 pt down, 40 steps of 20 pt
+each: wrong after a step 0, wrong when committed 0, picture off by 0.0 pt. A short meeting is the harder case, see above. Also with scroll bars that always show, and when the sidebar is hidden or
+shown. A step costs 0.21 s with an hour of transcript, 0.19 s without a cover: the text costs, not the picture.
 
 **What is read stays where it is.** The design adds H − 52 when a cover arrives. That is not enough: "Drawing a cover…" goes
 at the same moment, a title can get a second line, and there are 16 pt of air under a picture. So below rest the page holds on
@@ -62,9 +77,10 @@ moved 0.0 pt, on film too.
 
 **Snap: none. The page stays where it stops.** Every place shows the exact middle of the picture, so no place looks wrong.
 
-- Snapping to rest or top breaks a plain mouse wheel: three notches up from rest end at rest. A short swipe springs back.
-- A softer rule, a throw from below stops at rest, looked right (278 instead of 0) but needs `.scrollTargetBehavior`. With it a
-  step of a width change is laid out twice: 0.37 s instead of 0.19 s with an hour of transcript.
+- Snapping to rest or top breaks a plain mouse wheel: three notches up from rest should end 60 pt higher and end at rest. A short swipe springs back.
+- A softer rule, a throw from below stops at rest, worked (it stopped at rest instead of 15 to 30 pt above) but needs
+  `.scrollTargetBehavior`. With it a step of a width change is laid out twice: 0.37 s instead of 0.19 s with an hour of
+  transcript.
 
 **Keys: rest is a stop on the way up.** Home, Page Up and ↑ stop at rest when they would pass it. Pressed again, they go on to
 the picture. So Home is where the meeting opened, Home twice is the whole picture. AppKit's own `pageUp` went from 100 pt
@@ -73,7 +89,7 @@ below rest to the top of the picture. Page Down keeps 10 + 78 (player) + 52 (bar
 
 **Toolbar.** Hiding its background is not enough. On macOS 26 a blur over the top 52 to 80 pt washes the band out once s > 0;
 `scrollEdgeEffectHidden`, a soft edge and no edge at all don't remove it. In the old look the band's top is grey.
-`titlebarAppearsTransparent = true` clears both.
+`titlebarAppearsTransparent = true` clears both. All seen in pictures.
 
 **The title in the bar.** The window keeps its title (Window menu, Mission Control, VoiceOver) but doesn't show it:
 `titleVisibility = .hidden`. SwiftUI shows it again with every new meeting and every new title, so it is observed and hidden
@@ -85,28 +101,32 @@ goes. The new page comes before the old one leaves, so pages are counted (tried:
 
 - Thumbnail and title are a button in a toolbar item, `.navigation`, on macOS 26 with `sharedBackgroundVisibility(.hidden)`.
   No `Spacer` inside its label: AppKit then takes the whole item for a space.
+- Its width is worked out: W − 190, with the sidebar hidden W − 340, at most 560; under 160 only the thumbnail, 50. Hidden
+  means that the page starts less than 100 pt from the window's left edge. With a fixed 560 pt, Copy and "…" were cut off
+  from 1,020 pt of window down. With this they stay right from 1,100 to 760 pt, and to 460 with the sidebar hidden.
 - The bar's surface is a hole in the page's mask, as stage 4 does under the player, plus a hairline. A painted bar has another
-  colour than the page, which the desktop picture tints (dark: 30, 30, 30 beside 36, 41, 41).
+  colour than the page, which the desktop picture tints (read off a picture, dark: 30, 30, 30 beside 36, 41, 41).
 - A click goes to rest, without a cover to 0.
 
 **The picture is a button.** `onTapGesture` got no clicks between 52 and about 108 pt when the window touched the screen's top.
 A `Button` with `.plain` works on the whole visible picture below the toolbar.
 
 **Below macOS 26** the two toolbar buttons have no glass, and "Copy" is hard to read on a dark sky. There a gradient lies over the
-top 72 pt of the picture: the window's colour at 75 %, down to clear.
+top 72 pt of what is seen of the picture: the window's colour at 75 %, down to clear. It belongs to the picture's box and is cut
+with it: it leaves with the picture and never lies over the text.
 
 **Reduce Motion.** As designed: the same crop at rest, no slide, no stretch, the still copy fades over 40 pt. Half way through
-the fade both pictures are seen at once.
+the fade both pictures are seen at once (seen only in a picture, with Reduce Motion imitated).
 
 **VoiceOver.** "Read after the title" needs sort priorities: title 2, cover 1, the rest 0. With a lower one the cover came after
 the whole transcript. Read from the trial's accessibility tree.
 
-**Picture cost.** Its shape comes from the file's header: 0.2 ms, 2 ms the first time. Decoding 1536×864: 23 ms the first time,
-then 5 ms; 5 MB. 1024×1024: 4 ms, 4 MB. Once per picture, not per width. `CoverThumbnailCache` and its 2,048 px stay.
+**Picture cost.** Its shape comes from the file's header: 0.2 ms, 2 ms the first time. Decoding 1536×864: 29 ms the first time,
+then 6 ms; 5 MB. 1024×1024: 5 ms, 4 MB. Once per picture, not per width. `CoverThumbnailCache` and its 2,048 px stay.
 
 ### Cases
 
-"Trial": seen there. "Arithmetic": only a core test.
+"Trial": measured there, the output is saved. "Arithmetic": only a core test.
 
 | Case | What happens | Proof |
 |---|---|---|
@@ -115,9 +135,11 @@ then 5 ms; 5 MB. 1024×1024: 4 ms, 4 MB. Once per picture, not per width. `Cover
 | Square | H = W: 832, rest 642 | trial |
 | Taller than square | H = W, cut equally at top and bottom | arithmetic |
 | Flat, H under 190 | B = H, rest 0, nothing to scroll up to | arithmetic |
-| H taller than the window | the bottom of the picture is a scroll away; a click shows it whole | trial |
+| H taller than the window | the bottom of the picture is a scroll away; a click shows it whole | trial, a picture |
 | Short meeting | rests, scrolls only up, never gets the bar | trial |
+| Short meeting, window narrower, lower, back | at rest | trial |
 | Width changes at rest / above / below | rest / same share of rest / same text at the same height | trial |
+| Width changes at the page's end | the end, and back where it was | trial |
 | Cover arrives, s ≤ 4 | goes to rest; the title moves from 52 to 206 pt | trial |
 | Cover arrives, s > 4 | the text doesn't move; the bar has a thumbnail if s is far enough | trial |
 | New cover, same shape | changes in place, nothing moves | arithmetic |
@@ -127,8 +149,8 @@ then 5 ms; 5 MB. 1024×1024: 4 ms, 4 MB. Once per picture, not per width. `Cover
 | The transcript is still being drawn while you scroll | nothing corrects you | trial |
 | File can't be read | quiet 190 pt band, no scrolling up, no Quick Look; the menu still has Remove Cover; bar without thumbnail | arithmetic |
 | Click on a time, following | the turn at a third of the height, 250 pt under the top at V = 760, clear of the bar | trial |
-| Pulled past the top | stretches from its bottom edge. On macOS 26 its left edge shows through the sidebar's glass meanwhile | trial |
-| Sidebar hidden | the band is also under the window's three buttons; the bar starts beside them | trial |
+| Pulled past the top | stretches from its bottom edge. On macOS 26 its left edge shows through the sidebar's glass meanwhile | trial, a picture |
+| Sidebar hidden | the band is also under the window's three buttons; the bar starts beside them | trial, a picture |
 
 ## Where everything goes
 
@@ -163,7 +185,8 @@ then 5 ms; 5 MB. 1024×1024: 4 ms, 4 MB. Once per picture, not per width. `Cover
 | File can't be read | grey, 190 pt | without thumbnail |
 | Demo | the folder's pictures; in the scripts a click opens nothing | same |
 
-Column of 440 pt: H 248, rest 58. Thumbnail 50 × 28, corner 5. Title 13 semibold, one line, cut at its end.
+Column of 792 pt (window 1,100, sidebar 300): H 446, rest 256. Of 440 pt: H 248, rest 58. Thumbnail 50 × 28, corner 5. Title 13
+semibold, one line, cut at its end.
 
 ## Texts
 
@@ -203,15 +226,15 @@ Everything else is as it is.
 | 3 | 4 | checks and pictures |
 | 4 | 5, then 6 | in order |
 
-Branch `feature/redesign-5-cover` from `main`. One builder can do 1 to 5.
+Branch `feature/redesign-5-cover` from `main` and this plan. One builder can do 1 to 5.
 
 ---
 
 ### Task 1: The arithmetic, in core
 
 **Files:**
-- Create: `Sources/KleothCore/Covers/CoverPlace.swift`
-- Test: `Tests/KleothCoreTests/CoverPlaceTests.swift`
+- Create: `Sources/KleothCore/Covers/CoverPlace.swift`, `Sources/KleothCore/Covers/CoverPageOffset.swift`
+- Test: `Tests/KleothCoreTests/CoverPlaceTests.swift`, `Tests/KleothCoreTests/CoverPageOffsetTests.swift`
 - `CoverHeroGeometry` stays until Task 3.
 
 **Interfaces, produced:**
@@ -234,6 +257,17 @@ public struct CoverPlace: Sendable, Equatable {
     public func stillCopyOpacity(at offset: CGFloat) -> CGFloat
     /// Home, Page Up, ↑: never past rest in one press.
     public func stop(from: CGFloat, wanted: CGFloat) -> CGFloat
+    /// Of the bar's button: 50 is only the thumbnail.
+    public static func barWidth(column: CGFloat, isSidebarHidden: Bool) -> CGFloat
+}
+
+/// Who moved the page, the reader or AppKit, and where it belongs after a change.
+public struct CoverPageOffset: Sendable, Equatable {
+    public struct Shape: Sendable, Equatable { public var width, visible, page: CGFloat; public var head: CoverPlace.Head }
+    /// The clip moved. Nothing is noted while the shape isn't the one of the last `settle`: AppKit cut it.
+    public mutating func moved(to offset: CGFloat, _ shape: Shape, text: CGFloat)
+    /// The page was laid out. Nil: it is where it belongs.
+    public mutating func settle(at offset: CGFloat, _ shape: Shape, text: CGFloat) -> CGFloat?
 }
 ```
 
@@ -274,9 +308,22 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 | `homeAndPageUpStopAtRest` | from 9,000 wanted 0: 278; from 278 wanted 0: 0; from 200 wanted 0: 0; from 9,000 wanted 8,380: 8,380 |
 | `reduceMotionMovesNothing` | move 0; stretch 1 at −60; copy 1 at rest and below, 0.5 at rest − 20, 0 at rest − 40 |
 | `pulledPastTheTopItStretches` | at −46.8 with H 468: 1.1; at 0 and below: 1 |
-| `brokenNumbers` | width 0, aspect 0 or not a number, offset not a number: finite results, nothing negative |
+| `brokenNumbers` | width 0, aspect 0 or not a number, offset not a number: finite results, no height under 0 |
+| `theBarLeavesRoomForTheButtons` | 792: 560; 652: 462; hidden 960: 560; 700: 360; 440: 50 |
 
-- [ ] **Step 3:** `swift test --filter CoverPlaceTests`. Expected: FAIL. Implement. Run again: PASS. `swift test`: all pass.
+`CoverPageOffsetTests` plays AppKit: it cuts the offset to the shorter page and calls `moved` before `settle`.
+
+| Test | Expected |
+|---|---|
+| `aShortPageStaysAtRestWhenItGetsNarrower` | 792 to 552 pt and back: 121, 256 |
+| `aLowerWindowMovesNothing` | clip 760 to 600 and back, short page: 256 |
+| `theEndIsLeftAndFoundAgain` | hour at its end, wider: the new end; back: where it was |
+| `aPageThatGrowsAfterACutStaysPut` | cut, then more transcript: no correction |
+| `theReaderIsNotCorrected` | scrolled by hand while blocks are drawn: nil |
+| `aCoverAfterARemovedOneOpensAtRest` | from 300 with a cover, removed, a new one: rest |
+| `pulledPastTheTopIsLeftAlone` | −40 while blocks are drawn: nil |
+
+- [ ] **Step 3:** `swift test --filter Cover`. Expected: FAIL. Implement. Run again: PASS. `swift test`: all pass.
 - [ ] **Step 4: Commit** `git commit -m "Where a meeting's cover rests"`
 
 ---
@@ -290,16 +337,17 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 **Interfaces:**
 - Consumes: `CoverPlace`.
 - Produces: `MeetingPageScroll.head: CoverPlace.Head` (set in `body`), `goToRest()`, `rest: CGFloat`, and `bar: MeetingBarModel`
-  with `isShown` and `showsTitle`, published only when they change. `MeetingPageMarker` gets the parts `.title` and `.text`;
-  `.page` and `.text` call `settle()` from `setFrameSize` and `setFrameOrigin`.
+  with `isShown`, `showsTitle` and `maxWidth`, published only when they change. `MeetingPageMarker` gets the parts `.title` and
+  `.text`; `.page` and `.text` call `settle()` from `setFrameSize` and `setFrameOrigin`, `.text` also when the view around it
+  moves.
+- `CoverThumbnailCache.aspect(url:modifiedAt:)`: reads the header, turned pictures too, and keeps it. `head` needs it.
 
 - [ ] **Step 1: Layout.** The page starts at the window's top: `.ignoresSafeArea(edges: .top)` on the scroll view. First a box as high as
       `CoverPlace.height`, by a `Layout` that takes the width it is offered, so always visible scroll bars are right. Under it the
       parts, at least V − B high. Until Task 3 the box holds today's picture.
 - [ ] **Step 2: Parts in two groups.** Title, facts, lines and cards; then the rest, whose top is the `.text` marker.
-- [ ] **Step 3: `settle()`.** Keep place, W, head and the marker's y. On a change: new offset by `CoverPlace`, not past the end,
-      `setBoundsOrigin` and `reflectScrolledClipView`. A `boundsDidChange` counts as scrolled only when it isn't our own and W and
-      head are those of the last `settle()`: AppKit moves the clip itself while the page has another width.
+- [ ] **Step 3: `settle()`.** `CoverPageOffset` decides; `setBoundsOrigin` and `reflectScrolledClipView` do it. Called by the markers and
+      by the clip's `frameDidChange`. A `boundsDidChange` that isn't our own goes to `moved`. `bar.maxWidth` is set here.
 - [ ] **Step 4: Keys.** `stop(from:wanted:)` for Home, Page Up and ↑. Page Up and Down by our own distance, animated as AppKit does, not
       animated with Reduce Motion. 52 pt more overlap than today. `transcriptIsOnScreen` leaves out the top 52 pt.
 - [ ] **Step 5: Demo.** `DemoPage.offset` and `DemoDirector`'s helpers are measured from the picture's top. "At rest" is
@@ -314,20 +362,18 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 - Create: `Views/Meeting/MeetingCover.swift` (picture), `Views/Meeting/MeetingPageBar.swift` (bar, its button, the window)
 - Rename: `Views/MeetingCoverBand.swift` to `Views/MeetingCoverMenu.swift`; it keeps only the menus
 - Modify: `Views/MeetingDetailView.swift`, `Views/Meeting/MeetingPageHeader.swift` (marker, sort priority),
-  `Views/MeetingCoverTile.swift` (size from the header), `Sources/KleothCore/Setup/MeetingText.swift`
+  `Sources/KleothCore/Setup/MeetingText.swift`
 - Delete: `Sources/KleothCore/Covers/CoverHeroGeometry.swift`, `Tests/KleothCoreTests/CoverHeroGeometryTests.swift`
 
-- [ ] **Step 1: Picture.** `CoverThumbnailCache.aspect(url:modifiedAt:)` reads the header, turned pictures too, and keeps it. Slide,
-      stretch and still copy by `.visualEffect` with `.frame(in: .scrollView)`, as today, with the numbers of `CoverPlace`. A plain
+- [ ] **Step 1: Picture.** Slide, stretch and still copy by `.visualEffect` with `.frame(in: .scrollView)`, as today, with the numbers of `CoverPlace`. A plain
       `Button`; context menu, help and legend as today; sort priority 1. A file that can't be read: no button.
 - [ ] **Step 2: Bar.** The mask in `MeetingDetailView.fade` gets a 52 pt hole at the top while `bar.isShown`, in a view of its own that alone
       watches the bar; a hairline under it. `MeetingBarButton` in the toolbar: thumbnail through the cache at 100 px, the title with
-      `showsTitle`. Its `maxWidth` is W − 190, with the sidebar hidden W − 340, at most 560; under 160 only the thumbnail. Tried at
-      window widths of 440, 520 and 700 with the sidebar hidden: Copy and "…" stay right.
+      `showsTitle`, as wide as `bar.maxWidth` at most.
 - [ ] **Step 3: Window.** A small view in the page's background counts the meeting pages in its window. The first sets
       `titlebarAppearsTransparent`, `titleVisibility = .hidden` and its observer; the last one gone sets both back. `ToolbarItem { Spacer() }`
       before Copy.
-- [ ] **Step 4: Below macOS 26:** the gradient over the picture; none on a page without one; it takes no clicks.
+- [ ] **Step 4: Below macOS 26:** the gradient in the picture's box, at the window's top while the picture is there; it takes no clicks.
 - [ ] **Step 5:** Test for `backToTitle`. `swift test`, `swift build --package-path app`. **Commit**
       `git commit -m "The cover rests as a band, with a slim bar"`
 
@@ -338,35 +384,42 @@ func whatIsSeenIsTheMiddleOfThePicture(offset: Double) {
 **Files:** `DemoPageChecks.swift`, `DemoPage.swift`, `DemoDirector.swift:154,337-378`, `DemoMeetingPictures.swift`,
 `app/branding-src/demo/make-pages-data.ts`
 
-- [ ] **Step 1: Data.** A meeting with a square cover (1024×1024), one with a cover and three sentences, one whose `cover.jpg` is no
-      picture. Invented, as the others.
-- [ ] **Step 2: `page` script.** `DemoPage` gets `states`: a run loop observer before CoreAnimation's commit that notes offset and width of
+- [ ] **Step 1: Data.** December 2025: an hour with a cover, a square cover (1024×1024), a cover and three sentences, a `cover.jpg` that
+      is no picture. Invented, as the others. Day 113 stays without a cover: its checks measure from 0.
+- [ ] **Step 2: `DemoPage`.** Its window ignores `setFrame`, or the hosting view would change it. `resize(to:)` sets `pinned`. The first
+      check is that the column got another width. `click` and `find` measure from the frame as it is then.
+- [ ] **Step 3: `DemoDirector`.** `measureSections` leaves out the top 52 pt, `scroll(toSection:)` stops 52 + 14 pt above the title. The
+      `meeting` script runs once.
+- [ ] **Step 4: `page` script.** What is expected comes from `CoverPlace` and `MeetingPageScroll.rest`, never a number of the trial: the
+      sidebar is 300 pt, so a window of 1,100 has a column of 792 and rests at 256. `DemoPage` gets `states`: a run loop observer before CoreAnimation's commit that notes offset and width of
       every state. A cover arrives by a changed `RecentMeeting` in memory; the folder is not written to. A click on the picture is noted
       instead of opening Quick Look: the panel would come up on the user's screen.
 
 | Check | Expected |
 |---|---|
 | Open the hour, a short one, the square one; then four quickly one after another | every state is at rest |
-| Width 1,100 to 700 and back in steps of 40: at rest, half way up, at the top, 120 pt below, in the transcript | each state as `CoverPlace` says |
+| Width 1,100 to 760 and back in steps of 20: the short one at rest; the hour at rest, half way up, at the top, 120 pt below, 9,000 down, at the end | each state as `CoverPlace` says; back where it was |
+| Height 760 to 600 to 960 and back, the short one and the hour, at rest | at rest |
 | A cover arrives, changes to a square one, goes; at 0, 60 and 6,000 pt; once with "Drawing a cover…" | the `.text` marker stays within 0.5 pt, or the page is at rest |
-| Home from the transcript, Home again; Page Up from 100 pt below rest | 278, 0; 278 |
-| Page Down from rest | 620 pt further at V = 760 |
+| Home from the transcript, Home again; Page Up from 100 pt below rest | rest, 0; rest |
+| Page Down from rest, the hour | V − 140 further |
 | Swipe up while the hour is still drawn | the offset is the swipe's, no correction |
 | Click on the band, on the whole picture, on the bar | noted, noted, at rest |
-| The bar at H − 52 and H − 51, and in the short meeting | no, yes, never |
+| The bar at H − 52 and H − 51 of the hour, and in the short meeting | no, yes, never |
 | The bar's colour beside the page's, light and dark | equal |
 | Dictations after a meeting, and back | its title is shown and the title bar isn't clear; hidden and clear again |
-| Copy and "…" with a title of 120 characters, 700 and 1,100 pt wide, sidebar shown and hidden | in the window's right corner |
+| Copy and "…" with a title of 120 characters, window 1,100, 960 and 760, and 460 with the sidebar hidden | in the window's right corner |
+| Window 960×640, a cover, at rest (design §1.1) | the first three tasks are seen whole, above the player |
 | The list scrolled under its header, title bar clear | no row shows through |
 
-- [ ] **Step 3: See each check fail once:** without `settle()`, without the title's observer, with a painted bar, with AppKit's `pageUp`.
+- [ ] **Step 5: See each check fail once:** without `settle()`, without the cut offset, without the title's observer, with a painted bar, with AppKit's `pageUp`.
       Note it in the commit.
-- [ ] **Step 4: `cover` script.** Light and dark: at rest, half way up, 0, H − 40, H + 300; the square one at rest and at 0; short;
-      unreadable; no cover at 0 and 200. Light only: 440 and 1,100 pt of column, the whole screen, Reduce Motion at rest, −20 and −40.
+- [ ] **Step 6: `cover` script.** Light and dark: at rest, half way up, 0, H − 40, H + 300; the square one at rest and at 0; short;
+      unreadable; no cover at 0 and 200; 960×640 at rest. Light only: 440 and 1,100 pt of column, the whole screen, Reduce Motion at rest, −20 and −40.
       `pages`: the pages drawn whole stay at rest.
-- [ ] **Step 5: Run** both under `caffeinate -d -u -i -s` (with the display off the window server gives empty pictures) and look at every
+- [ ] **Step 7: Run** both under `caffeinate -d -u -i -s` (with the display off the window server gives empty pictures) and look at every
       picture beside the mockups. Once more with the app linked for 14.4, for the old look.
-- [ ] **Step 6: Commit** `git commit -m "Checks and pictures of the cover"`
+- [ ] **Step 8: Commit** `git commit -m "Checks and pictures of the cover"`
 
 ---
 
@@ -391,7 +444,7 @@ swift build && swift test
 swift build --package-path app && swift test --package-path app
 KLEOTH_NO_INSTALL=1 KLEOTH_SMOKE_FRAMES="$D/smoke" bash app/make-app.sh release
 bun app/branding-src/demo/make-pages-data.ts "$D/data"
-for S in page cover pages rating; do
+for S in page cover pages rating meeting; do
   KLEOTH_DEMO_SCRIPT=$S KLEOTH_DEMO_FRAMES="$D/$S" caffeinate -d -u -i -s bash app/branding-src/demo/make-app-demos.sh "$D/data"
 done
 git grep -nE 'CoverHeroGeometry|MeetingCoverBand' -- app/Sources Sources Tests
@@ -405,7 +458,7 @@ git grep -nE 'CoverHeroGeometry|MeetingCoverBand' -- app/Sources Sources Tests
 ### Task 6: Review and release
 
 - [ ] Independent review of the branch against this page: Review Focus first, then Cases. Fixes in KleothCore with a test that failed first.
-- [ ] The owner looks at the pictures and answers the choices below before the release.
+- [ ] The owner looks at the pictures before the release.
 - [ ] Merge when CI is green. Release by `docs/RELEASING.md` and install it on both Macs.
 - [ ] Neither a test nor a picture covers these. Say so in the report: a real trackpad and mouse, the feel of scrolling up; Quick Look opening;
       VoiceOver itself; Reduce Motion switched on in macOS; full screen; a screen wider than 1,280 pt; macOS 14 and 15.
@@ -417,7 +470,9 @@ git grep -nE 'CoverHeroGeometry|MeetingCoverBand' -- app/Sources Sources Tests
 
 ## The owner's choices
 
-| Choice | Built unless you say otherwise | Instead |
+Decided on 2026-12-24: as built, in all three.
+
+| Choice | Built | Instead |
 |---|---|---|
 | Letting go half way up | it stays there | jump to the band or to the whole picture; one notch of a mouse wheel then never leaves the band |
 | Home and Page Up | stop at the band, pressed again they show the whole picture | straight to the top of the picture |
