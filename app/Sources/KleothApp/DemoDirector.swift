@@ -163,7 +163,7 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(script == .settings || script == .pages ? 600 : script == .page ? 480 : 150))
+            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover].contains(script) ? 600 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in

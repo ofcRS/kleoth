@@ -7,8 +7,8 @@ import SwiftUI
 /// they should, and that the window is given back. What is expected comes from `CoverPlace`, never from a number.
 extension DemoDirector {
     func coverChecks(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
-        let wide = 5, bare = 113, hour = 115, square = 116, short = 117, damaged = 118
-        guard let covers, let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged]) else { return }
+        let wide = 5, bare = 113, hour = 115, square = 116, short = 117, damaged = 118, light = 119
+        guard let covers, let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged, light]) else { return }
         let size = CGSize(width: 1_100, height: 760)
 
         func check(_ isTrue: Bool, _ what: String) {
@@ -284,6 +284,28 @@ extension DemoDirector {
         add(window, "960×640, at rest")
         window.close()
 
+        // MARK: The buttons on a cover
+
+        for (appearance, name, day) in [(NSAppearance.Name.aqua, "light, on a dark cover", wide), (.darkAqua, "dark, on a light cover", light)] {
+            let window = await history(appearance)
+            guard let page = await open(day) else { return }
+            let isDark = appearance == .darkAqua
+            for (offset, isOnCover, place) in [(page.rest, true, "opened"), (.greatestFiniteMagnitude, false, "scrolled down"), (page.rest, true, "and back")] {
+                window.scroll(to: offset)
+                let start = CACurrentMediaTime()
+                // It can take long in a window that nobody sees. Without this the next check would prove nothing.
+                func follows() -> Bool { window.buttons(2).allSatisfy { ($0.glass < 0.3) == (isOnCover != isDark) } }
+                while !follows(), CACurrentMediaTime() - start < 40 { await hold(0.05) }
+                let isFollowing = follows()
+                check(isFollowing, "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)")
+                await window.settleGlass()
+                let contrast = window.buttons(2).map { ($0.contrast * 10).rounded() / 10 }
+                check(contrast.count == 2 && contrast.allSatisfy { $0 > 4.5 }, "\(name), \(place): Copy and … can be read (\(contrast))")
+                add(window, "\(name), \(place)")
+            }
+            window.close()
+        }
+
         // MARK: Colours
 
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
@@ -316,8 +338,8 @@ extension DemoDirector {
 /// `cover`: the page's top as pictures, light and dark.
 extension DemoDirector {
     func coverScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
-        let wide = 5, bare = 113, hour = 115, square = 116, short = 117, damaged = 118
-        guard let covers, let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged]) else { return }
+        let wide = 5, bare = 113, hour = 115, square = 116, short = 117, damaged = 118, light = 119
+        guard let covers, let meetings = meetingsByDay(recording, [wide, bare, hour, square, short, damaged, light]) else { return }
         defer { MeetingPageModel.demoReducesMotion = false }
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             let size = CGSize(width: 1_100, height: 760)
@@ -325,7 +347,7 @@ extension DemoDirector {
             func shot(_ caption: String, _ offset: (CoverPlace) -> CGFloat) async {
                 guard let page = MeetingPageModel.demoShown?.scroll else { return failures.append("\(caption): no page") }
                 window.scroll(to: offset(page.place))
-                await hold(0.6)
+                await window.settleGlass()
                 add(window, "\(name) · \(caption) · \(Int(page.offset ?? -1)) pt")
             }
             func open(_ day: Int) async {
@@ -442,6 +464,25 @@ extension DemoPage {
         guard let image = capture() else { return [] }
         let scale = CGFloat(image.width) / window.frame.width
         return Self.pixels(image, CGRect(x: point.x * scale, y: (window.frame.height - point.y) * scale, width: 1, height: 1))
+    }
+
+    /// The last ones of the toolbar. `glass`: how light most of it is, 0 to 1. `contrast`: between the darkest and the
+    /// lightest inside it (WCAG: 4.5 can be read).
+    func buttons(_ count: Int) -> [(glass: Double, contrast: Double)] {
+        guard let image = capture() else { return [] }
+        let scale = CGFloat(image.width) / window.frame.width
+        return toolbarItems.sorted { $0.minX < $1.minX }.suffix(count).map { item in
+            let inside = CGRect(x: item.minX + 12, y: window.frame.height - item.midY - 8, width: item.width - 24, height: 16)
+            let pixels = Self.pixels(image, inside.applying(CGAffineTransform(scaleX: scale, y: scale)).integral)
+            let light = stride(from: 0, to: pixels.count - 2, by: 3).map { i in
+                zip(pixels[i..<i + 3], [0.2126, 0.7152, 0.0722]).reduce(0.0) { sum, part in
+                    let value = Double(part.0) / 255
+                    return sum + part.1 * (value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4))
+                }
+            }.sorted()
+            guard let dark = light.first, let bright = light.last else { return (0, 0) }
+            return (light[light.count / 2], (bright + 0.05) / (dark + 0.05))
+        }
     }
 
     func row(fromTop y: CGFloat, x: ClosedRange<CGFloat>) -> [Int] {

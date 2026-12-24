@@ -51,6 +51,15 @@ import SwiftUI
 
     func capture() -> CGImage? { DemoDirector.picture(of: window) }
 
+    /// Glass takes the colour of what is under it within about 1 s, but only in a window that is being drawn. Nobody sees
+    /// this one: mostly a capture is enough to draw it.
+    func settleGlass() async {
+        for _ in 0..<25 {
+            _ = capture()
+            try? await Task.sleep(for: .seconds(0.05))
+        }
+    }
+
     /// The page's lines, read off the window, with their place in it; none of the sidebar's.
     func lines() -> [(text: String, frame: CGRect)] {
         guard let image = capture() else { return [] }

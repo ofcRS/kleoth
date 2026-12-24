@@ -85,7 +85,7 @@ type Meeting = {
   summary?: object;
   tier?: "local-whisper" | "sota-scribe";
   /** 16:9, 1:1, or a file that is no picture. */
-  cover?: "wide" | "square" | "damaged";
+  cover?: "wide" | "square" | "light" | "damaged";
   failure?: Failure;
   microphoneMissing?: boolean;
   outdatedSummary?: boolean;
@@ -249,6 +249,7 @@ const meetings: Meeting[] = [
     turns: [[0, "Is the pier free?"], [1, "It is."], [0, "Good."]],
   },
   { day: 118, title: "A picture that broke", ...complete, summary: relaunchSummary("A picture that broke"), cover: "damaged" },
+  { day: 119, title: "White paint", ...complete, summary: relaunchSummary("White paint"), cover: "light" },
 ];
 
 /** Every turn says which one it is, so a picture shows where the page is. */
@@ -288,6 +289,10 @@ for (const m of meetings) {
     const picture = join(ROOT, "docs/assets/social-preview.png");
     const size = m.cover === "square" ? "1024:1024" : "1536:864";
     if (m.cover === "damaged") writeFileSync(join(dir, "cover.jpg"), "not a picture");
+    else if (m.cover === "light") {
+      const boxes = "drawbox=x=0:y=640:w=1536:h=224:color=0xD9E4E2:t=fill,drawbox=x=700:y=250:w=136:h=390:color=0xD98C5F:t=fill";
+      await $`ffmpeg -loglevel error -y -f lavfi -i color=c=0xF1EAD7:s=1536x864 -vf ${boxes} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
+    }
     else await $`ffmpeg -loglevel error -y -i ${picture} -vf ${`scale=${size}:force_original_aspect_ratio=increase,crop=${size}`} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
   }
   if (m.failure || m.microphoneMissing || m.outdatedSummary) {
