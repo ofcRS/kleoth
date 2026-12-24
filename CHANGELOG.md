@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-24
+
 ### Added
 
 - A slim bar with the meeting's title while you read. A click goes back to the title.
@@ -10,6 +12,7 @@
 
 - A meeting opens on a band of its cover. Scroll up for the whole picture.
 - Home goes to the title, pressed again to the whole cover.
+- macOS may ask once for the Keychain after this update: click Always Allow.
 
 ### Fixed
 

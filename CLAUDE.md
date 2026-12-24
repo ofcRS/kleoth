@@ -956,7 +956,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.12.0 (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1719 / CLI 25 / capture 124,
   both builds, the release smoke test, every state as pictures, the `page` script. Not yet: real clicks and keys in the running app, the
   sound with headphones that change, a real reminder, VoiceOver, Reduce Motion, macOS 14–15.
-- `feature/redesign-5-cover` (2026-12-24): redesign stage 5, the cover. Verified: core 1744 / CLI 25 / capture 124, both builds, the
+- v0.13.0 (`feature/redesign-5-cover`, 2026-12-24): redesign stage 5, the cover. Verified: core 1744 / CLI 25 / capture 124, both builds, the
   release smoke test, the `page` script (237 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
   mouse, Quick Look, VoiceOver, Reduce Motion switched on in macOS, full screen, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`

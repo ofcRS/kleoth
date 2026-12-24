@@ -99,7 +99,7 @@ film() { # <script> <out dir>
   sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
     "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page: 480 s, pages and settings: 600 s)
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages and settings: 600 s)
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
   done

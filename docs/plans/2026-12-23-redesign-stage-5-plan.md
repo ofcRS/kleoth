@@ -231,6 +231,11 @@ Everything else is as it is.
 - A throw from far below can end inside the picture.
 - The gradient below macOS 26 stays at the window's top while the picture is there and is cut with it. Fixed to the picture itself
   it would be in the middle of it once scrolled up.
+- A cover that arrives during a jump (0.2 s) renews the jump. Home or a click on the slim bar in the next 0.15 s or so can then
+  end at the turn instead of the title; a second Home puts it right. Without the renewal any cover during a jump could stop it
+  up to 2,100 pt short, so it stays (`MeetingPageScroll.swift:115`).
+- A jump without animation that starts while an animated one runs can lose to it (`MeetingPageScroll.swift:374`). Seen only by
+  calling the two directly, 0 of 36 through the page. `stop()` before it is the likely fix, untested.
 
 ## Review Focus
 
