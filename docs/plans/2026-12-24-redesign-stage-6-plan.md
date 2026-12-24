@@ -50,6 +50,11 @@ from the right edge, nothing goes behind a »:
 
 Jumps in one step (1,180 and 1,440 to 760, 780, 860, 990 and back) end the same. The old look has the same places.
 
+**Stage 5's `page` script** in this layout: 231 checks passed, 4 failed. Two came from a click at a fixed height of 420 pt: at 565 pt
+of page the picture is 318 high, so the click played the transcript, and the next check found the page following. Two were Copy and
+"…" 158 and 178 pt from the corner after a jump from 1,100 to 760 and 780, cured by the frame named below. The whole script has to
+pass at the end of this stage.
+
 **Three columns are worse,** the design's way out. The toolbar's first item stands over the list there: the slim bar is at x
 234, not over the page, and a click at the page's left edge does nothing. At 860 and 760 pt the columns are cut on the left, by
 36 and 86 pt. Not used.
@@ -69,6 +74,10 @@ binding makes SwiftUI widen the window by 230 pt, the system's button cuts the c
 small screen) the sidebar shows and the page is cut at its right, until the sidebar is hidden or the window gets wide. That
 needs `.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()` on the content. The same frame also cured a jump
 from 1,100 to 760 that left Copy and "…" 158 pt from the corner.
+
+**The first opening after the update.** A window saved at 960×640 would open without the sidebar, and Dictations would look gone. So
+the first opening makes a window under 1,180 pt that wide, as far as the screen allows and never off it. Then
+`dev.kleoth.window.wasWidened` is set, and it never happens again.
 
 **List width** min(wanted, window − 230 − 441), at least 260: a list of 420 pt needs 1,091. The divider is ours: 1 pt drawn, 9
 pt to grab, saved as `dev.kleoth.window.listWidth`. A step costs 0.3 s with an hour of transcript open, 22 ms with a short one,
@@ -98,9 +107,9 @@ isn't one here (not tried). What it finds stays: title or date at once, every wo
 
 **Dictations in one `List` with rows that open in place** work with 1,080 rows: closing one takes 53–85 ms. Four findings:
 
-- A tap gesture on a row stops the List from selecting. So a row opens when the selection changes by a click. ↑ and ↓ say so
-  first (`onKeyPress`, `.ignored`), and then nothing opens (tried: two times ↓ moved the selection by 2, Space opened that one).
-  The open row alone has a tap gesture, which closes it.
+- A tap gesture on a row stops the List from selecting, and a selection says too little: a closed row stays selected, so a third
+  click changes nothing, and a reload or a delete selects a row too. So a row opens and closes by the click itself, the action of
+  the list's `NSTableView`, which AppKit sends for a click on any row and never for a key. With ⌘ or ⇧ held nothing opens.
 - The system's highlight is a blue block over the whole width, over the day too. The mockup has a grey box around the row. So
   `selectionHighlightStyle = .none` on the list's `NSTableView`, found through our own marker, and the row draws the box. If the
   table isn't found, the blue one shows.
@@ -109,7 +118,12 @@ isn't one here (not tried). What it finds stays: title or date at once, every wo
 
 **A sentence that is missing in the design: Transcribe All sends.** The sound stays on the Mac, but after each transcript a
 summary is written: the text goes to the user's AI, and the automations and covers that are on run for each of these meetings.
-So the button asks first, with the lines every such button has (`MeetingText.newSummary`).
+So the button asks first, with the lines every such button has (`MeetingText.newSummary`), and says when covers are billed.
+
+**What it covers.** Search and filter are cleared on entering Not transcribed or a repeating group. N is the number of rows shown that are not being worked
+on: a search typed there narrows both. The meetings are taken at the click on the button and are the ones asked about; one that got
+a transcript meanwhile is left alone. Transcribe for several selected ones is the same: only those without a transcript, the same
+question. At 0 not transcribed the window goes to Meetings.
 
 **macOS 14 and 15 are not here.** In the old look every place is right, and the clicks on bar, filter and dictations work. The
 parts it needs are old: `NavigationSplitView` with a binding (13), a wide `.navigation` item (0.13.0 ships one), `onKeyPress`
@@ -137,9 +151,9 @@ Every row of the design's §6.1, first table.
 | Dictation page: icon, app, time, length | time left, app right, length in the open row's line; the icon goes | 6 |
 | Its chips Cleaned up, Raw, As heard, Merged, Added after, Replaced, Selection changed, Copied only | one line in the open row | 6 |
 | Its models and engine, in tooltips | tooltip of that line | 6 |
-| "Polished", "Raw transcript", "Replaced text" | the text; "Heard: …"; Show Replaced Text | 6 |
-| Its Copy menu | Copy, Copy What Was Heard in the open row and on right-click | 6 |
-| Not transcribed: reason, Try again in cloud, on device, Show Audio in Finder | in the row, also closed; Finder on right-click | 6 |
+| "Polished", "Raw transcript", "Replaced text" | the text; "Heard: …"; Show Replaced Text with Copy Replaced Text | 6 |
+| Its Copy menu | Copy, Copy What Was Heard, Copy Replaced Text: in the open row and on right-click | 6 |
+| Not transcribed: reason, Try again in cloud, on device, "The text is copied to the clipboard…", Show Audio in Finder | in the row, also closed; Finder on right-click | 6 |
 | Several dictations: count and Delete | rows stay as they are; ⌫ or right-click | 6 |
 | Screen recordings: list, viewer, toolbar | the same, beside the sidebar | 6 |
 | "Meeting saved" on the pill, `kleoth://meeting/<id>`, other links and Shortcuts, the shortcut | the same, see Links | 6 |
@@ -149,7 +163,8 @@ Every row of the design's §6.1, first table.
 ## Links
 
 One call for all: `MainWindow.shared.show(_:)`. It sets section and selection at once, also with no window open, and counts
-`requests`; the menu bar's label opens the window on that. Nothing waits for `onChange` in a view that isn't there yet, so
+`requests`; the menu bar's label opens the window on that, also for a request that came before the label was there (a link that starts
+Kleoth). Nothing waits for `onChange` in a view that isn't there yet, so
 `HistoryRouting`, the three request counters, `selectedMeetingID` and `selectedRecordingID` go.
 
 | From | Today | New |
@@ -176,7 +191,7 @@ resets all: it opens on Meetings and the newest, as today.
 | Some of several are gone | the others |
 | Cleared by hand | nothing, "Select a meeting."; a new meeting changes nothing |
 | First meeting of an empty list | it |
-| Another section, or the filter | the same if it is in it, else its newest |
+| Another section, or the filter | the same if it is in it, else its newest. Nothing in it, or the facts not read yet: the same, and once more when they are read |
 | Typing in the search field | the same, also when its row is hidden (as today) |
 | Its transcript is done, in Not transcribed | the same: the page stays, the row leaves |
 | Folder can't be read | kept, for when it can |
@@ -194,10 +209,10 @@ resets all: it opens on Meetings and the newest, as today.
 | Settings can't be read | today's notice with Allow Access above the rows; the last known folder |
 | A failed start | today's line, above the rows of every section |
 | A meeting records | red strip above the rows: "Recording", clock, Stop. Its title and the click come with the call page, stage 8 |
-| Not transcribed | the header's second line: Transcribe All 48 On-device. Those being worked on aren't counted; off with the reason while settings can't be read |
+| Not transcribed | above the rows: Transcribe All 48 On-device, for the rows shown. Those being worked on aren't counted; off with the reason while settings can't be read |
 | A repeating group falls under three | Meetings |
 | No dictations | "No dictations yet. Hold fn and shift to start.", or "Dictation is off." Open Settings |
-| A dictation failed | "Not transcribed. *reason*", Try Again in the Cloud, Try Again On-device |
+| A dictation failed | "Not transcribed. *reason*", Try Again in the Cloud, Try Again On-device, and what they do |
 | Its sound is gone | "The saved sound is gone." Delete |
 
 An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minHeight`).
@@ -212,21 +227,24 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 | Sidebar | Library, Meetings, Dictations, Screen recordings; Unfinished, Not transcribed; Repeating |
 | Filter button | Only with Tasks for You; its help: Open tasks for you, last 30 days |
 | Row | 13:30 · 42 min · Wren, Ines +2. Under a minute "35 s", from an hour "1 h 04 min" (`LengthText.short`) |
-| Row, VoiceOver | *title*, *state*, *day*, *time*, *length*, *people*, 2 tasks for you. The first sentence is the hint |
+| Row, VoiceOver | *title*, *state*, *day*, *time*, *length*, *people*, 2 tasks for you, Webhook failed, found in the transcript: *words*. The first sentence is the hint |
 | Days | Today, Yesterday, Friday, 18 December; another year is said |
-| Transcribe All | Transcribe All 48 On-device. Asks: "Transcribe 48 meetings on this Mac?", "One after another. After each:", the lines of `newSummary`. Transcribe, Cancel |
+| Transcribe All | Transcribe All 48 On-device. Asks: "Transcribe 48 meetings on this Mac?", "One after another. After each:", the lines of `newSummary`, "Each cover is billed to your OpenRouter account." Transcribe, Cancel |
 | Strip | Recording, Stop |
 | Open dictation | 19 seconds · cleaned up · Russian · Safari |
 | … as heard | left as heard: a chat app / under 24 words / *the stored reason* |
 | … into a field | merged with the selection / added after the selection / replaced the selection / the selection had changed |
 | … not pasted | copied, not pasted |
-| Its buttons | Copy, Copy What Was Heard, Show Replaced Text |
+| Its buttons | Copy, Copy What Was Heard, Show Replaced Text, Copy Replaced Text |
+| Failed dictation | The cloud gets the sound (ElevenLabs). The text is copied to the clipboard when it's ready. |
+| Dictation, VoiceOver | *time*, *text*, *app*, *line*; value Open or Closed; action Open or Close |
 | Pill's menu | Dictations… |
 | After this meeting, Dismiss | Hides the mark in the list. Nothing runs again by itself. |
 
 ## Known limits
 
 - Transcribe All can't be stopped, as any queued job today. Quitting stops it; what isn't transcribed stays listed.
+- A meeting recorded meanwhile waits behind all of them, and so does the update of Kleoth.
 - A tiled or full-screen window under 1,000 pt with the sidebar opened cuts the page at its right.
 - Dragging the divider or the window's edge over an hour of transcript moves in steps of 0.3 s.
 - Repeating is empty without calendar access (§5.4).
@@ -269,6 +287,8 @@ public struct WindowColumns: Sendable, Equatable {
     public func list(wanted: CGFloat) -> CGFloat
     /// Wider to the right, moved left where the screen ends.
     public static func frame(_ frame: CGRect, width: CGFloat, screen: CGRect) -> CGRect
+    /// The first opening after the update; nil: it stays.
+    public static func firstFrame(_ frame: CGRect, screen: CGRect, wasWidened: Bool) -> CGRect?
 }
 
 public struct MeetingSelection: Sendable, Equatable {
@@ -278,7 +298,7 @@ public struct MeetingSelection: Sendable, Equatable {
     public mutating func pick(_ ids: Set<String>, shown: [String])
     public mutating func open(_ id: String)         // a link
     public mutating func reload(all: [String], shown: [String])
-    public mutating func enter(shown: [String])     // a section or the filter
+    public mutating func enter(shown: [String])     // a section or the filter; empty: stays
 }
 ```
 
@@ -395,8 +415,8 @@ extension MeetingPageFacts {
 }
 ```
 
-- Tasks for you: `AfterMeetingReminders.items(in:userNames:everyone: false)` without the ticked ones. Ticks that can't be read
-  count as open. Nobody's tasks don't count.
+- Tasks for you: those whose `MeetingPageFacts.owner` is `.you`, without the ticked ones. Ticks that can't be read count as open.
+  `AfterMeetingReminders.items` isn't used: it takes nobody's tasks too.
 - 30 days are calendar days back from now, by the start, else by the day. A meeting without either isn't in the filter.
 - Files go through `MeetingFiles`: `meta.json`, `speakers.json`, `summary.json`, `tasks.json`. One that can't be read leaves its
   part empty.
@@ -524,15 +544,19 @@ view, sizes, sheets and questions of `HistoryView.swift:189-211`), `WindowSideba
       while searching, the found words. Cover 56 pt as today. ⌫, double-click, Return, right-click and the question for five or
       more covers move over unchanged. The sentence is left out when the title takes two lines (`ViewThatFits`). Facts: the 40
       newest first, then all; again when the list, a tick, the user's name or `contentRevision` changes.
-- [ ] **Step 5: Renaming.** The list uses the page's `MeetingTitleEditor` and always `leave()`: a job that starts writes what
-      was typed first; a title given during a job is kept (`renameWhenDone`) and written when the job ends or the app quits.
-      Until then the row shows it: `waitingTitles` is published. Another row, section, link, the window's close: the same. Esc
-      drops it. Today `commitRename` empties the field and then the refused title is lost (`HistoryView.swift:501`).
+- [ ] **Step 5: Renaming.** The list uses the page's `MeetingTitleEditor`. A job that starts writes what was typed first. Return
+      saves; a refused title stays in the field with the reason under it. Another row, section, link, the window's close: a
+      title that can't be written is kept (`waitingTitles`, published) and the row shows it. One refused by a job is written
+      when the job ends; one refused by the disk shows its reason in the row and is tried again when Kleoth is activated and at
+      the quit. Esc drops it. Today `commitRename` empties the field and then the refused title is lost (`HistoryView.swift:501`).
 - [ ] **Step 6: `loadRecentMeetings`** says when the folder can't be read (`@Published isFolderReadable`) instead of only
       emptying the list. `reload` isn't called on the selection then.
-- [ ] **Step 7: Not transcribed.** Transcribe All asks, then calls `transcribeOnDevice(_:receiver:onlyWithoutTranscript: true)`
-      for each, newest first: the existing serial queue. The `SummaryReceiver` is made at the click, so another AI later gets
-      nothing. Its automations: what `afterSummary(in:)` gives for any of them, each once.
+- [ ] **Step 7: Not transcribed.** Transcribe All and Transcribe for several ask, then call
+      `transcribeOnDevice(_:receiver:onlyWithoutTranscript: true)` for each, newest first: the existing serial queue. The
+      `SummaryReceiver` is made at the click, so another AI later gets nothing. Its automations: what `afterSummary(in:)` gives
+      for any of them, each once. Marking each one reads the folder again on the main thread: measure 50, and mark them as one
+      batch if it stalls. The questions (this one, covers, deleting a dictation, Remove Transcription, the names) stand on the
+      window's root, each on a view of its own: two on one view, and one never opens; on a page, a link takes them away.
 - [ ] **Step 8: Screen recordings:** list and viewer in the same `HStack`, no split view of their own. The viewer's smallest
       width 460 becomes 440.
 - [ ] **Step 9: VoiceOver.** A row is one element with `MeetingRowText.spoken` and the sentence as its hint. The strip is a
@@ -548,10 +572,10 @@ thread, no limit). Gone: `DictationsListView.swift`, `DictationDetailView.swift`
 
 - [ ] **Step 1:** The page. Day 110 pt, time 48, text and app: at most 870 pt together, the text at most 744, in the middle of a
       wider page. Under 700 pt of page the day stands over its first row.
-- [ ] **Step 2:** Opening as in Decisions. Only one row is open. The selected text of an open row can be marked with the mouse.
-      Buttons in the row don't close it.
-- [ ] **Step 3:** Try Again in a closed row; while it runs "Transcribing…" with a spinner. "Copied to the clipboard." after it,
-      as today. A refusal (no key) is said in the row.
+- [ ] **Step 2:** Opening as in Decisions. Only one row is open. The text of an open row can be marked with the mouse. Buttons
+      in the row don't close it. VoiceOver: the row's value is Open or Closed, with an action for the other.
+- [ ] **Step 3:** Try Again in a closed row, with the line that says where the sound goes; while it runs "Transcribing…" with a
+      spinner. "Copied to the clipboard." after it, as today. A refusal (no key) is said in the row.
 - [ ] **Step 4:** ⌘C (`onCopyCommand`), ⌫, Space, right-click as in the design. Delete asks; a row being transcribed can't be
       deleted.
 - [ ] **Step 5:** Filter, open row and selection live in `MainWindow`. Rows are `Equatable`: opening one must not build the
@@ -609,15 +633,15 @@ new `DemoWindowChecks.swift`, `app/branding-src/demo/make-pages-data.ts`, `make-
 | Check | Expected |
 |---|---|
 | Widths 1,440 to 760 in steps of 20 and in one step, back | columns as `WindowColumns`; the page at rest; Copy and "…" in the corner; the slim bar over the page |
-| The sidebar's button at 860; ⌃⌘S; hidden, then wide; closed and opened again | 1,000 wide; the same; stays hidden; still hidden |
+| In a real SwiftUI `Window` below the desktop picture (the demo's own window has a fixed size): the sidebar's button at 860; ⌃⌘S; hidden by the user at 1,440; closed and opened again; the first opening at 960 | 1,000 wide; the same; stays hidden, header and bar in their places; still hidden; 1,180 once |
 | Each of the seven links, window closed, on Dictations, with a search | section, row and page |
 | Every row of Selection | as there |
 | A title typed, then: a job starts, Return during the job, another row, another section, a link, the window closes, Esc | written; waits and is shown; written … ; not |
 | ⌘-click three; ⌫; right-click | three; the newest; the menu's items |
 | Filter on, off, nothing found; Not transcribed; a group | what `MeetingList` says; the counts beside the sidebar's |
-| Transcribe All, Cancel; Transcribe with a held transcriber | nothing; each waits, then runs one by one |
+| Transcribe All, Cancel; with a search; Transcribe with a held transcriber; several selected, one with a transcript | nothing; only the rows shown; each waits, then runs one by one; that one is left alone |
 | A task ticked on the page | the filter loses the meeting |
-| Dictations: click, click again, another, ↓ ↓, Space, ⌘C, a filter, back from Meetings | as in Task 5 |
+| Dictations: click, again, a third time, another, ↓ ↓ and a click, Space, ⌘C, a filter, one deleted, back from Meetings | as in Task 5; a delete, a filter and a reload open nothing |
 | Meetings to Dictations and back, a row far down | the row is in sight |
 | Folder taken away, and back | the text; the same meeting open |
 | 600 meetings: open, scroll, one title, one row removed | timings in the log, compared by hand with the table above |
