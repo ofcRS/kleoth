@@ -24,6 +24,7 @@
 ### Fixed
 
 - A transcript could be replaced without a copy after a failed new transcription.
+- A Cloud transcription no longer starts when its result could not be saved (a locked file, a folder without write access).
 - After a switch to another transcript version, `kleoth show --meta` and connected AI apps could name the wrong AI for its summary.
 - A summary that can't be read no longer hides the transcript.
 - A failed search in Reminders could add a task twice.
