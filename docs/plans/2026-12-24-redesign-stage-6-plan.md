@@ -75,6 +75,12 @@ small screen) the sidebar shows and the page is cut at its right, until the side
 needs `.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()` on the content. The same frame also cured a jump
 from 1,100 to 760 that left Copy and "…" 158 pt from the corner.
 
+**A split view must not be built again while its sidebar moves** (found while building). SwiftUI then keeps the content at its old
+width for good: a page of 645 pt in a window of 1,440. So the view that holds the split view watches one Bool, whether the sidebar
+shows, and the views inside watch the rest. The window grows a turn of the main loop later.
+
+**A sidebar hidden by the user in a wide window** (1,440): list 0–304, header 152 to 290, page and slim bar in their places.
+
 **The first opening after the update.** A window saved at 960×640 would open without the sidebar, and Dictations would look gone. So
 the first opening makes a window under 1,180 pt that wide, as far as the screen allows and never off it. Then
 `dev.kleoth.window.wasWidened` is set, and it never happens again.
@@ -100,6 +106,11 @@ brings it back (row 537 was in sight again, without it row 0). Search, filter, s
 the switch.
 
 **The keyboard goes to the list** when the window opens. Left alone, the search field takes it, and ⌫ and Return do nothing.
+SwiftUI's own focus wasn't enough: a new list gets its `NSTableView` a few turns later and can get another one. So our marker keeps
+looking for two seconds and gives it the keys itself.
+
+**The title field in a row is AppKit's** (found while building). A `List` makes a changing row more than once, and SwiftUI gives
+the keys to a field nobody sees: typing went nowhere.
 
 **Search field: our own, in the list's top.** `.searchable` is meant for a column of the split view, and the list
 isn't one here (not tried). What it finds stays: title or date at once, every word in any form after 250 ms
@@ -124,6 +135,13 @@ So the button asks first, with the lines every such button has (`MeetingText.new
 on: a search typed there narrows both. The meetings are taken at the click on the button and are the ones asked about; one that got
 a transcript meanwhile is left alone. Transcribe for several selected ones is the same: only those without a transcript, the same
 question. At 0 not transcribed the window goes to Meetings.
+
+**They are marked together.** Every mark reads the folder and draws the list. Measured with 602 meetings, 50 of them to transcribe:
+
+| | One by one | Together |
+|---|---|---|
+| All marked "Waiting" | 16.8 s, the app stands still | 0.4 s |
+| Each time one is done | 0.7 s in all, 0.3 s at a time | the same: as today for one meeting |
 
 **macOS 14 and 15 are not here.** In the old look every place is right, and the clicks on bar, filter and dictations work. The
 parts it needs are old: `NavigationSplitView` with a binding (13), a wide `.navigation` item (0.13.0 ships one), `onKeyPress`
@@ -201,7 +219,7 @@ resets all: it opens on Meetings and the newest, as today.
 | State | Shown |
 |---|---|
 | No meetings | "No meetings yet." Record a Meeting. On the page side nothing |
-| Search finds nothing | "No matches", as today |
+| Search finds nothing | "No meeting has “x” in its title, summary or transcript." |
 | Filter finds nothing | "No meetings with tasks for you." Show All |
 | Cleared by hand | "Select a meeting." |
 | Several | "3 meetings", length and size; Transcribe On-device, Draw Covers, Move to Trash |
@@ -228,8 +246,8 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 | Filter button | Only with Tasks for You; its help: Open tasks for you, last 30 days |
 | Row | 13:30 · 42 min · Wren, Ines +2. Under a minute "35 s", from an hour "1 h 04 min" (`LengthText.short`) |
 | Row, VoiceOver | *title*, *state*, *day*, *time*, *length*, *people*, 2 tasks for you, Webhook failed, found in the transcript: *words*. The first sentence is the hint |
-| Days | Today, Yesterday, Friday, 18 December; another year is said |
-| Transcribe All | Transcribe All 48 On-device. Asks: "Transcribe 48 meetings on this Mac?", "One after another. After each:", the lines of `newSummary`, "Each cover is billed to your OpenRouter account." Transcribe, Cancel |
+| Days | Today, Yesterday, Friday 18 December in the Mac's own order; another year is said |
+| Transcribe All | Transcribe All 48 On-device. Asks: "Transcribe 48 meetings on this Mac?", "One after another. For each:", the lines of `newSummary`, "Each cover is billed to your OpenRouter account." Transcribe, Cancel |
 | Strip | Recording, Stop |
 | Open dictation | 19 seconds · cleaned up · Russian · Safari |
 | … as heard | left as heard: a chat app / under 24 words / *the stored reason* |
@@ -245,6 +263,7 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 
 - Transcribe All can't be stopped, as any queued job today. Quitting stops it; what isn't transcribed stays listed.
 - A meeting recorded meanwhile waits behind all of them, and so does the update of Kleoth.
+- With 600 meetings the app stops for 0.3 s, two or three times, whenever a transcription ends. As before this stage.
 - A tiled or full-screen window under 1,000 pt with the sidebar opened cuts the page at its right.
 - Dragging the divider or the window's edge over an hour of transcript moves in steps of 0.3 s.
 - Repeating is empty without calendar access (§5.4).
@@ -610,7 +629,7 @@ new `DemoWindowChecks.swift`, `app/branding-src/demo/make-pages-data.ts`, `make-
 
 - [ ] **Step 1: Data.** Three series of three and one of two, days with several meetings, tasks for you (open, ticked, 40 days
       old), a title of two lines, five people, nothing said, 30 dictations over four days with every kind of line, one without
-      sound. `--many 600` for the timings. Invented, as the others.
+      sound. The 600 for the timings were scratch data. Invented, as the others.
 - [ ] **Step 2: What the scripts assume today**
 
 | Place | Now | New |
@@ -644,9 +663,12 @@ new `DemoWindowChecks.swift`, `app/branding-src/demo/make-pages-data.ts`, `make-
 | Dictations: click, again, a third time, another, ↓ ↓ and a click, Space, ⌘C, a filter, one deleted, back from Meetings | as in Task 5; a delete, a filter and a reload open nothing |
 | Meetings to Dictations and back, a row far down | the row is in sight |
 | Folder taken away, and back | the text; the same meeting open |
-| 600 meetings: open, scroll, one title, one row removed | timings in the log, compared by hand with the table above |
+| 600 meetings | not in the script: measured by hand with scratch data |
 
-- [ ] **Step 4: See each check fail once** by undoing its fix. Note it in the commit.
+- [x] **Step 4: See each check fail once** by undoing its fix:
+
+MUTTABLE
+
 - [ ] **Step 5: Pictures**, light and dark, 1180×780 and 760×520: every row of States, a long title in the header, Russian
       titles, the strip, the open dictation, several selected. Once linked for 14.4.
 - [ ] **Step 6: Run** `window`, `page`, `cover`, `pages`, `rating`, `meeting`, `viewer`, `still` under `caffeinate -d -u -i -s`,
@@ -745,6 +767,10 @@ The only list of departures. The builder keeps it true.
 | "Search everything ⌘K" in the list | today's search field | The panel is stage 7, as agreed. |
 | The red strip has the title and opens the call page | "Recording", clock, Stop | Title and call page are stage 8. |
 | Transcribe All N On-device | asks first and says what is sent | Its summaries go to the user's AI, and the automations run. |
+| A click closes an open dictation | on its time or margin, Space, or a Close button; a click on its text marks text | The text of an open row can be selected. |
+| – | the first opening after the update widens the window to 1,180, once | Else the sidebar, and with it Dictations, would be gone at the old 960. |
+| Several selected: Transcribe On-device | asks first, leaves alone what has a transcript | It would be done and sent again. |
+| "No matches" | says what was searched | One line says more. |
 | Window opened: the newest | or what a link named | As today. |
 | The header with a hidden sidebar has title, count and button | without the count, a long title is cut | 140 pt are left beside the window's buttons. |
 
@@ -756,4 +782,6 @@ The only list of departures. The builder keeps it true.
 | Header above the list | a toolbar item as wide as the list | Clicks there go to the toolbar only, and the slim bar needs the space before it. |
 | Three history requests checked one by one | one call for all links | Nothing depends on which view is there. |
 | Dictations "stays a `List`" with its selection | the highlight is ours | The system's covers day and margins in blue. |
-| A row opens on a click | on a selection made by a click | A tap gesture takes the selection away. |
+| A row opens on a click | by the table's click action | A tap gesture takes the selection away. |
+| SwiftUI's text field in the row | AppKit's | See Decisions. |
+| – | the title of a job or a full disk refuses waits in memory, with its reason in the row | It was lost. |

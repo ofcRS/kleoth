@@ -97,6 +97,8 @@ extension DemoDirector {
         await soon("closing it is noticed") { !main.isOpen }
         guard let again = await open() else { return failures.append("no window the second time") }
         window = again
+        layout.opened(in: window)  // As the next start does.
+        await hold(0.3)
         columns(false, 960, "opened again: hidden, and not made wider a second time")
         await size(wide)
         await toggle()

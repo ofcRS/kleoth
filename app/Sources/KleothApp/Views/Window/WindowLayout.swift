@@ -90,7 +90,7 @@ import SwiftUI
 
     // MARK: - The window
 
-    fileprivate func opened(in window: NSWindow) {
+    func opened(in window: NSWindow) {
         self.window = window
         // After SwiftUI gave it the saved frame.
         DispatchQueue.main.async { [self] in
