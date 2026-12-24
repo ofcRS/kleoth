@@ -137,6 +137,23 @@ extension DemoDirector {
         check(returned == 0, "Home after a click on a time stays, 20 times (\(returned) came back)")
         check(steps > 4, "and the way to the time is animated (\(steps) states)")
 
+        // One that still ran took the place of the next one's.
+        for gap in [0.08, 0.12, 0.17] {
+            var off: [CGFloat] = []
+            for _ in 0..<8 {
+                MeetingPageModel.demoShown?.play(from: 900)
+                await hold(0.6)
+                for _ in 0..<4 { await window.press(.nextTime, wait: gap) }
+                MeetingPageModel.demoShown?.player.toggle()
+                await hold(0.5)
+                let landed = page.offset ?? -1
+                MeetingPageModel.demoShown?.showHeardTurn()
+                await hold(0.5)
+                if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
+            }
+            check(off.isEmpty, "15 s on, four times every \(Int(gap * 1_000)) ms: the page is at the turn that is heard (\(off.count) of 8 not, \(off))")
+        }
+
         // MARK: Clicks and the bar
 
         window.scroll(to: page.rest)

@@ -145,6 +145,7 @@ import SwiftUI
         static let home = scroll(NSHomeFunctionKey, 115), end = scroll(NSEndFunctionKey, 119)
         static let pageDown = scroll(NSPageDownFunctionKey, 121), pageUp = scroll(NSPageUpFunctionKey, 116)
         static let down = scroll(NSDownArrowFunctionKey, 125), up = scroll(NSUpArrowFunctionKey, 126)
+        static let nextTime = Key(characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), code: 124, modifiers: [.option, .function, .numericPad])
         static let copySummary = Key(characters: "C", code: 8, modifiers: [.command, .shift])
 
         private static func scroll(_ key: Int, _ code: UInt16) -> Key {
@@ -152,7 +153,7 @@ import SwiftUI
         }
     }
 
-    func press(_ key: Key) async {
+    func press(_ key: Key, wait: Double = 0.3) async {
         let isCommand = key.modifiers.contains(.command)
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             let event = NSEvent.keyEvent(
@@ -162,7 +163,7 @@ import SwiftUI
             if type == .keyDown, isCommand, window.performKeyEquivalent(with: event) { break }
             window.sendEvent(event)
         }
-        try? await Task.sleep(for: .seconds(0.3))
+        try? await Task.sleep(for: .seconds(wait))
     }
 
     /// Three lines of the wheel over the page.

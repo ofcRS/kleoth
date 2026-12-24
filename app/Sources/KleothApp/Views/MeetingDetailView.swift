@@ -119,6 +119,11 @@ import SwiftUI
         show(player.playing.index)
     }
 
+    /// For a demo's checks: where the page should be.
+    func showHeardTurn() {
+        if let turn = player.playing.index { scroll.show(turn: turn, isAnimated: false) }
+    }
+
     // MARK: - Keys
 
     /// Has the focus when the page has it (`MeetingPageFocus`).

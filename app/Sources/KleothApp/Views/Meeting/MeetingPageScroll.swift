@@ -216,6 +216,8 @@ import SwiftUI
     /// SwiftUI finds the target and jumps there; the way there is ours. Its own animated `scrollTo` runs a second time
     /// when the page is moved after it: Home after a click on a time came back to the turn one time in seven.
     fileprivate func glide(_ jump: () -> Void) {
+        // One that still runs would be taken for the jump.
+        stop()
         glidesFrom = view?.contentView.bounds.minY
         jump()
     }
@@ -270,6 +272,10 @@ import SwiftUI
     /// Trackpad, wheel and scroller; never our own scrolling.
     private func startedByHand() {
         isFollowing = false
+        stop()
+    }
+
+    private func stop() {
         if destination != nil, let clip = view?.contentView { scroll(to: clip.bounds.minY, isAnimated: false) }
     }
 
