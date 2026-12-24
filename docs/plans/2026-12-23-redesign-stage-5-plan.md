@@ -61,8 +61,11 @@ text is worked out from two heights that are reported: the picture's box (`.pict
 **One layout pass has several steps.** The document gets its height first, then the page, then its parts, and in between a view is
 still converted to where it was. The first build settled in between and was wrong: a short page 1,100 to 1,080 pt went to 232.5
 for 244, a swipe while blocks were drawn lost 72 of 240 pt, a second cover moved the text by 214 pt. So `settle()` waits until
-document, page, picture and the first text agree. If they never do in this pass, it looks once more before CoreAnimation takes
-the frame (`BeforeCommit`). This also covers the case that something above and something below the text change by the same height.
+document, page, picture and the first text agree. The last part to report finds them so, also when a lower cover and a new line
+leave the page as high as it was.
+
+**Another cover, as high as the old one** (1,536 × 864 and 1,365 × 768) gives no part a new size, so nothing reports. The page
+compared the pictures' shapes and took the reader's next scroll for AppKit's: 4,600 went back to 4,000. It compares the heights now.
 
 | Way | Opening | Window 1,100 to 860 pt, at rest | Verdict |
 |---|---|---|---|
@@ -94,6 +97,13 @@ below rest to the top of the picture. Page Down keeps 10 + 78 (player) + 52 (bar
 
 **A click on a time, then Home.** SwiftUI's animated `scrollTo` started a second time after Home and brought the page back, 6 of 40
 times; not animated, 0 of 40. So SwiftUI only finds the turn and the way there is animated here (`glide`): 0 of 40.
+
+**A jump during a jump.** ⌥→ four times quickly ended at a wrong turn, 10 of 36 times: a step of the first way was taken for the second
+jump. `glide` stops what still runs. A cover that came during a jump stopped it short, 22 of 40 times: SwiftUI finds the turn
+again. Both 0 now.
+
+**Copy and "…" on a cover.** The glass follows the picture up to 3 s later. A menu with `.menuIndicator(.hidden)` keeps its old
+colour then: "…" was black on black (contrast 1.1). Without the modifier it has a small arrow and 14.6. The bar's width still fits.
 
 **The scroller** begins under the bar (`contentMargins(.top, 52, for: .scrollIndicators)`), or the hole in the mask cuts its knob.
 
@@ -478,6 +488,8 @@ git grep -nE 'CoverHeroGeometry|MeetingCoverBand' -- app/Sources Sources Tests
 - [ ] Merge when CI is green. Release by `docs/RELEASING.md` and install it on both Macs.
 - [ ] Neither a test nor a picture covers these. Say so in the report: a real trackpad and mouse, the feel of scrolling up; Quick Look opening;
       VoiceOver itself; Reduce Motion switched on in macOS; full screen; a screen wider than 1,280 pt; macOS 14 and 15.
+      AppKit's `scrollToVisible` (Tab, VoiceOver) can put what it shows under the slim bar: it counts from the window's top, and
+      the views it asks are SwiftUI's, so there is nothing of ours to correct it in.
 - [ ] Give the user this list, and nothing longer: 1. Open yesterday's meeting, scroll up to the whole picture, press Home twice.
       2. Scroll down, click the bar. 3. Open a long meeting, scroll to the middle, make the window narrow and wide again.
       4. Read in a meeting while New Cover draws.

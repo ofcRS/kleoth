@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1743 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1744 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -669,9 +669,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   toolbar item. The bar's surface is a hole in the page's mask: a painted one has another colour.
 - Only `MeetingPageScroll` sets that page's offset, in the layout pass. AppKit moves the clip itself when the document gets
   shorter; `CoverPageOffset` tells that from the reader. In one pass document, page and parts get their sizes one after the
-  other and `convert` is wrong in between: settle only when they agree (`isLaidOut`), else in `BeforeCommit`. A marker
+  other and `convert` is wrong in between: settle only when they agree (`isLaidOut`). A marker
   reports a new size, never that it moved: work places out from heights. No `.scrollTargetBehavior`: each width is laid out twice. No animated
   `proxy.scrollTo`: moved by us after it, the page came back one time in seven. SwiftUI jumps, `MeetingPageScroll.glide` animates.
+- No `.menuIndicator(.hidden)` on a toolbar menu over a picture: its label doesn't follow the glass, black on black. Glass follows
+  only in a window that is drawn: a demo's picture needs `DemoPage.settleGlass()` first.
 - A meeting's page clears its window's title bar and hides the title (`MeetingPageWindow`): SwiftUI shows it again with every
   new title, so it is observed; the last page gives both back. A toolbar item wider than its room goes behind a » with its
   neighbours, and AppKit doesn't look again when it shrinks (`fitBar`).
@@ -954,8 +956,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.12.0 (`feature/redesign-4-meeting-page`, 2026-12-24): redesign stage 4, the meeting page. Verified: core 1719 / CLI 25 / capture 124,
   both builds, the release smoke test, every state as pictures, the `page` script. Not yet: real clicks and keys in the running app, the
   sound with headphones that change, a real reminder, VoiceOver, Reduce Motion, macOS 14–15.
-- `feature/redesign-5-cover` (2026-12-24): redesign stage 5, the cover. Verified: core 1743 / CLI 25 / capture 124, both builds, the
-  release smoke test, the `page` script (215 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
+- `feature/redesign-5-cover` (2026-12-24): redesign stage 5, the cover. Verified: core 1744 / CLI 25 / capture 124, both builds, the
+  release smoke test, the `page` script (237 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
   mouse, Quick Look, VoiceOver, Reduce Motion switched on in macOS, full screen, macOS 14–15.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
