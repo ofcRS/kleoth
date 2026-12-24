@@ -241,14 +241,19 @@ public struct DictationLogEntry: Codable, Sendable, Identifiable, Hashable {
     /// The parsed `timestamp`, or nil when it isn't ISO-8601. Tolerates
     /// fractional seconds so a hand-edited or future-written file still shows a
     /// time in the UI.
-    public var date: Date? {
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: timestamp) { return date }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: timestamp)
-    }
+    public var date: Date? { Self.plain.date(from: timestamp) ?? Self.fractional.date(from: timestamp) }
+
+    // Safe on any thread, and slow to make.
+    nonisolated(unsafe) private static let plain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     /// The canonical way to stamp a new entry.
     public static func isoTimestamp(_ date: Date) -> String {
