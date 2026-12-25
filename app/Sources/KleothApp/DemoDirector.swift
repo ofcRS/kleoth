@@ -138,6 +138,12 @@ final class DemoDirector {
     /// A script hands its keys to its window itself, so one that comes from macOS was typed by the user, for another app.
     /// Then the run ends at once, and the key is not looked at.
     private static func leaveTheUsersKeys() {
+        // AppKit asks to be in front before it shows an alert, and sometimes macOS lets it.
+        for name in ["activateIgnoringOtherApps:", "activate"] {
+            guard let method = class_getInstanceMethod(NSApplication.self, Selector((name))) else { continue }
+            let stay: @convention(block) (NSApplication) -> Void = { _ in }
+            method_setImplementation(method, imp_implementationWithBlock(stay))
+        }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { _ in
             MainActor.assumeIsolated { quit("the user's keys came here") }
             return nil
