@@ -204,6 +204,26 @@ extension DemoDirector {
             }
         }
 
+        // From the end of the list. A row that comes from above stops under the day's name, not half behind it.
+        func place(of id: String) -> Int {
+            // As the table counts: every day has a row of its own.
+            MeetingList.days(main.rows).flatMap { [nil] + $0.meetings.map { $0.id as String? } }.firstIndex(of: id) ?? -1
+        }
+        var behind: [Int] = []
+        for id in main.rows.prefix(9).map(\.id) {
+            window.table.map { $0.scrollRowToVisible($0.numberOfRows - 1) }
+            await hold(0.3)
+            main.show(.meeting(id))
+            await hold(0.4)
+            guard let table = window.table else { return failures.append("no list") }
+            let row = table.rect(ofRow: place(of: id)), sight = table.visibleRect
+            if row.minY < sight.minY + table.rect(ofRow: 0).height - 1 || row.maxY > sight.maxY + 1 { behind.append(place(of: id)) }
+        }
+        check(behind.isEmpty, "a link from further down: the row is clear of the day's name (\(behind))")
+        await window.press(.down)
+        check(main.selection.ids == [main.rows[9].id], "and an arrow key goes on from there (\(main.rows.firstIndex { main.selection.ids.contains($0.id) } ?? -1), row \(window.table?.selectedRow ?? -1))")
+        main.show(.meeting(harbour.id))
+
         // MARK: Typing in the search field
 
         main.show(.meetings)
@@ -230,15 +250,7 @@ extension DemoDirector {
         recording.loadRecentMeetings()
         await hold(0.3)
         check(main.selection.ids == [harbour.id], "a reload keeps the selection")
-        let row = { (title: String) -> Int in
-            // Every day has a row of its own.
-            var at = 0
-            for day in MeetingList.days(main.rows) {
-                at += 1
-                for meeting in day.meetings { if meeting.title == title { return at }; at += 1 }
-            }
-            return -1
-        }
+        let row = { (title: String) in main.rows.first { $0.title == title }.map { place(of: $0.id) } ?? -1 }
         window.table?.scrollRowToVisible(0)
         await hold(0.3)
         for (title, keys) in [("Call with Ines", NSEvent.ModifierFlags()), ("Paint for the winter", .command), (newest.title, .command)] {

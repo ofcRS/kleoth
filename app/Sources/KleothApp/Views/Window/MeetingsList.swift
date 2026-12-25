@@ -41,6 +41,9 @@ struct MeetingsList: View, @MainActor Equatable {
     let controller: RecordingController
     let covers: CoverController
 
+    @State private var found = Found()
+    private final class Found { weak var table: NSTableView? }
+
     static func == (one: Self, other: Self) -> Bool {
         one.days == other.days && one.selected == other.selected && one.renaming == other.renaming
     }
@@ -74,13 +77,29 @@ struct MeetingsList: View, @MainActor Equatable {
             // A row out of sight has no field.
             .onChange(of: renaming) { _, renaming in if renaming != nil { show(scroll) } }
         }
-        .background(ListMarker())
+        .background(ListMarker { [found] in found.table = $0 })
     }
 
     /// Brings the selected row into sight.
     private func show(_ scroll: ScrollViewProxy) {
         let selected = MainWindow.shared.selection.ids
-        if let first = days.lazy.flatMap(\.rows).first(where: { selected.contains($0.id) })?.id { scroll.scrollTo(first) }
+        // As the table counts: every day's name is a row.
+        let all = days.flatMap { [nil] + $0.rows.map(Optional.some) }
+        guard let place = all.firstIndex(where: { $0.map { selected.contains($0.id) } ?? false }), let first = all[place]?.id else { return }
+        scroll.scrollTo(first)
+        // SwiftUI leaves a row from above half under the day's name, which stays over the list.
+        DispatchQueue.main.async {
+            guard let table = found.table, table.numberOfRows == all.count, let list = table.enclosingScrollView,
+                  MainWindow.shared.selection.ids == selected else { return }
+            // A row far from those drawn is shown as selected, but the arrow keys would go on from the one before.
+            if selected.count == 1, MainWindow.shared.renaming == nil, table.selectedRowIndexes != [place] {
+                table.selectRowIndexes([place], byExtendingSelection: false)
+            }
+            let top = place == 1 ? 0 : table.rect(ofRow: place).minY - table.rect(ofRow: 0).height
+            guard table.visibleRect.minY > top else { return }
+            list.contentView.scroll(to: CGPoint(x: list.contentView.bounds.minX, y: top))
+            list.reflectScrolledClipView(list.contentView)
+        }
     }
 
     private func meetings(_ ids: Set<RecentMeeting.ID>) -> [RecentMeeting] { controller.recentMeetings.filter { ids.contains($0.id) } }
