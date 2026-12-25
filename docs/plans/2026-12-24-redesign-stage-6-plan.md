@@ -279,6 +279,8 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
   `OutlineListCoordinator.diffRows` calls `endUpdates`, and AppKit measures the row heights a second time inside its own measuring. No
   code of ours is in it, the window before logged it too, and the rows are right afterwards.
 - The script checks neither ⌫ on meetings (it would fill the real Trash), nor ⌃⌘S as a key, nor a tiled or full-screen window.
+- `page` depends on the state of the Mac: with the screen locked it failed on "the buttons' glass follows", this branch before the
+  review too, and with other jobs loading the Mac on places and jumps.
 
 **Found on the way, not from this stage:** since 0.12.0 the demo's window took the keyboard as soon as a script clicked in it, and what the
 user typed in another app came to its fields. It no longer can, and a run ends when a key comes from macOS. An alert could still bring the
