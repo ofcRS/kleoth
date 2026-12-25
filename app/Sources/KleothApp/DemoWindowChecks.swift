@@ -483,14 +483,23 @@ extension DemoDirector {
         check(asked == 1, "two clicks ask once (\(asked))")
         guard await answer("Cancel") else { return }
         isAnswered = false
+        let another = all().filter { $0.id == shown[1] }
+        questions.transcribe(one, controller: recording)
+        questions.transcribe(another, controller: recording)
+        await hold(0.1)
+        isAnswered = true
+        await soon("the question comes") { asked == 2 }
+        check(questions.transcription?.meetings == another, "clicked on another selection meanwhile, it is about that one")
+        guard await answer("Cancel") else { return }
+        isAnswered = false
         questions.transcribe(one, controller: recording)
         await hold(0.1)
         questions.windowClosed()
         isAnswered = true
         await hold(0.3)
-        check(asked == 1 && questions.transcription == nil, "closing the window takes it back")
+        check(asked == 2 && questions.transcription == nil, "closing the window takes it back")
         questions.transcribe(one, controller: recording)
-        await soon("a click asks again") { asked == 2 }
+        await soon("a click asks again") { asked == 3 }
         guard await answer("Cancel") else { return }
         count2.cancel()
         questions.loadStatus = { await $0.refreshProviderStatus() }
