@@ -123,7 +123,7 @@ private struct MeetingsPage: View {
     private func title(_ all: [ListedMeeting]) -> String {
         switch main.section {
         case .notTranscribed: WindowText.notTranscribed
-        case .repeating(let key): MeetingList.repeating(all).first { $0.id == key }?.title ?? WindowText.repeating
+        case .repeating(let key): main.repeating(all).first { $0.id == key }?.title ?? WindowText.repeating
         default: WindowText.meetings
         }
     }

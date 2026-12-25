@@ -7,7 +7,7 @@ struct WindowSidebar: View {
     @ObservedObject private var main = MainWindow.shared
 
     var body: some View {
-        let all = main.all, waiting = all.filter { !$0.isTranscribed }.count, repeating = MeetingList.repeating(all)
+        let all = main.all, waiting = all.filter { !$0.isTranscribed }.count, repeating = main.repeating(all)
         List(selection: Binding(get: { main.section }, set: { if let section = $0 { main.enter(section) } })) {
             Section(WindowText.library) {
                 row(WindowText.meetings, "person.2", all.count, .meetings)

@@ -84,6 +84,9 @@ import Testing
         #expect(groups.map(\.id) == ["s7", "s6", "s5", "s4", "s3"])
         #expect(groups[0].title == "Harbour weekly, new time" && groups[0].count == 3)
         #expect(MeetingList.repeating([]).isEmpty)
+        #expect(MeetingList.repeating(all, open: "s1").map(\.id) == ["s7", "s6", "s5", "s4", "s3", "s1"], "the open one stays")
+        #expect(MeetingList.repeating(all, open: "s5").map(\.id) == ["s7", "s6", "s5", "s4", "s3"])
+        #expect(MeetingList.repeating(all, open: "two").map(\.id) == ["s7", "s6", "s5", "s4", "s3"], "under three it doesn't repeat")
     }
 
     @Test(arguments: [

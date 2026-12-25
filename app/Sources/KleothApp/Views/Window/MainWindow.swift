@@ -193,10 +193,15 @@ import SwiftUI
         readFacts()
     }
 
+    /// The sidebar's groups, the open one among them.
+    func repeating(_ all: [ListedMeeting]) -> [MeetingList.Repeating] {
+        if case .repeating(let key) = section { MeetingList.repeating(all, open: key) } else { MeetingList.repeating(all) }
+    }
+
     private func leaveEmptySection(_ all: [ListedMeeting]) {
         switch section {
         case .notTranscribed where all.allSatisfy(\.isTranscribed): enter(.meetings)
-        case .repeating(let key) where hasAllFacts && !MeetingList.repeating(all).contains { $0.id == key }: enter(.meetings)
+        case .repeating(let key) where hasAllFacts && !repeating(all).contains { $0.id == key }: enter(.meetings)
         default: break
         }
     }

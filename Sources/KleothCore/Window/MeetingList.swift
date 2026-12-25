@@ -74,8 +74,9 @@ public enum MeetingList {
         shown.filter { !$0.isTranscribed && !$0.isWorking }.map(\.id)
     }
 
-    /// At least three of one series, the five with the latest meeting, named as that one.
-    public static func repeating(_ all: [ListedMeeting]) -> [Repeating] {
+    /// At least three of one series, the five with the latest meeting, named as that one. `open` stays when five others
+    /// are newer.
+    public static func repeating(_ all: [ListedMeeting], open: String? = nil) -> [Repeating] {
         var groups: [Repeating] = [], places: [String: Int] = [:]
         for meeting in all {
             guard let key = meeting.facts?.seriesKey, !key.isEmpty else { continue }
@@ -86,7 +87,8 @@ public enum MeetingList {
                 groups.append(Repeating(id: key, title: meeting.title, count: 1))
             }
         }
-        return Array(groups.filter { $0.count >= 3 }.prefix(5))
+        let repeating = groups.filter { $0.count >= 3 }
+        return repeating.prefix(5) + repeating.dropFirst(5).filter { $0.id == open }
     }
 
     public static func dayTitle(_ date: Date) -> String { DayTitle(now: Date(), calendar: .current, locale: .current).text(date) }

@@ -524,7 +524,7 @@ extension DemoPage {
     /// The sidebar marks the section that is shown. SwiftUI can lose that when a count changes with it.
     var sidebarSelects: Bool {
         guard let sidebar = views({ ($0 as? NSTableView)?.effectiveStyle == .sourceList }).first as? NSTableView else { return false }
-        let main = MainWindow.shared, repeating = MeetingList.repeating(main.all)
+        let main = MainWindow.shared, repeating = main.repeating(main.all)
         let after = main.all.allSatisfy(\.isTranscribed) ? 5 : 7
         let row = switch main.section {
         case .meetings: 1
