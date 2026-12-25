@@ -14,23 +14,35 @@ import Testing
         case jobBegins, jobEnds
         /// Kleoth's own job.
         case summarized(String)
+        /// The same, with a title that isn't the summary's: the calendar's.
+        case named(String)
         case diskGoes, diskComes
-        /// The title is to be saved: the field is left, a job begins or ends, Kleoth is used again.
+        /// The title is to be saved: the field is left, a job begins or ends, Kleoth is used again or quits.
         case save
     }
 
     private static let placeholder = "Recording · Dec 25, 10:00"
 
-    /// The title in the file at the end, and whether the typed one was dropped for another.
-    private func run(_ events: [Event]) -> (file: String, isDropped: Bool) { run(Self.placeholder, events) }
-    private func run(_ title: String, _ events: [Event]) -> (file: String, isDropped: Bool) {
-        var file = title, summary: String?, hasDisk = true, typed: TypedTitle? = TypedTitle(over: title), isDropped = false
-        func save() {
+    /// The title in the file at the end, and whether the typed one was dropped for another. The files are real: what the store writes
+    /// isn't always what was typed.
+    private func run(_ events: [Event]) throws -> (file: String, isDropped: Bool) { try run(Self.placeholder, events) }
+    private func run(_ title: String, _ events: [Event]) throws -> (file: String, isDropped: Bool) {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("typed-title-\(UUID().uuidString)")
+        let dir = base.appendingPathComponent("meeting-2026-01-05-100000"), store = MeetingStore(baseDir: base)
+        defer { try? FileManager.default.removeItem(at: base) }
+        func write(_ title: String, summary: String?) throws {
+            try store.save(in: dir, raw: nil, transcript: Transcript(utterances: [Utterance(speakerId: "speaker_0", text: "the lens")]),
+                           summary: summary.map { MeetingSummary(title: $0, tldr: "The lens.", overview: "", actionItems: [], perSpeakerHighlights: []) },
+                           summaryMarkdown: nil, speakerMap: nil, metadata: MeetingMetadata(title: title, date: "2026-01-05"))
+        }
+        func file() throws -> String { try store.loadMetadata(in: dir).title }
+        try write(title, summary: nil)
+
+        var hasDisk = true, typed: TypedTitle? = TypedTitle(over: title), isDropped = false
+        func save() throws {
             guard hasDisk, let now = typed else { return }
-            switch now.verdict(file: file, summary: summary) {
-            case .write:
-                file = now.text
-                typed?.saved()
+            switch try store.renameMeeting(in: dir, to: now) {
+            case .write: typed?.saved()
             case .nothing: break
             case .keepTheOther:
                 typed = nil
@@ -40,60 +52,90 @@ import Testing
         for event in events {
             switch event {
             case .type(let text): typed?.type(text)
-            case .renamedElsewhere(let title): file = title
-            case .summarizedElsewhere(let title):
-                summary = title
-                file = title
-            case .jobBegins: typed?.jobBegan(file: hasDisk ? file : nil)
-            case .summarized(let title):
-                summary = title
-                file = title
+            case .renamedElsewhere(let title), .named(let title): try store.renameMeeting(in: dir, to: title)
+            case .summarizedElsewhere(let title), .summarized(let title): try write(title, summary: title)
+            case .jobBegins: typed?.jobBegan(file: hasDisk ? try file() : nil)
             case .jobEnds:
-                typed?.jobEnded(file: hasDisk ? file : nil)
-                save()
+                typed?.jobEnded(file: hasDisk ? try file() : nil)
+                try save()
             case .diskGoes: hasDisk = false
             case .diskComes: hasDisk = true
-            case .save: save()
+            case .save: try save()
             }
         }
-        return (file, isDropped)
+        return (try file(), isDropped)
     }
 
-    @Test func nothingInBetween() {
-        #expect(run([.type("Harbour"), .save]) == ("Harbour", false))
-        #expect(run([.type("Harbour"), .diskGoes, .save, .diskComes, .save]) == ("Harbour", false))
-        #expect(run("Harbour", [.type("  "), .save]) == ("Harbour", false))
-        #expect(run("Harbour", [.save]) == ("Harbour", false))
+    @Test func nothingInBetween() throws {
+        #expect(try run([.type("Harbour"), .save]) == ("Harbour", false))
+        #expect(try run([.type("Harbour"), .diskGoes, .save, .diskComes, .save]) == ("Harbour", false))
+        #expect(try run("Harbour", [.type("  "), .save]) == ("Harbour", false))
+        #expect(try run("Harbour", [.save]) == ("Harbour", false))
     }
 
-    @Test func aRenameElsewhereStays() {
-        #expect(run([.type("Harbour"), .diskGoes, .save, .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
+    @Test func aRenameElsewhereStays() throws {
+        #expect(try run([.type("Harbour"), .diskGoes, .save, .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
         // The disk returns and a job runs before Kleoth looks: the job's end must not take "Yard" for its own work.
-        #expect(run([.type("Harbour"), .diskGoes, .renamedElsewhere("Yard"), .diskComes, .jobBegins, .jobEnds]) == ("Yard", true))
-        #expect(run([.type("Harbour"), .diskGoes, .renamedElsewhere("Yard"), .diskComes, .jobBegins, .save, .jobEnds]) == ("Yard", true))
+        #expect(try run([.type("Harbour"), .diskGoes, .renamedElsewhere("Yard"), .diskComes, .jobBegins, .jobEnds]) == ("Yard", true))
+        #expect(try run([.type("Harbour"), .diskGoes, .renamedElsewhere("Yard"), .diskComes, .jobBegins, .save, .jobEnds]) == ("Yard", true))
         // The same title: nobody has to be told.
-        #expect(run([.type("Harbour"), .diskGoes, .renamedElsewhere("Harbour"), .diskComes, .save]) == ("Harbour", false))
+        #expect(try run([.type("Harbour"), .diskGoes, .renamedElsewhere("Harbour"), .diskComes, .save]) == ("Harbour", false))
         // Nothing was typed over it.
-        #expect(run([.renamedElsewhere("Yard"), .save]) == ("Yard", false))
+        #expect(try run([.renamedElsewhere("Yard"), .save]) == ("Yard", false))
     }
 
-    @Test func aSummarysTitleIsReplaced() {
-        #expect(run([.type("Harbour"), .jobBegins, .summarized("The lens"), .jobEnds]) == ("Harbour", false))
+    @Test func aSummarysTitleIsReplaced() throws {
+        #expect(try run([.type("Harbour"), .jobBegins, .summarized("The lens"), .jobEnds]) == ("Harbour", false))
         // The field stays open while the summary comes, and then the save fails for a while.
-        #expect(run([.jobBegins, .summarized("The lens"), .jobEnds, .type("Harbour"), .diskGoes, .save, .diskComes, .save]) == ("Harbour", false))
-        #expect(run([.type("Harbour"), .jobBegins, .summarized("The lens"), .diskGoes, .jobEnds, .diskComes, .save]) == ("Harbour", false))
+        #expect(try run([.jobBegins, .summarized("The lens"), .jobEnds, .type("Harbour"), .diskGoes, .save, .diskComes, .save]) == ("Harbour", false))
+        #expect(try run([.type("Harbour"), .jobBegins, .summarized("The lens"), .diskGoes, .jobEnds, .diskComes, .save]) == ("Harbour", false))
         // By the command line tool, or on another Mac.
-        #expect(run([.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .diskComes, .save]) == ("Harbour", false))
+        #expect(try run([.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .diskComes, .save]) == ("Harbour", false))
         // Somebody corrected that.
-        #expect(run([.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
+        #expect(try run([.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
         // Over a real title a summary writes nothing, so whoever wrote this one meant it.
-        #expect(run("Weekly", [.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .diskComes, .save]) == ("The lens", true))
+        #expect(try run("Weekly", [.type("Harbour"), .diskGoes, .summarizedElsewhere("The lens"), .diskComes, .save]) == ("The lens", true))
     }
 
-    @Test func afterAJobARenameElsewhereStillStays() {
-        #expect(run([.type("Harbour"), .jobBegins, .summarized("The lens"), .diskGoes, .jobEnds, .renamedElsewhere("Yard"), .diskComes, .save])
+    @Test func afterAJobARenameElsewhereStillStays() throws {
+        #expect(try run([.type("Harbour"), .jobBegins, .summarized("The lens"), .diskGoes, .jobEnds, .renamedElsewhere("Yard"), .diskComes, .save])
             == ("Yard", true))
-        #expect(run([.type("Harbour"), .save, .type("Harbour 2"), .diskGoes, .save, .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
+        #expect(try run([.type("Harbour"), .save, .type("Harbour 2"), .diskGoes, .save, .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
+    }
+
+    /// The file gets the title without the spaces around it. The field keeps them: the user may be typing on.
+    @Test func spacesAroundATitle() throws {
+        for typed in ["Harbour ", " Harbour", "\tHarbour\n", " \n Harbour\t "] {
+            #expect(try run([.type(typed), .save]) == ("Harbour", false))
+            // Saved as a job begins, typed on while it runs.
+            #expect(try run([.type(typed), .save, .jobBegins, .type("Harbour call"), .jobEnds, .save]) == ("Harbour call", false))
+            #expect(try run([.type(typed), .save, .type("Harbour call"), .save]) == ("Harbour call", false))
+            #expect(try run([.type(typed), .save, .type("Harbour call"), .diskGoes, .save, .renamedElsewhere("Yard"), .diskComes, .save]) == ("Yard", true))
+        }
+        // In the file, by another program.
+        #expect(try run(" Weekly ", [.type("Harbour"), .save]) == ("Harbour", false))
+        #expect(try run(" Weekly ", [.type("Weekly"), .save]) == (" Weekly ", false))
+        // Emptied: the old one stays, also after one that was saved.
+        for nothing in ["", " ", "\t\n"] {
+            #expect(try run("Weekly", [.type(nothing), .save]) == ("Weekly", false))
+            #expect(try run("Weekly", [.type("Harbour "), .save, .type(nothing), .save]) == ("Harbour", false))
+            #expect(try run([.type(nothing), .jobBegins, .summarized("The lens"), .jobEnds]) == ("The lens", false))
+        }
+        // Between two words, as a job on the meeting ends.
+        var title = TypedTitle(over: "Weekly")
+        title.type("Harbour ")
+        title.saved()
+        title.jobBegan(file: "Harbour")
+        title.jobEnded(file: "Harbour")
+        #expect(title.text == "Harbour ")
+    }
+
+    /// Kleoth quits before its own job is done.
+    @Test func aQuitDuringAJob() throws {
+        #expect(try run([.type("Harbour"), .jobBegins, .named("Team sync"), .save]) == ("Harbour", false))
+        #expect(try run([.jobBegins, .named("Team sync"), .type("Harbour"), .save]) == ("Harbour", false))
+        // It had another title before the job began.
+        #expect(try run([.type("Harbour"), .diskGoes, .renamedElsewhere("Yard"), .diskComes, .jobBegins, .save]) == ("Yard", true))
     }
 
     /// An open field nobody typed in shows the meeting's new title, and doesn't write the old one back.

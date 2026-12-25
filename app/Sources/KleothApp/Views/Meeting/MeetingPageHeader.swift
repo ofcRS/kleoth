@@ -80,7 +80,7 @@ import SwiftUI
         // Not used: the page says so.
         guard controller.unusedTitle(of: meeting) == nil else { return end() }
         self.typed?.saved()
-        self.meeting?.title = typed.text
+        self.meeting?.title = typed.title
     }
 }
 

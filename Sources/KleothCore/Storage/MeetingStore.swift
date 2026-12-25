@@ -300,7 +300,7 @@ public struct MeetingStore {
     public func renameMeeting(in dir: URL, to title: TypedTitle) throws -> TypedTitle.Verdict {
         try locked(dir) {
             let verdict = title.verdict(file: try loadMetadata(in: dir).title, summary: ((try? loadSummary(in: dir)) ?? nil)?.title)
-            if verdict == .write { try retitle(dir, to: title.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            if verdict == .write { try retitle(dir, to: title.title) }
             return verdict
         }
     }

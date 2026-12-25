@@ -2024,7 +2024,7 @@ public final class RecordingController: ObservableObject {
     /// saved or there was nothing to change.
     @discardableResult
     public func renameMeeting(_ meeting: RecentMeeting, to newTitle: String) -> String? {
-        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = TypedTitle.clean(newTitle)
         guard !trimmed.isEmpty, trimmed != meeting.title else { return nil }
         return retitle(meeting) { store, dir in
             try store.renameMeeting(in: dir, to: trimmed)
@@ -2060,9 +2060,9 @@ public final class RecordingController: ObservableObject {
 
     private func settled(_ title: TypedTitle, _ verdict: TypedTitle.Verdict, _ dir: URL) {
         switch verdict {
-        case .write: titled(title.text.trimmingCharacters(in: .whitespacesAndNewlines), dir)
+        case .write: titled(title.title, dir)
         case .nothing: break
-        case .keepTheOther: unusedTitles[dir.standardizedFileURL.path] = title.text
+        case .keepTheOther: unusedTitles[dir.standardizedFileURL.path] = title.title
         }
     }
 
@@ -2084,7 +2084,7 @@ public final class RecordingController: ObservableObject {
         /// As under the field.
         var reason: String
 
-        var title: String { typed.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var title: String { typed.title }
     }
 
     /// By standardized path. Written when the job on the meeting ends, when Kleoth is used again, and at the quit.
