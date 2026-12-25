@@ -14,11 +14,15 @@ private struct Scrolled {
     var title: CGFloat = 0
     var keeper = CoverPageOffset()
     var corrections = 0
+    /// A turn is held: what the blocks above it are higher than the places held for them.
+    var hold: PageHold?
+    var above: CGFloat = 0
+    var turnY: CGFloat { textY + 8_000 + above }
 
     var place: CoverPlace { CoverPlace(width: width, head: head) }
     var textY: CGFloat { place.height + 72 + title }
     var end: CGFloat { max(0, pageHeight - visible) }
-    var pageHeight: CGFloat { place.height + max(visible - place.band, (parts ?? 0) + title) }
+    var pageHeight: CGFloat { place.height + max(visible - place.band, (parts ?? 0) + title + above) }
     var shape: CoverPageOffset.Shape { .init(width: width, visible: visible, page: pageHeight, head: head) }
 
     init(parts: CGFloat? = nil, head: CoverPlace.Head = .picture(aspect: 16.0 / 9)) {
@@ -30,6 +34,7 @@ private struct Scrolled {
 
     mutating func settle() {
         guard let to = keeper.settle(at: offset, shape, text: textY) else { return }
+        hold?.keeperMoved(by: to - offset)
         offset = to
         corrections += 1
     }
@@ -47,6 +52,14 @@ private struct Scrolled {
             keeper.moved(to: offset, mixed, text: old.1)
         }
         settle()
+    }
+
+    /// Before the frame.
+    mutating func commit() {
+        let turn = turnY
+        guard let further = hold?.settle(turn: turn), further != 0 else { return }
+        offset += further
+        keeper.shifted(to: offset)
     }
 
     mutating func scroll(to offset: CGFloat) {
@@ -155,6 +168,53 @@ private struct Scrolled {
             page.change { $0.head = .none; $0.title = 0 }
             #expect(page.offset == start)
         }
+    }
+
+    /// Blocks drawn above a held turn, a cover and a state line, in every order: the turn doesn't move on the screen.
+    @Test(arguments: [[0, 1, 2, 3], [1, 0, 2, 3], [1, 2, 0, 3], [2, 1, 3, 0], [3, 2, 1, 0], [0, 3, 1, 2]])
+    func aHeldTurnStays(order: [Int]) {
+        var page = Scrolled(parts: 40_000, head: .none)
+        page.scroll(to: 8_000)
+        page.hold = PageHold()
+        page.commit()
+        let place = page.turnY - page.offset
+        for step in order {
+            page.change { page in
+                switch step {
+                case 0: page.above += 40
+                case 1: page.head = .picture(aspect: 16.0 / 9)
+                case 2: page.title += 30
+                // Both in one pass, and lower this time.
+                default:
+                    page.above -= 14
+                    page.title += 10
+                }
+            }
+            page.commit()
+            #expect(page.turnY - page.offset == place, "after \(step)")
+        }
+        // The keeper knows where the page is: alone, it takes nothing back.
+        page.hold = nil
+        page.change { $0.title += 30 }
+        #expect(page.turnY - page.offset == place)
+        page.hold = PageHold()
+        page.commit()
+        // The reader scrolls: that is theirs, and it goes on from there.
+        page.scroll(to: page.offset - 300)
+        page.commit()
+        page.change { $0.above += 7 }
+        page.commit()
+        #expect(page.turnY - page.offset == place + 300)
+    }
+
+    /// Without the hold what is above a turn moves it.
+    @Test func aTurnThatIsNotHeldMoves() {
+        var page = Scrolled(parts: 40_000, head: .none)
+        page.scroll(to: 8_000)
+        let place = page.turnY - page.offset
+        page.change { $0.above += 40 }
+        page.commit()
+        #expect(page.turnY - page.offset == place + 40)
     }
 
     @Test func aCoverAfterARemovedOneOpensAtRest() {
