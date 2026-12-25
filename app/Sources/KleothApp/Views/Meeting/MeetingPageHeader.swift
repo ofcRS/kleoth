@@ -21,7 +21,7 @@ import SwiftUI
         self.meeting = meeting
         self.controller = controller
         saved = meeting.title
-        draft = meeting.title
+        draft = controller.takeWaitingTitle(of: meeting) ?? meeting.title
         refusal = nil
         beforeWork = controller.willStartWork
             .filter { $0.standardizedFileURL == meeting.directory.standardizedFileURL }
@@ -47,13 +47,13 @@ import SwiftUI
         beforeWork = nil
     }
 
-    /// Another meeting, or the window closed. A title that must wait for a job is written after it.
+    /// Another meeting, or the window closed. A title that can't be saved now is kept, and tried again.
     func leave() {
         guard let draft, let meeting, let controller else { return }
         // In the Trash: nothing to rename, and the status line says where it went.
-        if FileManager.default.fileExists(atPath: meeting.directory.path) {
+        if !MeetingStore.isGone(meeting.directory) {
             write()
-            if refusal != nil { controller.renameWhenDone(meeting, to: draft) }
+            if let refusal { controller.keepTitle(draft, for: meeting, reason: refusal) }
         }
         end()
     }
@@ -94,7 +94,7 @@ struct MeetingPageHeader: View {
                 .background { MeetingPageMarker(part: .title, scroll: scroll) }
                 // Before the cover, which stands above it.
                 .accessibilitySortPriority(2)
-            if let refusal = editor.refusal {
+            if let refusal = editor.refusal ?? (editor.draft == nil ? controller.waitingTitle(of: meeting)?.reason : nil) {
                 Text(refusal)
                     .font(KleothFont.small)
                     .foregroundStyle(KleothPalette.failureText)
@@ -157,7 +157,7 @@ struct MeetingPageHeader: View {
                     Button("Rename…", action: beginEditing)
                     Button("Copy") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(meeting.title, forType: .string)
+                        NSPasteboard.general.setString(shownTitle, forType: .string)
                     }
                 }
                 .accessibilityAction(named: "Rename", beginEditing)
@@ -168,11 +168,14 @@ struct MeetingPageHeader: View {
     }
 
     private var titleText: some View {
-        Text(meeting.title)
+        Text(shownTitle)
             .font(KleothFont.pageTitle)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
+
+    /// Also one that isn't saved yet.
+    private var shownTitle: String { controller.waitingTitle(of: meeting)?.title ?? meeting.title }
 
     private func beginEditing() {
         editor.begin(meeting, controller)
@@ -183,12 +186,11 @@ struct MeetingPageHeader: View {
 
     // MARK: - Facts
 
-    /// "Yesterday, 15:00 · 42m 10s · Odile, Bram and you"
     private var facts: String {
-        let day = [MeetingFormat.dayLabel(meeting), MeetingFormat.time(meeting)].compactMap { $0 }.joined(separator: ", ")
-        let length = MeetingFormat.duration(meeting.durationSecs ?? content.metadata?.cost?.audioDurationSecs)
-        let people = MeetingPageFacts.people(content.metadata, speakerNames: content.speakerNames, userNames: userNames)
-        return [day, length, people].compactMap { $0 }.joined(separator: " · ")
+        MeetingPageFacts.line(
+            day: MeetingFormat.dayLabel(meeting), time: MeetingFormat.time(meeting),
+            seconds: meeting.durationSecs ?? content.metadata?.cost?.audioDurationSecs,
+            people: MeetingPageFacts.people(content.metadata, speakerNames: content.speakerNames, userNames: userNames))
     }
 }
 

@@ -7,15 +7,15 @@ import SwiftUI
 /// way a click takes. The window server draws it, glass included: that needs the screen to be on.
 @MainActor final class DemoPage {
     let window: NSWindow
-    private let hasSidebar: Bool
+    private let isMainWindow: Bool
     /// The mouse's down and up of one click have one number.
     private var clicks = 0
 
-    init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, hasSidebar: Bool = false) {
-        self.hasSidebar = hasSidebar
+    init(_ content: some View, size: CGSize, appearance: NSAppearance.Name = .aqua, isMainWindow: Bool = false) {
+        self.isMainWindow = isMainWindow
         let window = Window(
             contentRect: CGRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.isRestorable = false
@@ -37,7 +37,7 @@ import SwiftUI
         CATransaction.flush()
     }
 
-    /// Of the History window.
+    /// Of the app's window.
     func toggleSidebar() async {
         func split(_ view: NSView) -> NSSplitView? { view as? NSSplitView ?? view.subviews.lazy.compactMap(split).first }
         (window.contentView.flatMap(split)?.delegate as? NSSplitViewController)?.toggleSidebar(nil)
@@ -62,19 +62,19 @@ import SwiftUI
         }
     }
 
-    /// The page's lines, read off the window, with their place in it; none of the sidebar's.
-    func lines() -> [(text: String, frame: CGRect)] {
+    /// The lines read off the window, with their place in it: the meeting page's, or all of them.
+    func lines(all: Bool = false) -> [(text: String, frame: CGRect)] {
         guard let image = capture() else { return [] }
-        let size = window.frame.size
+        let size = window.frame.size, page = MeetingPageModel.demoShown?.scroll.width ?? size.width
         return DemoDirector.recognizeLines(in: image)
-            .filter { !hasSidebar || $0.1.minX > 0.3 }
+            .filter { all || !isMainWindow || $0.1.minX * size.width > size.width - page - 4 }
             .map { ($0.0, CGRect(x: $0.1.minX * size.width, y: $0.1.minY * size.height,
                                  width: $0.1.width * size.width, height: $0.1.height * size.height)) }
     }
 
     /// The largest line with these words: a title stands in the toolbar too.
-    func find(_ words: String) -> CGPoint? {
-        lines().filter { $0.text.contains(words) }.max { $0.frame.height < $1.frame.height }
+    func find(_ words: String, all: Bool = false) -> CGPoint? {
+        lines(all: all).filter { $0.text.contains(words) }.max { $0.frame.height < $1.frame.height }
             .map { CGPoint(x: $0.frame.minX + min(14, $0.frame.width / 2), y: $0.frame.midY) }
     }
 
@@ -112,7 +112,7 @@ import SwiftUI
 
     // MARK: - Mouse and keys
 
-    func click(_ point: CGPoint) async {
+    func click(_ point: CGPoint, _ modifiers: NSEvent.ModifierFlags = []) async {
         // Where the views are drawn is where they take a click: not yet right after a scroll.
         CATransaction.flush()
         _ = capture()
@@ -123,8 +123,8 @@ import SwiftUI
             class_replaceMethod(type(of: hit), #selector(NSView.acceptsFirstMouse(for:)), imp_implementationWithBlock(yes), "B@:@")
         }
         // A control waits for the mouse to go up inside its own loop: it has to be in the queue before.
-        NSApp.postEvent(mouse(.leftMouseUp, point), atStart: false)
-        window.sendEvent(mouse(.leftMouseDown, point))
+        NSApp.postEvent(mouse(.leftMouseUp, point, modifiers), atStart: false)
+        window.sendEvent(mouse(.leftMouseDown, point, modifiers))
         while let event = NSApp.nextEvent(matching: .leftMouseUp, until: Date(timeIntervalSinceNow: 0.03), inMode: .default, dequeue: true) {
             window.sendEvent(event)
         }
@@ -132,15 +132,37 @@ import SwiftUI
     }
 
     /// False when the words aren't on screen.
-    func click(on words: String) async -> Bool {
-        guard let point = find(words) else { return false }
+    func click(on words: String, all: Bool = false) async -> Bool {
+        guard let point = find(words, all: all) else { return false }
         await click(point)
         return true
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+    /// The names in a row's menu, which is not opened: it would be on the user's screen.
+    func menu(ofRow row: Int) async -> [String] {
+        guard let table, let point = await point(inRow: row) else { return [] }
+        return table.menu(for: mouse(.rightMouseDown, point))?.items.map(\.title).filter { !$0.isEmpty } ?? []
+    }
+
+    /// Of the list, near its left edge and top. Rows get their heights as they are drawn: the place is asked for until it stays.
+    func point(inRow row: Int, x: CGFloat = 40) async -> CGPoint? {
+        // Not half under the header that stands over the list.
+        if let table, row > 0, row < table.numberOfRows, table.rect(ofRow: row).minY < table.visibleRect.minY + 80 { table.scrollRowToVisible(row - 1) }
+        for _ in 0..<20 {
+            guard let table, row >= 0, row < table.numberOfRows else { return nil }
+            let was = table.convert(table.rect(ofRow: row), to: nil)
+            _ = capture()
+            try? await Task.sleep(for: .seconds(0.05))
+            if table === self.table, table.convert(table.rect(ofRow: row), to: nil) == was { break }
+        }
+        guard let table, row >= 0, row < table.numberOfRows else { return nil }
+        let frame = table.rect(ofRow: row)
+        return table.convert(CGPoint(x: frame.minX + x, y: table.isFlipped ? frame.minY + 16 : frame.maxY - 16), to: nil)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: clicks, clickCount: 1, pressure: 1)!
     }
 
@@ -148,6 +170,7 @@ import SwiftUI
         var characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []
 
         static let space = Key(characters: " ", code: 49), escape = Key(characters: "\u{1b}", code: 53), enter = Key(characters: "\r", code: 36)
+        static let delete = Key(characters: "\u{7f}", code: 51)
         static let home = scroll(NSHomeFunctionKey, 115), end = scroll(NSEndFunctionKey, 119)
         static let pageDown = scroll(NSPageDownFunctionKey, 121), pageUp = scroll(NSPageUpFunctionKey, 116)
         static let down = scroll(NSDownArrowFunctionKey, 125), up = scroll(NSUpArrowFunctionKey, 126)
@@ -170,6 +193,12 @@ import SwiftUI
             window.sendEvent(event)
         }
         try? await Task.sleep(for: .seconds(wait))
+    }
+
+    /// What Copy in the Edit menu does: ⌘C goes to the menu, and that looks for the key window, which this one never is.
+    func copy() async {
+        _ = window.firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+        try? await Task.sleep(for: .seconds(0.3))
     }
 
     /// Three lines of the wheel over the page.
@@ -208,7 +237,8 @@ import SwiftUI
 
     // MARK: -
 
-    /// Takes keys as the window in use would, and is never the user's key window.
+    /// Takes keys as the window in use would, and is never the user's key window. Never a `.nonactivatingPanel`: that one gets
+    /// the keyboard while another app is in front, and what the user typed there came here.
     private final class Window: NSPanel {
         /// The hosting view would change it.
         var pinned: CGRect? { didSet { if let pinned { super.setFrame(pinned, display: true) } } }

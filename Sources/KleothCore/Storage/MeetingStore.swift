@@ -288,6 +288,13 @@ public struct MeetingStore {
         return try Self.makeDecoder().decode(MeetingMetadata.self, from: data)
     }
 
+    /// Whether the meeting's folder is gone, in the Trash say. Not when the folder it lies in is missing too: that one can
+    /// be on a disk that isn't there now.
+    public static func isGone(_ dir: URL) -> Bool {
+        !FileManager.default.fileExists(atPath: dir.path)
+            && FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().path)
+    }
+
     /// Renames a meeting in place: rewrites `meta.json` with the new title and,
     /// when the meeting has a transcript, re-renders the Markdown artifacts
     /// (whose headers carry the title) so the user-owned files match. Every

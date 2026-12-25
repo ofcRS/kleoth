@@ -13,12 +13,12 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1744 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1797 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
 bash app/make-app.sh release                     # bundle + sign + smoke test + install /Applications/Kleoth.app (KLEOTH_NO_INSTALL=1: dist only)
-bash app/smoke-test.sh [Kleoth.app]              # the shipped app, build folders hidden: History + all Settings pages (KLEOTH_SMOKE_FRAMES=<dir>)
+bash app/smoke-test.sh [Kleoth.app]              # the shipped app, build folders hidden: the window + all Settings pages (KLEOTH_SMOKE_FRAMES=<dir>)
 pkill -x Kleoth; open -a Kleoth                  # relaunch (make-app does NOT kill the running instance)
 pkill -x Kleoth; open -a Kleoth --args -KleothSimulateFirstRun YES   # first-run flows again, this launch only
 bash app/make-dmg.sh                             # app/dist/Kleoth-<version>.dmg (version = app/bundle/Info.plist)
@@ -53,6 +53,7 @@ bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + v
 bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
 KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the cover's place as pictures, light + dark, same data
 KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching, the cover's place at every size; run after every change to it
+bun app/branding-src/demo/make-pages-data.ts <dir> --window && KLEOTH_DEMO_SCRIPT=window KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the window: sidebar and widths, links, selection, titles, filter, Transcribe All, dictations, then pictures at 760–1,600 pt (~6 min); run after every change to it
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
@@ -70,7 +71,8 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   normalizer), `Summarization/` (`OpenRouterClient`, `Summarizer`, `ModelCatalog`), Rendering,
   SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
   meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingTaskStore` = `tasks.json`, `MeetingProblem` = where a failure is said),
-  `Page/` (the meeting page without a view: content, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
+  `Window/` (`WindowColumns` = which columns fit, `MeetingSelection`, `MeetingList` = days, filter, repeating, `MeetingListFacts` = what a
+  row says, `DictationListing`), `Page/` (the meeting page without a view: content, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -129,8 +131,8 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   main, installed in `finish`, retries, `whenAvailable`) + `SettingsReload` (the one reload path), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
-  (the only Sparkle code), `Views/` (MenuView, HistoryView with
-  Meetings | Dictations | Recordings scopes, `MeetingCoverTile`/`MeetingCoverMenu`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
+  (the only Sparkle code), `Views/` (MenuView, `Window/` = the one window:
+  `MainWindow` (what it shows; every link is `show(_:)`), `WindowLayout`, `WindowQuestions`, sidebar, lists, `DictationsPage`; `MeetingCoverTile`/`MeetingCoverMenu`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
   `Meeting/` = its cover, slim bar, header, tasks, texts, transcript, cards, player, toolbar and scrolling, SettingsView = flat `HStack` sidebar and
   every field's state, `Settings/` = a file per page, their rows and the sheets, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
@@ -208,7 +210,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - Search cache: `~/Library/Caches/dev.kleoth.app/search-v1/<sha256(folder path) 8 bytes>/<meeting folder>.idx`, one per
   meeting, derived (fingerprint = size+mtime of meta/summary/transcript/speakers json + macOS version), folders 0700 +
   `library.json` (root; other folders' caches pruned when the root is gone or 14 days unused), a meeting's file removed
-  on History's delete or at the next refresh, never the source of truth; a demo launch's goes in the temp folder.
+  on a delete in the list or at the next refresh, never the source of truth; a demo launch's goes in the temp folder.
   config.json `output_dir` = the CLI's folder, read AND written (relative = from home; the app's Keychain pick overlays it).
 - Check that: `live-help.json` in the meeting folder (`threads` = every thread reached, never overwritten, + one entry
   per press, preparation and background chunk — `kind` `press`/`preparation`/`chunk`, absent = press: its `thread_id`,
@@ -247,7 +249,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `dev.kleoth.settings.lastOutputDir` (the meetings folder of the last read that got through: where a meeting goes
   while the item can't be read), `dev.kleoth.settings.recordedWhileUnreadable` (meeting folders started while it
   couldn't be read: moved home after the read, or shown in the popover),
-  `dev.kleoth.screenRecording.permissionRequestedAt`, `dev.kleoth.meetingAudioRepair` (folder → pass/pending/failed); Sparkle's own `SU*` keys (`SULastCheckTime`,
+  `dev.kleoth.window.{listWidth,sidebarHidden,wasWidened}`, `dev.kleoth.screenRecording.permissionRequestedAt`, `dev.kleoth.meetingAudioRepair` (folder → pass/pending/failed); Sparkle's own `SU*` keys (`SULastCheckTime`,
   `SUEnableAutomaticChecks` once toggled, `SUSkippedVersion`), downloads in `~/Library/Caches/dev.kleoth.app/org.sparkle-project.Sparkle`.
 - Sparkle EdDSA private key: this Mac's login Keychain only (service `https://sparkle-project.org`, account
   `ed25519`); public half = `SUPublicEDKey` in Info.plist. Never print/export it into the repo.
@@ -290,8 +292,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - **Dictation retry (2026-09-23):** Scribe budget per attempt = `min(120, 25 + 0.5 × clip s)`, one
   retry 1 s after a transient failure (timeout, network, 408/429/5xx); dictation URLSession 130 s/150 s
   so the budget always fires first. A run with no transcript (failed, prep failed, Esc/Settings-off
-  while transcribing — not quit) KEEPS its clip as a pending row; pill "… — saved to History" + Retry
-  (pastes); History "Try again in cloud / on device" is a background job that copies (on device via
+  while transcribing — not quit) KEEPS its clip as a pending row; pill "… — saved in Kleoth" + Retry
+  (pastes); Try Again in its row (cloud / on-device) is a background job that copies (on device via
   `enqueuePipelineJob`). Pasted dictations still keep no audio.
 - **Hands-free mid-hold (2026-09-24):** tap ⌘ while fn+shift is held, or click the push-to-talk pill →
   the same capture goes hands-free (`ChordEdgeDetector` `latch` → `.latchKey`; pill → `.externalLatch`;
@@ -322,7 +324,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   nil is the retreat). Whole-app SCK exclusion keeps Kleoth's windows out of frame. Recordings are not
   meetings; they auto-transcribe on device with word timestamps after save.
 - **UI wording:** tier badges say "On-device" / "Cloud". Money appears only in Settings → AI and Keys, Usage.
-  History deletes go to Trash without confirmation (Finder norm); Remove Transcription asks (every version goes). No
+  Deletes in the list go to Trash without confirmation (Finder norm); Remove Transcription asks (every version goes). No
   illustration in Settings or forms. "Tasks", "Not transcribed", "Screen recording" on screen; stored keys, CLI, MCP, prompts
   and Markdown keep "action items". A caption is ≤ 14 words, ≤ 30 when something is sent, naming what and to whom; more goes
   behind "How this works" (≤ 90). New ones go into `SettingsText`/`SettingsHelp` and their tests, never into a view.
@@ -346,6 +348,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Every button that leads to a new summary says what goes to whom and which automations then run (`NewSummaryLines`).
   Add to Reminders works with the automation off, asks for access on that click, and writes no entry to `actions.json` where
   there is none (an entry would stop the automatic round); a task's own button makes a deleted reminder again.
+- **The window (2026-12-24, `feature/redesign-6-window`, design `docs/plans/2026-12-23-redesign.md` §4.1, §4.6, stage 6 plan):** one
+  window: sidebar, list, page; dictations have the whole width. The sidebar shows from 1,000 pt; opening it in a narrower window
+  widens that to 1,000. The first opening after the update makes the window 1,180 wide, once. Section, selection, search and
+  filter live in `MainWindow`, not in a view. A dictation opens by the click itself (the table's action), never by its selection.
+  Transcribe All and Transcribe for several take the meetings at the click, ask, name what is sent, and leave alone what has a
+  transcript; they are marked together (with a read of the folder for each, 50 of 600 stopped the app for 11 s). "Tasks for you" = `MeetingPageFacts.owner`
+  `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`. Questions are asked by
+  `WindowQuestions`, each on a view of its own.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
   `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
   status line). The transcript is saved BEFORE the summary is asked for; a title or names given meanwhile are kept. Try Again
@@ -512,7 +522,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `availableTagSchemes`: 90 ms per language). Not FTS5 (macOS 13 availability unconfirmed, no Russian lemmas). Scan on
   demand rejected: cold = 4.7 s / 200, 14 s / 1,000 generated one-hour meetings; warm 0.14–0.26 s per process at 1,000.
   The tool ships at `Kleoth.app/Contents/Helpers/kleoth` (not MacOS/: case clash), signed `dev.kleoth.cli`;
-  make-app refuses a bundle whose tool doesn't answer `server/discover`. History keeps `loadRecentMeetings` (not
+  make-app refuses a bundle whose tool doesn't answer `server/discover`. The window's list keeps `loadRecentMeetings` (not
   swapped to `MeetingLibrary`: app state); its search adds full text (every word, any form) 250 ms after typing.
   Review round (design §10): never through a link (`MeetingFiles`: `lstat`, `O_NOFOLLOW`); a 2026-07-28 request needs
   `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
@@ -549,7 +559,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   time; order notes → reminders → webhook → command), engine calls nonisolated off the main actor, never
   `enqueuePipelineJob`, never marks a meeting processing; Sparkle's relaunch waits (`UpdatePolicy.afterMeetingActions`).
   Retry: transient (exit 75, timeout, network, 408/425/429/5xx, folder missing) after 60 s, 5 min, 30 min, 2 h, 6 h;
-  attempt 6 or a permanent error = `failed` (History mark only while the action is on and not dismissed, meeting page
+  attempt 6 or a permanent error = `failed` (the list's mark only while the action is on and not dismissed, meeting page
   with Dismiss, Settings' last result; no notifications). A webhook's `Retry-After` can lengthen a wait up to 6 h.
   Attempts counted on disk BEFORE the run; a pending round already at 6 is failed WITHOUT running (attempts that never
   finished); `next_attempt_at` wall-clock, rescanned at launch, on wake and every 30 s. The run lock makes a second
@@ -614,6 +624,13 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `swift build`/`swift run` shows the old look; the `kleoth` tool gets no flag (13.0). In the new look: a page's scroll
   view runs under the sidebar (its `minX` is 0), `.background(.bar)` in a sidebar is a visible box
   (`kleothSidebarHeader`), and `.glassProminent` tints its own label (use `kleothProminentButton`).
+- A `NavigationSplitView` built again while its sidebar moves keeps the content at the old width for good: `WindowSplit` watches one
+  Bool, everything else is watched inside. SwiftUI doesn't hide a sidebar for lack of room (it cuts the content on both sides).
+- The first `.navigation` toolbar item is the list's header, as wide as the list: else the page's slim bar stands over the list.
+- In a `List` row a tap gesture stops the selection, and a SwiftUI `TextField` loses the keys (the row is made more than once): use
+  AppKit's (`MeetingTitleField`). A new list's `NSTableView` comes a few turns later and can be replaced: `ListMarker` keeps looking.
+- A demo window is never a `.nonactivatingPanel`: as soon as a script clicked in it, it had the keyboard, and what the user typed in
+  another app came to the demo's fields (0.12.0 to 0.13.0). A run now ends when a key comes from macOS (`leaveTheUsersKeys`).
 - Text that wraps freely (`.fixedSize(vertical: true)`) in a split view's column is measured at zero width, one letter a
   line: give its container a `minHeight` or the window's minimum height becomes ~1,000 pt (`ContentUnavailableCompat`).
 - Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
@@ -713,8 +730,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   the user is using the Mac (a stray ⌘, landed in Slack mid-meeting, 2026-09-23). Kleoth's own
   buttons respond to AX `click` once its window is open.
 - SwiftUI `onChange` never fires for the value a view MOUNTS with: a request counter bumped just
-  before `openWindow` does not reach the new window. History request sites also set
-  `HistoryRouting.requestedScope`, consumed on appear.
+  before `openWindow` does not reach the new window. The window's links set
+  `MainWindow.shared`, which lives as long as the app; the menu bar's label opens the window on `requests` (checked at mount too).
 - Provider detection: the local-server probe opens its own 2 s/3 s ephemeral `URLSession` (the default
   `URLSessionTransport` waits for connectivity and hangs forever with no server listening); `codex login
   status` prints "Logged in using ChatGPT" to **stderr**, not stdout — check both streams.
@@ -959,5 +976,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.13.0 (`feature/redesign-5-cover`, 2026-12-24): redesign stage 5, the cover. Verified: core 1744 / CLI 25 / capture 124, both builds, the
   release smoke test, the `page` script (237 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
   mouse, Quick Look, VoiceOver, Reduce Motion switched on in macOS, full screen, macOS 14–15.
+- Unreleased (`feature/redesign-6-window`, 2026-12-24): redesign stage 6, the window. Verified: core 1797 / CLI 25 / capture 124, both builds,
+  the release smoke test, the `window`, `page`, `settings` and `pages` scripts, every state as pictures. Not yet: a real mouse and trackpad,
+  the running app by eye, VoiceOver, macOS 14–15, full screen, a real calendar's series.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

@@ -7,8 +7,8 @@
 # SwiftPM's `Bundle.module` falls back to the build Mac's `.build` folder, so an app that crashes on
 # every other Mac (#17 at launch, #22 in Settings) runs fine where it was built. This test moves every
 # build folder the binary names out of the way first (and back afterwards, whatever happens), then
-# runs a copy of the app through the demo launch's `smoke` script (DemoDirector.smokeScript): History
-# with the fixture meeting open, its other two scopes, and all eight Settings pages. It fails on a
+# runs a copy of the app through the demo launch's `smoke` script (DemoDirector.smokeScript): the
+# window with the fixture meeting open, its other two lists, and all eight Settings pages. It fails on a
 # crash, a failed check, or a hang, and prints why.
 #
 # Nothing of yours is read or written. The copy is KleothDemo.app (docs/plans/2026-09-24-demo-mode.md):

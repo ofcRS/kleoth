@@ -66,7 +66,7 @@ your Mac unless you choose cloud transcription.
   JSON in `~/Kleoth`. Grep it, sync it, delete it.
 
 <p align="center">
-  <img src="docs/assets/demo-meeting.gif" alt="The History window: a meeting's TL;DR and summary, its action items with owners and due dates, per-speaker highlights, then the next meeting" width="820">
+  <img src="docs/assets/demo-meeting.gif" alt="Kleoth's window: a meeting's TL;DR and summary, its action items with owners and due dates, per-speaker highlights, then the next meeting" width="820">
 </p>
 
 [More about meetings →](docs/meetings.md)
@@ -119,8 +119,8 @@ with their own login; the local server and Apple's model never leave the machine
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/screenshot-detail.png" alt="The History window: a day-grouped meeting list beside a meeting's TL;DR and AI summary" width="900"><br>
-  <em>The History window — searchable, day-grouped meetings with a TL;DR, summary, action items, and per-speaker highlights.</em>
+  <img src="docs/assets/screenshot-detail.png" alt="Kleoth's window: a day-grouped meeting list beside a meeting's TL;DR and AI summary" width="900"><br>
+  <em>Kleoth's window — searchable, day-grouped meetings with a TL;DR, summary, action items, and per-speaker highlights.</em>
 </p>
 
 <p align="center">
@@ -194,7 +194,7 @@ lyre).
   ElevenLabs key when it asks. Then hold **fn+shift** in any app, speak, and let go.
 - **Record your screen.** Click the lyre → **Record screen…**, drag a region or press Return for
   the whole display, and click **Stop** in the pill's toolbar. The recording is transcribed on
-  device and opens from History → Recordings.
+  device and opens under Screen recordings.
 
 Meetings and screen recordings need no API key.
 
@@ -226,7 +226,7 @@ Keys are stored in the macOS Keychain.
 ### Meeting covers
 
 Off by default. Turn covers on in Settings → Summaries and each summarized meeting gets a
-picture across the top of its page that shows what it was about, and a thumbnail on its History row.
+picture across the top of its page that shows what it was about, and a thumbnail in the list.
 Click the picture to see it full size. There are six looks — Free hand, One set, One set with words,
 One story, Film poster and Brand world — and each meeting gets one at random, never one of the last
 two; or pick one for all in Settings.
@@ -391,10 +391,10 @@ server — there isn't one. What does leave, and when:
   meeting lists, summaries, transcripts — and send it to their own model under their own account.
   The tool itself sends nothing anywhere. See [Use your meetings in AI apps](#use-your-meetings-in-ai-apps-mcp).
 
-**Search** (History's search field, `kleoth search`, the MCP tools) runs on your Mac. It keeps a cache
+**Search** (the list's search field, `kleoth search`, the MCP tools) runs on your Mac. It keeps a cache
 of every meeting's words in `~/Library/Caches/dev.kleoth.app/search-v1/`, readable by you only:
 derived from the meeting folders, rebuilt when a meeting changes, a meeting's part removed when you
-delete it in History (or at the next search after you delete its folder), a whole meetings folder's
+delete it in Kleoth (or at the next search after you delete its folder), a whole meetings folder's
 cache removed 14 days after its last use or once the folder is gone, and safe to delete at any time.
 Search, the CLI's `list`/`show`/`search` and the MCP tools skip a meeting folder or file that is a link,
 so they never read outside your meetings folder.
@@ -444,7 +444,7 @@ can fit it:
 - **In a terminal** (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm), only a selection
   is read, as a reference for spelling names and identifiers (an error message, a function name).
   It is never replaced: your words go to the terminal's input, as before.
-- **What is kept:** a selection that was rewritten is kept with the dictation in History, so you can
+- **What is kept:** a selection that was rewritten is kept with the dictation, so you can
   get it back once the app's own undo is gone. The text around the cursor is never stored.
 
 Turn the setting off and Kleoth reads nothing from the field; the cleanup gets your words alone.

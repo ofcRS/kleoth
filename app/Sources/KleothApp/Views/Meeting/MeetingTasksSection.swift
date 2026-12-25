@@ -45,7 +45,7 @@ import SwiftUI
                 problem = error.localizedDescription
             }
             let ticks = store.ticks(in: directory), reason = problem
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.state.saved(ticks, click: click, problem: reason) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.state.saved(ticks, click: click, problem: reason); MainWindow.shared.readFacts() } }
         }
     }
 }

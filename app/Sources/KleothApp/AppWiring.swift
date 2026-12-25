@@ -12,22 +12,22 @@ extension KeyboardShortcuts.Name {
 /// Manages the app's activation policy so this menu-bar agent (`LSUIElement`,
 /// i.e. `.accessory`) temporarily becomes a regular app — gaining a Dock icon and
 /// an entry in the ⌘-Tab application switcher — while it has a real window open
-/// (History / Settings), then drops back to a pure menu-bar agent once the last
+/// (Kleoth, Settings), then drops back to a pure menu-bar agent once the last
 /// one closes.
 ///
 /// Without this, an `.accessory` app's windows don't appear in ⌘-Tab, so the
-/// History window can't be tabbed to or treated like a normal window.
+/// the window can't be tabbed to or treated like a normal window.
 ///
 /// The down-transition is computed from the *live* window list rather than a
 /// reference count, so it self-heals (no leak if a close event is missed) and
-/// handles overlapping windows correctly: closing History while Settings is still
+/// handles overlapping windows correctly: closing one while Settings is still
 /// open keeps the app regular. Main-actor isolated — every `NSApp` policy change
 /// happens on the main thread.
 @MainActor
 final class AppActivation {
     static let shared = AppActivation()
 
-    /// Call when a managed window (History / Settings) appears: become a regular,
+    /// Call when a managed window (Kleoth, Settings) appears: become a regular,
     /// ⌘-Tab-able app and bring it forward.
     func windowOpened() {
         // A demo launch films its window from behind the user's; it never
@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // minutes (`ProviderDetector.refresh()` names didBecomeActive
                 // as one of its three drop triggers).
                 if let controller = RecordingController.shared {
+                    controller.writeWaitingTitles()
                     Task {
                         await AppConfig.detector.refresh()
                         await controller.refreshProviderStatus()
@@ -198,7 +199,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // stays pending for the next launch) and deletes a Test's sample folder.
         MainActor.assumeIsolated { AfterMeetingController.shared?.shutdown() }
         // A typed title that waited for a job this quit ends.
-        MainActor.assumeIsolated { RecordingController.shared?.writeWaitingTitles() }
+        MainActor.assumeIsolated {
+            MainWindow.shared.title.leave()
+            RecordingController.shared?.writeWaitingTitles(isQuitting: true)
+        }
         // Settings writes run on their own queue: a change made just before
         // the quit reaches the item (bounded: a Keychain that waits can't
         // hold the quit).
@@ -206,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Routes `kleoth://record`, `kleoth://stop`, `kleoth://toggle`,
-    /// `kleoth://summarize-latest`, and `kleoth://meeting/<id>` (opens History on
+    /// `kleoth://summarize-latest`, and `kleoth://meeting/<id>` (opens the window on
     /// that meeting: the link in a reminder, a note or a webhook's body).
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "kleoth" {
@@ -236,6 +240,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("Kleoth: no meeting folder for that link")
             return
         }
-        controller.openInHistory(directory: directory)
+        controller.openInWindow(directory: directory)
     }
 }

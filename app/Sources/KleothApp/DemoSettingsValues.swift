@@ -239,8 +239,10 @@ extension DemoDirector {
             Self.report("settings failed: \(place): the fields hold \(texts), not \(expected.texts)")
             exit(1)
         }
-        for word in expected.words where !words.contains(Self.asRead(word)) {
-            Self.report("settings failed: \(place): no “\(word)” (read: \(words))")
+        // A pop-up's arrows run into a short title in the picture, so the title it draws is asked for too.
+        let picked = Self.views(NSPopUpButton.self, in: view).compactMap { $0.cell?.title }
+        for word in expected.words where !picked.contains(word) && !words.contains(Self.asRead(word)) {
+            Self.report("settings failed: \(place): no “\(word)” (picked: \(picked), read: \(words))")
             exit(1)
         }
         if let wanted = expected.switches, wanted != switches {

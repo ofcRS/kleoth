@@ -3,6 +3,12 @@ import Testing
 @testable import KleothCore
 
 @Suite struct MeetingPageFactsTests {
+    @Test func theLineHasTheListsLength() {
+        #expect(MeetingPageFacts.line(day: "Yesterday", time: "15:00", seconds: 2_530, people: "Odile and you") == "Yesterday, 15:00 · 42 min · Odile and you")
+        #expect(MeetingPageFacts.line(day: "Yesterday", time: nil, seconds: 3_840, people: nil) == "Yesterday · 1 h 04 min")
+        #expect(MeetingPageFacts.line(day: nil, time: nil, seconds: 0, people: nil).isEmpty)
+    }
+
     private let me: Set<String> = AfterMeetingReminders.userNames(speakerNames: [:], userName: "Wren")
 
     private func people(_ participants: [String], _ speakers: [String: String] = [:], attendees: [MeetingAttendee]? = nil) -> String? {

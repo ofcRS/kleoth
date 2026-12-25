@@ -35,7 +35,7 @@ import Testing
                                 "title, date, short summary and tasks", "only if everyone here was in it", "E-mail addresses",
                                 "link passwords", "PIN lines", "goes as written", "only to the AI that writes your summaries", "quoted data", "context.json"],
             "dictation": ["Double-tap", "hands-free", "⌘ while holding", "Apple's keyboard", "pasted into the app", "sound is deleted",
-                          "kept in History", "try again", "names and spellings go to ElevenLabs", "the app's name"],
+                          "kept in Kleoth", "try again", "names and spellings go to ElevenLabs", "the app's name"],
             "textAround": ["before the cursor", "rewritten together with what you say", "old text is kept with the dictation",
                            "only your words", "after the selection", "Password managers are never read"],
             "aiApps": ["search and read", "titles", "people", "summaries", "tasks with their ticks", "transcripts", "call app", "window title",

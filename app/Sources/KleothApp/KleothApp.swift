@@ -1,3 +1,4 @@
+import KleothCore
 import SwiftUI
 
 /// Menu-bar agent entry point.
@@ -57,23 +58,21 @@ struct KleothApp: App {
                 // pill can be on a display the user is not looking at (§2.3).
                 isRecording: controller.isRecording || screenRecording.isActive,
                 needsOnboarding: controller.needsOnboarding,
-                historyRequest: dictation.dictationsHistoryRequest,
-                meetingsHistoryRequest: controller.meetingsHistoryRequest,
                 consentRequest: controller.consentRequest
             )
         }
         .menuBarExtraStyle(.window)
 
-        // Resizable window for browsing all meetings (opened from the popover).
-        Window("Meeting History", id: "kleoth-history") {
-            HistoryView()
+        // The window. Its id is an old one: macOS keeps the saved frame under it.
+        Window(WindowText.title, id: MainWindow.id) {
+            MainWindowView()
                 .environmentObject(controller)
                 .environmentObject(dictation)
                 .environmentObject(screenRecording)
                 .environmentObject(covers)
                 .environmentObject(afterMeeting)
         }
-        .defaultSize(width: 960, height: 640)
+        .defaultSize(WindowColumns.first)
 
         // First-run onboarding. A fixed-size window (the step machine lays itself
         // out at exactly this size) opened automatically on a fresh install and
@@ -113,12 +112,13 @@ struct KleothApp: App {
         // it opens with is only taken from here: 720 and the title bar's 32.
         .windowResizability(.contentSize)
         .defaultSize(width: 780, height: 752)
-        // The app menu exists while a window makes Kleoth a regular app (History, Settings):
+        // The app menu exists while a window makes Kleoth a regular app:
         // "Check for Updates…" sits under "About Kleoth", where Mac apps keep it.
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesCommand(updates: updates)
             }
+            WindowCommands()
         }
     }
 }
@@ -145,18 +145,11 @@ private struct CheckForUpdatesCommand: View {
 /// so its `.task` opens the welcome window once, after a short beat, when this is
 /// a fresh install (and the consent window, when a refusal came before it
 /// mounted). For the same reason it opens windows that controllers ask for
-/// through request counters (`historyRequest`, `meetingsHistoryRequest`,
-/// `consentRequest`).
+/// through request counters (`MainWindow.requests`, `consentRequest`).
 private struct KleothMenuBarLabel: View {
     let isRecording: Bool
     let needsOnboarding: Bool
-    /// `DictationController.dictationsHistoryRequest` — the pill menu's
-    /// "Dictation history…" needs a window opened from a controller that has
-    /// no SwiftUI environment, and this label always has one.
-    let historyRequest: Int
-    /// `RecordingController.meetingsHistoryRequest` — the pill's "Meeting
-    /// saved" click has no SwiftUI environment of its own.
-    let meetingsHistoryRequest: Int
+    @ObservedObject private var main = MainWindow.shared
     /// `RecordingController.consentRequest` — bumped when `start()` refuses
     /// for missing consent. The hotkey, `kleoth://` links and the Start intent
     /// have no view of their own to show that refusal in.
@@ -166,8 +159,10 @@ private struct KleothMenuBarLabel: View {
     /// refusal is answered twice. `.task` runs each time this label appears —
     /// nothing guarantees that is once a launch — and a re-run must not bring
     /// back a window the user already closed. Static rather than `@State`, so
-    /// a re-mount can't reset it either (the `HistoryRouting` idiom).
+    /// a re-mount can't reset it either.
     @MainActor private static var answeredConsentRequest = 0
+    /// The same for `MainWindow.requests`: a link that starts Kleoth comes before this label.
+    @MainActor private static var answeredWindowRequest = 0
 
     @Environment(\.openWindow) private var openWindow
 
@@ -199,20 +194,7 @@ private struct KleothMenuBarLabel: View {
             .onChange(of: needsOnboarding) { _, needs in
                 if needs { openOnboardingWindow() }
             }
-            .onChange(of: historyRequest) { _, _ in
-                // `HistoryView` observes the same counter and flips its scope
-                // to Dictations; this only puts the window on screen.
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                openWindow(id: "kleoth-history")
-            }
-            .onChange(of: meetingsHistoryRequest) { _, _ in
-                // `HistoryView` observes the same counter and flips its scope
-                // to Meetings. The popover and Settings bump it and open the
-                // window themselves; opening an open window by id only brings
-                // it forward, so answering them too is harmless.
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                openWindow(id: "kleoth-history")
-            }
+            .onChange(of: main.requests, initial: true) { _, request in openMainWindow(for: request) }
             .onChange(of: consentRequest) { _, request in openConsentWindow(for: request) }
     }
 
@@ -231,6 +213,13 @@ private struct KleothMenuBarLabel: View {
         Self.openedOnboarding = true
         NSApplication.shared.activate(ignoringOtherApps: true)
         openWindow(id: "kleoth-onboarding")
+    }
+
+    private func openMainWindow(for request: Int) {
+        guard request > Self.answeredWindowRequest else { return }
+        Self.answeredWindowRequest = request
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        openWindow(id: MainWindow.id)
     }
 
     private func openConsentWindow(for request: Int) {

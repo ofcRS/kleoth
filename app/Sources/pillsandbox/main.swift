@@ -453,7 +453,7 @@ final class SandboxDriver: ObservableObject {
         case .pasteLastDictation:
             log("Paste last dictation")
         case .openDictationHistory:
-            log("Open History → Dictations")
+            log("Open Kleoth: Dictations")
         case .hideForAnHour:
             log("Hide for 1 hour (6 s in the demo)")
             controller.setBackdrop(.hidden)
@@ -511,7 +511,7 @@ final class SandboxDriver: ObservableObject {
                     controller.show(.meetingSaved("Meeting saved · \(ElapsedFormatter.string(seconds: seconds))"))
                 }
             case .openLast:
-                log("Open History on the last meeting")
+                log("Open Kleoth on the last meeting")
             }
         }
     }

@@ -8,7 +8,7 @@ import Foundation
 /// polisher earns its keep on long, rambling, structure-hungry input (a
 /// brainstorm spoken into an AI chat or an editor), so that is what still goes
 /// through it. Pure and deterministic over stored fields, so the Dictations
-/// detail pane can recompute the reason for an old row.
+/// page can recompute the reason for an old row.
 ///
 /// With field context (design 2026-09-24-dictation-context §3.8) two more
 /// dictations need the model whatever their length: a selection to merge, and
@@ -16,7 +16,7 @@ import Foundation
 public enum PolishGate {
     public enum Decision: Equatable, Sendable {
         case polish
-        /// `reason` is user-facing (Dictations detail pane), never on the pill.
+        /// `reason` is user-facing (an open dictation), never on the pill.
         case skip(reason: String)
     }
 
@@ -44,13 +44,25 @@ public enum PolishGate {
         if placement == .selection { return .polish }
         if alwaysPolish { return .polish }
         if style == .chat {
-            return .skip(reason: "Pasted as heard — messages into chat apps skip the clean-up pass.")
+            return .skip(reason: chatReason)
         }
         if placement == .cursor(.midSentence) { return .polish }
         if wordCount(rawText) < DictationDefaults.minimumWordsToPolish {
-            return .skip(reason: "Pasted as heard — dictations under \(DictationDefaults.minimumWordsToPolish) words skip the clean-up pass.")
+            return .skip(reason: shortDictationReason)
         }
         return .polish
+    }
+
+    private static let chatReason = "Pasted as heard — messages into chat apps skip the clean-up pass."
+    private static let shortDictationReason = "Pasted as heard — dictations under \(DictationDefaults.minimumWordsToPolish) words skip the clean-up pass."
+
+    /// A skip's reason in a few words, for the row of a dictation.
+    public static func shortReason(_ reason: String) -> String? {
+        switch reason {
+        case chatReason: return "a chat app"
+        case shortDictationReason: return "under \(DictationDefaults.minimumWordsToPolish) words"
+        default: return nil
+        }
     }
 
     /// The gate's view of a field context: a merge is a selection; an appended selection is a caret

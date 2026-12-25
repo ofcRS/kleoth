@@ -1195,7 +1195,7 @@ public final class DictationPillController: DictationPillPresenting {
             enabled: content.lastDictationPreview != nil
         ))
         rows.append(PillMenuEntry(
-            id: "history", kind: .action(.openDictationHistory), title: "Dictation history…",
+            id: "history", kind: .action(.openDictationHistory), title: "Dictations…",
             symbol: "clock.arrow.circlepath"
         ))
         rows.append(PillMenuEntry(id: "sep3", kind: .separator))

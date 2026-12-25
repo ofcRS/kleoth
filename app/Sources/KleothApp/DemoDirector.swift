@@ -9,11 +9,11 @@ import Vision
 /// Films the README's meeting and recordings-viewer demos from a `-KleothDemo`
 /// launch (design: `docs/plans/2026-09-24-demo-mode.md` §2).
 ///
-/// The History window, the meeting view and the viewer are internal to this
+/// The window, the meeting view and the viewer are internal to this
 /// executable, so the film comes from the app itself: the director builds its
-/// own History window (the SwiftUI `Window` scenes open only from the menu-bar
+/// own window (the SwiftUI `Window` scenes open only from the menu-bar
 /// label, which a demo launch doesn't have), orders it behind every other
-/// window without activating, drives it through the hooks History already
+/// window without activating, drives it through the hooks the app
 /// has, and captures that one window 20 times a second — capturing your own
 /// window needs no permission. Each frame is set on the part-1 stage with a
 /// caption (`pillsandbox/Demo.swift`), written as a PNG with an ffmpeg concat
@@ -47,8 +47,12 @@ final class DemoDirector {
         /// needs, and with a local server here or elsewhere; then the states of
         /// the window itself. Drawn like `rating` (`DemoSettingsPictures.swift`).
         case settings
-        /// The packaged-app smoke test (`app/smoke-test.sh`): History's three
-        /// scopes with a meeting open, then Settings' eight pages, one captioned
+        /// The window used: widths, sidebar, links, selection, filter,
+        /// dictations, titles typed in the list, several at once. Checks and
+        /// pictures, out of sight (`DemoWindowChecks.swift`).
+        case window
+        /// The packaged-app smoke test (`app/smoke-test.sh`): the window's three
+        /// lists with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
         case smoke
     }
@@ -68,8 +72,14 @@ final class DemoDirector {
     private static var appDelegate: DemoAppDelegate?
 
     /// `KleothMain` in demo mode: a plain AppKit app — no scenes, no
-    /// `AppDelegate` — whose only job is `start()`.
+    /// `AppDelegate` — whose only job is `start()`. The `window` script alone
+    /// has the app's window as a scene, and still nothing else of the app.
     static func launch() {
+        if DemoMode.script == Script.window.rawValue {
+            prepare()
+            DemoWindowApp.prepare()
+            return DemoWindowApp.main()
+        }
         let app = NSApplication.shared
         let delegate = DemoAppDelegate()
         appDelegate = delegate
@@ -79,6 +89,22 @@ final class DemoDirector {
     }
 
     static func start() {
+        prepare()
+        guard let current, let (recording, dictation, screen) = current.controllers else { return }
+        current.begin(recording: recording, dictation: dictation, screen: screen)
+    }
+
+    /// The app's window with what the app gives it.
+    static func appWindow() -> some View {
+        let director = current!, (recording, dictation, screen) = director.controllers!
+        return MainWindowView()
+            .environmentObject(recording).environmentObject(dictation).environmentObject(screen).environmentObject(director.covers!)
+            .environmentObject(AfterMeetingController.sharedInstance()).environmentObject(LiveCheckController.sharedInstance())
+            .environmentObject(UpdaterController.sharedInstance())
+    }
+
+    private static func prepare() {
+        guard current == nil else { return }
         // The copy make-app-demos.sh assembles, with its own defaults, saved
         // state and privacy grants — never the installed app, never a bare binary.
         guard Bundle.main.bundleIdentifier?.hasPrefix("dev.kleoth.demo.") == true else {
@@ -92,9 +118,9 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings, window or smoke")
         }
-        // The controllers History reads, built here (each sets its `shared`):
+        // The controllers the window reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
         // (`AppConfig.settings()` forces it), so nothing is drawn;
         // `showsCovers` shows the folder's own pictures, which the `cover`
@@ -106,7 +132,25 @@ final class DemoDirector {
         director.controllers = (recording, dictation, screen)
         director.covers = CoverController()
         current = director
-        director.begin(recording: recording, dictation: dictation, screen: screen)
+        leaveTheUsersKeys()
+    }
+
+    /// A script hands its keys to its window itself, so one that comes from macOS was typed by the user, for another app.
+    /// Then the run ends at once, and the key is not looked at.
+    private static func leaveTheUsersKeys() {
+        // AppKit asks to be in front before it shows an alert, and sometimes macOS lets it.
+        for name in ["activateIgnoringOtherApps:", "activate"] {
+            guard let method = class_getInstanceMethod(NSApplication.self, Selector((name))) else { continue }
+            let stay: @convention(block) (NSApplication) -> Void = { _ in }
+            method_setImplementation(method, imp_implementationWithBlock(stay))
+        }
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { _ in
+            MainActor.assumeIsolated { quit("the user's keys came here") }
+            return nil
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { quit("the app came to the front") }
+        }
     }
 
     /// Every run that does not end with its film exits 1.
@@ -145,13 +189,11 @@ final class DemoDirector {
 
     private var windowSize: CGSize {
         switch script {
-        case .meeting: return CGSize(width: 920, height: 600)
+        case .meeting, .still, .smoke: return CGSize(width: 1180, height: 780)
         // Wide enough for the viewer's side-by-side layout (video left,
         // transcript right), which starts at a 760 pt detail pane.
-        case .viewer: return CGSize(width: 1140, height: 620)
-        case .still: return CGSize(width: 1180, height: 800)
-        case .cover, .rating, .pages, .page, .settings: return CGSize(width: 700, height: 760)   // the meeting page alone
-        case .smoke: return CGSize(width: 1000, height: 680)
+        case .viewer: return CGSize(width: 1320, height: 680)
+        case .cover, .rating, .pages, .page, .settings, .window: return CGSize(width: 700, height: 760)   // the meeting page alone
         }
     }
 
@@ -163,17 +205,18 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover].contains(script) ? 600 : 150))
+            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover, .window].contains(script) ? 600 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.cover, .rating, .pages, .page, .settings].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings, .window].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
                 case .page: await pageScript(recording, dictation, screen)
                 case .cover: await coverScript(recording, dictation, screen)
                 case .settings: await settingsScript(recording, dictation, screen)
+                case .window: await windowScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
                 return end(hold: 0)
@@ -184,8 +227,7 @@ final class DemoDirector {
                 screen.reloadRecordings()
                 for _ in 0..<100 where screen.recordings.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
                 guard let first = screen.recordings.first else { return Self.quit("no screen recordings in the demo folder") }
-                screen.selectedRecordingID = first.id
-                HistoryRouting.requestedScope = .recordings
+                MainWindow.shared.show(.screenRecording(first.id))
             }
             window = makeWindow(recording: recording, dictation: dictation, screen: screen)
             // Let the lists load and the first layout settle before rolling.
@@ -194,7 +236,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover, .rating, .pages, .page, .settings: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings, .window: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -224,16 +266,16 @@ final class DemoDirector {
         // A fixed-size root, in a window that keeps its frame (`DemoWindow`):
         // left alone, the hosting view grows the window toward the split view's
         // minimum height, which an empty detail pane can push past the screen.
-        let root = HistoryView()
+        let root = MainWindowView()
             .environmentObject(recording)
             .environmentObject(dictation)
             .environmentObject(screen)
-            .environmentObject(covers ?? CoverController())   // set in `start()`; History's views crash without one
+            .environmentObject(covers ?? CoverController())   // set in `start()`; the window's views crash without one
             // Never started in demo mode: no record is read, nothing runs, no mark shows.
             .environmentObject(AfterMeetingController.sharedInstance())
             // Below the toolbar's 52 pt: with the window's height the page's end, where the player is, is cut off.
             .frame(width: windowSize.width, height: windowSize.height - 52)
-        return present(root, size: windowSize, title: "Meeting History")
+        return present(root, size: windowSize, title: WindowText.title)
     }
 
     /// Settings as the app shows it: the same view and controllers the
@@ -269,7 +311,7 @@ final class DemoDirector {
         // size, so SwiftUI never asks for another one.
         let host = NSHostingView(rootView: root)
         // The sidebar toggle, the detail toolbar and the title, as in the
-        // app's own History window.
+        // app's own window.
         host.sceneBridgingOptions = .all
         window.contentView = host
         if let visible = NSScreen.main?.visibleFrame {
@@ -293,7 +335,7 @@ final class DemoDirector {
 
     private func meetingScript(_ recording: RecordingController) async {
         guard recording.recentMeetings.count >= 2 else { return failures.append("need at least two meetings") }
-        recording.selectedMeetingID = recording.recentMeetings[0].id
+        MainWindow.shared.pick([recording.recentMeetings[0].id])
         await hold(1.0)
         await measureSections(["Tasks", "What each person said"])
         roll()
@@ -306,7 +348,7 @@ final class DemoDirector {
         await scroll(toSection: "What each person said", over: 1.0)
         await hold(2.6)
         caption = "Every meeting is Markdown and JSON in ~/Kleoth"
-        recording.selectedMeetingID = recording.recentMeetings[1].id
+        MainWindow.shared.pick([recording.recentMeetings[1].id])
         await hold(3.0)
     }
 
@@ -324,7 +366,7 @@ final class DemoDirector {
 
     private func stillScript(_ recording: RecordingController) async {
         guard let first = recording.recentMeetings.first else { return failures.append("no meetings") }
-        recording.selectedMeetingID = first.id
+        MainWindow.shared.pick([first.id])
         await hold(2.0)
         caption = ""
         capture()
@@ -480,7 +522,7 @@ final class DemoDirector {
     /// their day plus 100 in December 2025.
     func meetingsByDay(_ recording: RecordingController, _ days: [Int]) -> [Int: RecentMeeting]? {
         var meetings: [Int: RecentMeeting] = [:]
-        for meeting in recording.recentMeetings {
+        for meeting in recording.recentMeetings where meeting.date.hasPrefix("2026-01") || meeting.date.hasPrefix("2025-12") {
             meetings[(meeting.date.hasPrefix("2025") ? 100 : 0) + (Int(meeting.date.suffix(2)) ?? 0)] = meeting
         }
         let missing = days.filter { meetings[$0] == nil }
@@ -498,7 +540,7 @@ final class DemoDirector {
         guard let meetings = meetingsByDay(recording, [Int](3...14) + [Int](101...114)) else { return }
         // The invented meetings' owner.
         recording.userName = "Wren"
-        let listed = recording.recentMeetings.filter { $0.date.hasPrefix("2026") }
+        let listed = recording.recentMeetings.filter { $0.date.hasPrefix("2026-01") }
         let dictations = dictation.logStore.loadAll()
         guard let failed = dictations.first(where: \.isPending) else { return failures.append("no failed dictation in the demo folder") }
         func path(_ day: Int) -> String { meetings[day]!.directory.standardizedFileURL.path }
@@ -536,7 +578,7 @@ final class DemoDirector {
                 recording.showInDemo(work: work, providerStatus: codex)
                 await draw(VStack(spacing: KleothMetrics.spacingXS) {
                     ForEach(listed) { meeting in
-                        SidebarRowForPicture(meeting: meeting, condition: recording.condition(of: meeting))
+                        rowForPicture(meeting, recording)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.padding(KleothMetrics.spacingS), 300, 860, "rows, \(name)")
@@ -548,7 +590,7 @@ final class DemoDirector {
             recording.showInDemo(work: busy, providerStatus: codex)
             await draw(VStack(spacing: KleothMetrics.spacingXS) {
                 ForEach([8, 10, 13, 12], id: \.self) { day in
-                    SidebarRowForPicture(meeting: meetings[day]!, condition: recording.condition(of: meetings[day]!))
+                    rowForPicture(meetings[day]!, recording)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(KleothMetrics.spacingXS)
                         .background(Color(nsColor: .selectedContentBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -556,10 +598,9 @@ final class DemoDirector {
             }
             .environment(\.backgroundProminence, .increased)
             .padding(KleothMetrics.spacingS), 300, 330, "rows, selected")
-            for failure in [nil, startFailure] {
-                await draw(HistorySidebarHeader(scope: .constant(.recordings), startFailure: failure), 260, 100,
-                           "sidebar header\(failure == nil ? "" : ", failed start")")
-            }
+            recording.showInDemo(startFailure: startFailure, providerStatus: codex)
+            await draw(WindowNotices().padding(), 304, 80, "over the list, failed start")
+            await draw(RecordingStrip(since: Date(timeIntervalSinceNow: -754)) {}.padding(), 304, 80, "over the list, recording")
 
             // The popover and what can stand in it.
             recording.showInDemo(startFailure: startFailure, providerStatus: codex)
@@ -583,8 +624,13 @@ final class DemoDirector {
             for count in [1, 3] { drawRemoveAlert(count, "\(look) · remove \(count)", appearance) }
 
             // A dictation without its text, and a Try Again that was refused.
-            await draw(DictationDetailView(entry: failed), 660, 420, "dictation failed")
-            await draw(DictationDetailView(entry: failed, refusal: "Add an ElevenLabs key in Settings first."), 660, 420, "dictation, Try Again refused")
+            for note in [nil, DictationNote.failed("Add an ElevenLabs key in Settings first."), .copied] {
+                let content = DictationRowContent(
+                    entry: failed, dayTitle: "Yesterday", dayDate: "14 January", endsDay: true, time: "10:20", isOpen: false, isSelected: false,
+                    isBusy: false, hasSound: note != .copied, note: note == .copied ? nil : note, isNarrow: false)
+                await draw(DictationRow(content: content, retry: { _, _ in }), 720, 240,
+                           note == nil ? "dictation failed" : note == .copied ? "dictation failed, its sound gone" : "dictation, Try Again refused")
+            }
 
             // Settings, each page whole.
             for settingsPage in SettingsPage.allCases {
@@ -629,10 +675,10 @@ final class DemoDirector {
         add(rep, view.bounds.size, caption)
     }
 
-    /// `smoke`: the meeting page, History's other two scopes, then every
+    /// `smoke`: the meeting page, the window's other two lists, then every
     /// Settings page, each captured once. A `Bundle.module` trap (#17, #22)
     /// fails the run by crashing it; the checks here fail it when a screen did
-    /// not really draw — two screens that look exactly alike (a scope or page
+    /// not really draw — two screens that look exactly alike (a list or page
     /// that never switched), the fixture meeting missing from its page, or the
     /// shortcut recorder without its label. Returns the failures.
     private func smokeScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async -> [String] {
@@ -657,19 +703,19 @@ final class DemoDirector {
         }
 
         guard let meeting = recording.recentMeetings.first else {
-            return ["History: no meeting listed from \(DemoMode.outputDir.path)"]
+            return ["no meeting listed from \(DemoMode.outputDir.path)"]
         }
-        recording.selectedMeetingID = meeting.id
+        MainWindow.shared.pick([meeting.id])
         await hold(1.5)
-        let meetingShot = "History · a meeting"
+        let meetingShot = "Meetings"
         let page = shot(meetingShot)
-        for text in [Self.smokeFixturePhrase, "Tasks"] { expect(text, in: page, on: meetingShot) }
-        dictation.requestDictationHistory()
+        for text in [Self.smokeFixturePhrase, "Tasks", WindowText.library] { expect(text, in: page, on: meetingShot) }
+        MainWindow.shared.enter(.dictations)
         await hold(1.0)
-        _ = shot("History · Dictations")
-        screen.recordingsHistoryRequest &+= 1
+        _ = shot("Dictations")
+        MainWindow.shared.enter(.screenRecordings)
         await hold(1.0)
-        _ = shot("History · Recordings")
+        _ = shot("Screen recordings")
 
         // Settings, page by page, through the page it remembers (`@AppStorage`).
         window?.orderOut(nil)
@@ -910,27 +956,22 @@ final class DemoDirector {
     }
 }
 
-/// `MeetingSidebarRow` with the focus state it needs.
-private struct SidebarRowForPicture: View {
-    let meeting: RecentMeeting
-    let condition: MeetingCondition
-    @FocusState private var focus: RecentMeeting.ID?
-
-    var body: some View {
-        MeetingSidebarRow(
-            meeting: meeting, condition: condition, showsCover: meeting.coverImageURL != nil, isDrawingCover: false,
-            failedActions: [], searchHit: nil, isRenaming: false, renameDraft: .constant(""), renameFocus: $focus,
-            onCommit: {}, onCancel: {})
-    }
+@MainActor private func rowForPicture(_ meeting: RecentMeeting, _ recording: RecordingController) -> some View {
+    let summary = MeetingPageContent(from: meeting.directory).summary.value
+    return MeetingRow(content: MeetingRowContent(
+        meeting: meeting, day: "", time: "10:00", facts: MeetingListFact(people: ["Ines", "Tomas"], firstSentence: summary?.tldr),
+        condition: recording.condition(of: meeting), waiting: nil, showsCover: meeting.coverImageURL != nil, failedActions: [], hit: nil), isRenaming: false)
 }
 
 // MARK: - Window
 
 /// The demo launch's application delegate: `DemoDirector.start()` and nothing else.
-private final class DemoAppDelegate: NSObject, NSApplicationDelegate {
+final class DemoAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated { DemoDirector.start() }
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 /// Draws as the active window — accent-coloured selection, coloured traffic

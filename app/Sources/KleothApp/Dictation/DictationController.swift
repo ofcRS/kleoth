@@ -39,7 +39,7 @@ final class DictationController: ObservableObject {
     @Published private(set) var contextEnabled: Bool
     /// True from `.began`/`.toggledOn` until `endSession()` (listening or pipeline in flight).
     @Published private(set) var isSessionActive: Bool = false
-    /// Bumped AFTER `await logStore.append` returns (the row is on disk); DictationsListView reloads on change.
+    /// Bumped AFTER `await logStore.append` returns (the row is on disk); the window reads again.
     @Published private(set) var logRevision: Int = 0
     /// The microphone pick — a CoreAudio device UID, nil for Automatic —
     /// mirrored for Settings and the pill menu. Meeting and screen recordings
@@ -50,11 +50,6 @@ final class DictationController: ObservableObject {
     /// until this date. The hotkey keeps working — a session still rises, and
     /// sinks back into nothing. nil = not hidden.
     @Published private(set) var pillHiddenUntil: Date?
-    /// Bumped by the pill menu's "Dictation history…". The History window
-    /// opens (or comes forward) on the Dictations scope — the
-    /// `RecordingController.meetingsHistoryRequest` idiom, because the pill is
-    /// driven from a controller with no SwiftUI environment to open a window from.
-    @Published private(set) var dictationsHistoryRequest: Int = 0
     /// Pending rows being transcribed right now — by the pill's Retry or from
     /// History. One run per row at a time; the History pane shows a spinner.
     @Published private(set) var busyPendingIds: Set<String> = []
@@ -319,18 +314,10 @@ final class DictationController: ObservableObject {
 
     // MARK: - Settings surface
 
-    /// Keychain + (un)install; prompts for Accessibility when turning on untrusted.
-    /// Asks for the History window on the Dictations scope. `KleothMenuBarLabel`
-    /// opens the window and `HistoryView` flips its scope — both observe the
-    /// counter; this is the one place it is bumped (pill menu, Settings).
-    func requestDictationHistory() {
-        HistoryRouting.requestedScope = .dictations
-        dictationsHistoryRequest += 1
-    }
-
     // Each setter writes first and changes nothing when the write is refused
     // (settings that can't be read: `Keychain`).
 
+    /// Keychain + (un)install; prompts for Accessibility when turning on untrusted.
     func setEnabled(_ on: Bool) {
         guard Keychain.set(on ? "true" : "false", Keychain.Account.dictationEnabled) else { return }
         isEnabled = on
@@ -459,10 +446,11 @@ final class DictationController: ObservableObject {
         }
     }
 
-    /// Sync: nonisolated store reads.
-    func loadDictations(limit: Int = 500) -> [DictationLogEntry] {
+    /// All of them, off the main thread.
+    func readDictations() async -> [DictationLogEntry] {
         syncLogStore()
-        return logStore.loadAll(limit: limit)
+        let store = logStore
+        return await Task.detached(priority: .userInitiated) { store.loadAll(limit: .max) }.value
     }
 
     /// Hops to the store actor; bumps logRevision — even on failure, since
@@ -1544,7 +1532,7 @@ final class DictationController: ObservableObject {
         case .pasteLastDictation:
             pasteLastDictation()
         case .openDictationHistory:
-            requestDictationHistory()
+            MainWindow.shared.show(.dictations)
         case .hideForAnHour:
             hidePill()
         case .retryTranscription(let id):

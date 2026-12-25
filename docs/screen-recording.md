@@ -29,8 +29,8 @@ export yet.** If you need a link to send someone, Loom still does that and Kleot
    long edge and 30 fps, about 22 MB per minute. System audio and mic are mixed into one track. Quitting
    mid-recording asks first and still saves the file. A recording interrupted by a crash is
    recovered on the next launch.
-5. **Read it.** Each recording is transcribed on device right after it is saved. In History →
-   Recordings, the viewer shows the transcript beside the video. The current word is highlighted,
+5. **Read it.** Each recording is transcribed on device right after it is saved. Under **Screen recordings**
+   in Kleoth's window (⌘3), the viewer shows the transcript beside the video. The current word is highlighted,
    clicking a word seeks, and double-clicking a word or the title corrects it. Older recordings
    can be transcribed on device or in the cloud from the viewer.
 
