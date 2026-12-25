@@ -186,12 +186,11 @@ struct MeetingPageHeader: View {
 
     // MARK: - Facts
 
-    /// "Yesterday, 15:00 · 42m 10s · Odile, Bram and you"
     private var facts: String {
-        let day = [MeetingFormat.dayLabel(meeting), MeetingFormat.time(meeting)].compactMap { $0 }.joined(separator: ", ")
-        let length = MeetingFormat.duration(meeting.durationSecs ?? content.metadata?.cost?.audioDurationSecs)
-        let people = MeetingPageFacts.people(content.metadata, speakerNames: content.speakerNames, userNames: userNames)
-        return [day, length, people].compactMap { $0 }.joined(separator: " · ")
+        MeetingPageFacts.line(
+            day: MeetingFormat.dayLabel(meeting), time: MeetingFormat.time(meeting),
+            seconds: meeting.durationSecs ?? content.metadata?.cost?.audioDurationSecs,
+            people: MeetingPageFacts.people(content.metadata, speakerNames: content.speakerNames, userNames: userNames))
     }
 }
 

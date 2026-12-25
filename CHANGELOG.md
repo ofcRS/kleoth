@@ -16,6 +16,7 @@
 - The window is made wider once after this update, so the sidebar has room.
 - Dictations are one page. A click opens a row in place.
 - The kind of transcript and the size are no longer in the list. They are behind the info button.
+- A meeting's page writes the length as the list does: 42 min, 1 h 04 min.
 - macOS may ask once for the Keychain after this update: click Always Allow.
 
 ### Fixed
