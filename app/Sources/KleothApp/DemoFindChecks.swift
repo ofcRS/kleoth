@@ -348,9 +348,11 @@ extension DemoDirector {
             check(await window.shows("Point 2000:") || window.find("Point 2000") != nil, "\(Int(width)) wide: the word is still there")
         }
         check(blocks < 40 && !page().isWhole, "while the rest is drawn (\(blocks), \(page().drawing.blocks))")
+        let stood = page().scroll.heldAt ?? -1, text = page().scroll.shownTextY ?? 0
         recording.showInDemo(messages: [three.directory.standardizedFileURL.path: "Codex didn't answer."], providerStatus: recording.providerStatus)
         await hold(0.5)
-        check(window.find("Point 2000") != nil, "a state line over the text moves nothing")
+        let moved = (page().scroll.heldAt ?? -1) - stood, line = (page().scroll.shownTextY ?? 0) - text
+        check(line > 10 && abs(moved) < 1, "a state line over the text (\(line) pt) doesn't move it (\(moved) pt)")
         // By hand: not pulled back.
         await window.swipe(-600)
         await hold(0.3)
