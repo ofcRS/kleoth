@@ -15,7 +15,7 @@ import SwiftUI
         self.isMainWindow = isMainWindow
         let window = Window(
             contentRect: CGRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.isRestorable = false
@@ -232,7 +232,8 @@ import SwiftUI
 
     // MARK: -
 
-    /// Takes keys as the window in use would, and is never the user's key window.
+    /// Takes keys as the window in use would, and is never the user's key window. Never a `.nonactivatingPanel`: that one gets
+    /// the keyboard while another app is in front, and what the user typed there came here.
     private final class Window: NSPanel {
         /// The hosting view would change it.
         var pinned: CGRect? { didSet { if let pinned { super.setFrame(pinned, display: true) } } }

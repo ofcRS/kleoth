@@ -132,6 +132,19 @@ final class DemoDirector {
         director.controllers = (recording, dictation, screen)
         director.covers = CoverController()
         current = director
+        leaveTheUsersKeys()
+    }
+
+    /// A script hands its keys to its window itself, so one that comes from macOS was typed by the user, for another app.
+    /// Then the run ends at once, and the key is not looked at.
+    private static func leaveTheUsersKeys() {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { _ in
+            MainActor.assumeIsolated { quit("the user's keys came here") }
+            return nil
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { quit("the app came to the front") }
+        }
     }
 
     /// Every run that does not end with its film exits 1.

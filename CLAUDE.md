@@ -629,6 +629,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - The first `.navigation` toolbar item is the list's header, as wide as the list: else the page's slim bar stands over the list.
 - In a `List` row a tap gesture stops the selection, and a SwiftUI `TextField` loses the keys (the row is made more than once): use
   AppKit's (`MeetingTitleField`). A new list's `NSTableView` comes a few turns later and can be replaced: `ListMarker` keeps looking.
+- A demo window is never a `.nonactivatingPanel`: as soon as a script clicked in it, it had the keyboard, and what the user typed in
+  another app came to the demo's fields (0.12.0 to 0.13.0). A run now ends when a key comes from macOS (`leaveTheUsersKeys`).
 - Text that wraps freely (`.fixedSize(vertical: true)`) in a split view's column is measured at zero width, one letter a
   line: give its container a `minHeight` or the window's minimum height becomes ~1,000 pt (`ContentUnavailableCompat`).
 - Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
