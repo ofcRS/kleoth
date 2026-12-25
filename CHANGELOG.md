@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-25
+
 ### Added
 
 - The list shows the first sentence of the summary and who was there.

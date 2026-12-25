@@ -280,7 +280,13 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
   code of ours is in it, the window before logged it too, and the rows are right afterwards.
 - The script checks neither ⌫ on meetings (it would fill the real Trash), nor ⌃⌘S as a key, nor a tiled or full-screen window.
 - `page` depends on the state of the Mac: with the screen locked it failed on "the buttons' glass follows", this branch before the
-  review too, and with other jobs loading the Mac on places and jumps.
+  review too, and with other jobs loading the Mac on places and jumps. Last run: 232 of 236 with the screen locked. The four are about
+  the toolbar glass following the page, which macOS doesn't update then (a bare window does the same). No full pass on an unlocked
+  screen since bbbf1b2.
+- A title kept while the disk with the meetings is missing is written without comparing: a rename made meanwhile on another Mac or by
+  the CLI is lost (`RecordingController.swift:2084`). It is only in memory: quitting before the disk is back loses it. To fix in
+  stage 7.
+- While the AI's status loads, Transcribe on another selection does nothing. To fix in stage 7.
 
 **Found on the way, not from this stage:** since 0.12.0 the demo's window took the keyboard as soon as a script clicked in it, and what the
 user typed in another app came to its fields. It no longer can, and a run ends when a key comes from macOS. An alert could still bring the
