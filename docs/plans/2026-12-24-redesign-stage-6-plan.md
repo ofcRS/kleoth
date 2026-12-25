@@ -269,6 +269,12 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 - Repeating is empty without calendar access (§5.4).
 - "Performed a reentrant operation in its NSTableView delegate" is logged once when a list appears. Today's window logs it too.
 
+- The script checks neither ⌫ (it would fill the real Trash), nor ⌃⌘S as a key, nor a tiled or full-screen window.
+- `settings` fails on this Mac, on 0.13.0 as well: its text recognition can't read two pop-ups.
+
+**Found on the way, not from this stage:** since 0.12.0 the demo's window took the keyboard as soon as a script clicked in it, and what the
+user typed in another app came to its fields. It no longer can, and a run ends when a key comes from macOS.
+
 ## Review Focus
 
 1. A link, each of the seven, with the window closed, open on another section, open with a search.
