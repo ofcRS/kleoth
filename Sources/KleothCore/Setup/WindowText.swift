@@ -55,6 +55,7 @@ public enum WindowText {
     public static func noDictationFound(_ words: String) -> String { "No dictation has “\(words)” in it." }
     /// Try Again of a dictation without a text.
     public static let tryAgain = "The cloud gets the sound (ElevenLabs). The text is copied to the clipboard when it's ready."
+    public static let tryAgainOnDevice = "The sound stays on this Mac. The first time downloads about 600 MB."
     public static func deleteDictations(_ count: Int) -> String {
         count == 1 ? "Delete this dictation?" : "Delete \(count) dictations?"
     }

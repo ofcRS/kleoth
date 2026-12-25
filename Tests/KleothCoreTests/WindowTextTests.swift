@@ -37,4 +37,9 @@ import Testing
         #expect(WindowText.several(3) == "3 meetings")
         #expect(WindowText.deleteDictations(1) == "Delete this dictation?" && WindowText.deleteDictations(4) == "Delete 4 dictations?")
     }
+
+    @Test func tryAgainOnDeviceSaysTheDownload() {
+        #expect(WindowText.tryAgainOnDevice.contains("600 MB") && WindowText.tryAgainOnDevice.contains("stays on this Mac"))
+        #expect(WindowText.tryAgainOnDevice.split(separator: " ").count <= 14)
+    }
 }

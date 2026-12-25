@@ -177,7 +177,7 @@ struct DictationRow: View, @MainActor Equatable {
             } else if content.hasSound {
                 KleothFlowLayout(spacing: KleothMetrics.spacingS) {
                     Button("Try Again in the Cloud") { retry(entry.id, false) }
-                    Button("Try Again On-device") { retry(entry.id, true) }
+                    Button("Try Again On-device") { retry(entry.id, true) }.help(WindowText.tryAgainOnDevice)
                 }
                 // A failure of the transcription is the row's reason already.
                 if case .failed(let reason)? = content.note, reason != entry.transcriptionError {
