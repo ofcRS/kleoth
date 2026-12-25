@@ -287,6 +287,28 @@ import Testing
         #expect(panel.sections[0].rows.last?.text == FoundText("Pier") && panel.sections[1].rows[0].line?.text == "Shed, 18 December")
     }
 
+    /// A row is one line: about 70 characters of it are seen.
+    @Test func theFoundWordIsNearTheBeginningOfItsRow() {
+        func found(_ words: String, _ word: String, after name: String? = "Summary: ") -> (text: String, marked: [String]) {
+            let characters = Array(words), at = words.distance(from: words.startIndex, to: words.range(of: word)!.lowerBound)
+            let hit = MeetingSearchHit(kind: .tldr, snippet: String(characters), matches: [at..<(at + word.count)])
+            let text = FoundText(hit, after: name)
+            return (text.text, text.marks.map { (text.text as NSString).substring(with: NSRange($0)) })
+        }
+        let far = found("Harbour 🚢 relights the lighthouse on Friday at sunset. The new lens arrives on Thursday.", "lens")
+        #expect(far.text == "Summary: …on Friday at sunset. The new lens arrives on Thursday." && far.marked == ["lens"])
+        // Near enough: whole.
+        #expect(found("The new lens arrives.", "lens").text == "Summary: The new lens arrives.")
+        #expect(found("The new lens arrives.", "lens", after: String(repeating: "n", count: 44)).text.hasSuffix("nThe new lens arrives."))
+        // A title stays whole.
+        #expect(found("Where they carry it up the stairs of the old tower, and the lens", "lens", after: nil).text.hasPrefix("Where"))
+        // No space to begin after.
+        let long = String(repeating: "x", count: 90) + "lens"
+        #expect(found(long, "lens").marked == ["lens"] && found(long, "lens").text.count < 60)
+        // The index cut its beginning already.
+        #expect(found("…relights the lighthouse on Friday at sunset. The new lens arrives.", "lens").text.filter { $0 == "…" }.count == 1)
+    }
+
     @Test func aFolderThatCannotBeRead() {
         var facts = Self.facts
         facts.meetings = []

@@ -268,13 +268,22 @@ public struct FoundText: Sendable, Equatable {
 
     public init(_ text: String) { self.text = text }
 
-    /// The words of the index's hit, behind a name.
-    public init(_ hit: MeetingSearchHit, after name: String = "") {
-        text = name + hit.snippet
-        let characters = Array(hit.snippet)
-        marks = hit.matches.filter { $0.upperBound <= characters.count }.map { match in
-            let start = name.utf16.count + String(characters[..<match.lowerBound]).utf16.count
-            return start..<(start + String(characters[match]).utf16.count)
+    /// The words of the index's hit, behind a name. A row shows about 70 characters: the first match is among them.
+    /// Without a name it is a title, which stays whole.
+    public init(_ hit: MeetingSearchHit, after name: String? = nil) {
+        let all = Array(hit.snippet)
+        let matches = hit.matches.filter { $0.upperBound <= all.count }
+        var from = 0
+        if let name, let first = matches.first?.lowerBound, first > 30, name.count + first > 45 {
+            from = first - 30
+            // From a word's beginning.
+            from = all[from..<first].firstIndex(of: " ").map { $0 + 1 } ?? from
+        }
+        let name = (name ?? "") + (from > 0 ? "…" : "")
+        text = name + String(all[from...])
+        marks = matches.map { match in
+            let start = name.utf16.count + String(all[from..<match.lowerBound]).utf16.count
+            return start..<(start + String(all[match]).utf16.count)
         }
     }
 
