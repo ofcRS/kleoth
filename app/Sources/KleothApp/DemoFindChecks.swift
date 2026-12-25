@@ -438,8 +438,14 @@ extension DemoDirector {
         page().find.step(-1)
         await hold(0.6)
         check(end > 10_000 && page().scroll.offset == end, "and back to the last (\(end), \(page().scroll.offset ?? 0))")
-        page().find.step(1)
-        for _ in 0..<12 { page().find.step(1) }
+        page().scroll.goToRest()
+        page().find.type("\"point 790\"")
+        page().find.contentChanged()
+        await hold(0.6)
+        check((page().scroll.offset ?? 0) > 10_000, "a page that is read again while it looks still goes there (\(page().scroll.offset ?? 0))")
+        await type("generator")
+        await hold(0.6)
+        for _ in 0..<13 { page().find.step(1) }
         await hold(0.4)
         TranscriptBlock.timesDrawn = 0
         turns.start()
