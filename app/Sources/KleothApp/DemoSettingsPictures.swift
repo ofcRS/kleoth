@@ -170,6 +170,16 @@ extension DemoDirector {
     static func words(in view: NSView) -> [(text: String, box: CGRect)] {
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
         view.cacheDisplay(in: view.bounds, to: rep)
+        // A sheet's own background isn't in it: black text on nothing.
+        if view.window?.sheetParent != nil, let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                CGRect(origin: .zero, size: rep.size).fill(using: .destinationOver)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
         guard let image = rep.cgImage else { return [] }
         // In parts that overlap: a tall picture is read badly.
         let (width, height, part) = (CGFloat(image.width), CGFloat(image.height), CGFloat(image.width))
