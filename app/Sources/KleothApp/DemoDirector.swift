@@ -175,6 +175,13 @@ final class DemoDirector {
     private var caption = ""
     /// What went wrong: any entry makes the run exit 1.
     var failures: [String] = []
+    /// What a locked screen doesn't let us see. Before a release one run without any.
+    private var notChecked = 0
+    static var isScreenLocked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+    func skip(_ what: String) {
+        notChecked += 1
+        Self.report("not checked, the screen is locked: \(what)")
+    }
     /// Pictures handed to the writer by `still`.
     private(set) var pictures = 0
     /// Keeps App Nap from throttling the capture timer: this app has no
@@ -253,6 +260,7 @@ final class DemoDirector {
         let written = writer.frameCount
         if written == 0 { failures.append("no picture written") }
         if written < pictures { failures.append("\(pictures) pictures drawn, \(written) written") }
+        if notChecked > 0 { Self.report("\(notChecked) not checked") }
         guard failures.isEmpty else {
             failures.forEach { Self.report("\(script) failed: \($0)") }
             exit(1)

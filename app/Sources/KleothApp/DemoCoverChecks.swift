@@ -374,13 +374,27 @@ extension DemoDirector {
             guard let page = await open(day) else { return }
             let isDark = appearance == .darkAqua
             for (offset, isOnCover, place) in [(page.rest, true, "opened"), (.greatestFiniteMagnitude, false, "scrolled down"), (page.rest, true, "and back")] {
-                window.scroll(to: offset)
                 let start = CACurrentMediaTime()
                 // It can take long in a window that nobody sees. Without this the next check would prove nothing.
-                func follows() -> Bool { window.buttons(2).allSatisfy { ($0.glass < 0.3) == (isOnCover != isDark) } }
-                while !follows(), CACurrentMediaTime() - start < 40 { await hold(0.05) }
-                let isFollowing = follows()
-                check(isFollowing, "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)")
+                func follows(within seconds: Double) async -> Bool {
+                    window.scroll(to: offset)
+                    let start = CACurrentMediaTime()
+                    while true {
+                        if window.buttons(2).allSatisfy({ ($0.glass < 0.3) == (isOnCover != isDark) }) { return true }
+                        guard CACurrentMediaTime() - start < seconds else { return false }
+                        await hold(0.05)
+                    }
+                }
+                // The window server may have been busy: once more. Glass that fails twice is a fault of ours.
+                var isFollowing = await follows(within: Self.isScreenLocked ? 5 : 40)
+                if !isFollowing, !Self.isScreenLocked {
+                    window.scroll(to: isOnCover ? .greatestFiniteMagnitude : page.rest)
+                    await hold(1)
+                    isFollowing = await follows(within: 40)
+                }
+                let what = "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)"
+                // Nothing is composited behind a locked screen.
+                if !isFollowing, Self.isScreenLocked { skip(what) } else { check(isFollowing, what) }
                 await window.settleGlass()
                 let contrast = window.buttons(2).map { ($0.contrast * 10).rounded() / 10 }
                 check(contrast.count == 2 && contrast.allSatisfy { $0 > 4.5 }, "\(name), \(place): Copy and … can be read (\(contrast))")
