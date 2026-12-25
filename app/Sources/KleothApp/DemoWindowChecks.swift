@@ -204,6 +204,25 @@ extension DemoDirector {
             }
         }
 
+        // MARK: Typing in the search field
+
+        main.show(.meetings)
+        await soon("the list has the keys") { window.table != nil && window.window.firstResponder === window.table }
+        func search(_ words: String) { field()?.insertText(words, replacementRange: NSRange(location: 0, length: (field()!.string as NSString).length)) }
+        func searchField(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(searchField).first }
+        window.window.makeFirstResponder(window.window.contentView.flatMap(searchField))
+        search("nothing has these words")
+        await soon("a search without a hit has no list") { main.search == "nothing has these words" && window.table == nil }
+        main.show(.meetings)
+        await hold(0.3)
+        for typed in ["w", "wi", "winter"] { search(typed); await hold(0.4) }
+        await soon("the search finds some") { main.search == "winter" && window.table?.numberOfRows ?? 0 > 0 }
+        await hold(1)
+        check(field()?.string == "winter", "and the keys stay in the field (\(String(describing: window.window.firstResponder)))")
+        search("")
+        main.show(.meetings)
+        await soon("asked again, the list has them") { window.table != nil && window.window.firstResponder === window.table }
+
         // MARK: Selection
 
         main.show(.meetings)

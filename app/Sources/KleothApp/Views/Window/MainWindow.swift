@@ -18,7 +18,7 @@ import SwiftUI
 
     // Meetings
     @Published private(set) var selection = MeetingSelection()
-    @Published var search = ""
+    @Published var search = "" { didSet { typed(search, oldValue) } }
     /// The words of `search` in summaries and transcripts; nil until the first answer.
     @Published private(set) var fullText: HistoryFullTextSearch.Results?
     @Published private(set) var isSearching = false
@@ -30,13 +30,13 @@ import SwiftUI
 
     // Dictations: nil until read.
     @Published private(set) var dictations: [DictationLogEntry]?
-    @Published var dictationFilter = ""
+    @Published var dictationFilter = "" { didSet { typed(dictationFilter, oldValue) } }
     @Published var selectedDictations: Set<DictationLogEntry.ID> = []
     @Published private(set) var openDictation: DictationLogEntry.ID?
 
     // Screen recordings
     @Published var selectedRecording: ScreenRecordingItem.ID?
-    @Published var recordingSearch = ""
+    @Published var recordingSearch = "" { didSet { typed(recordingSearch, oldValue) } }
 
     /// The list takes the keys: at once, or when it is there.
     @Published var wantsKeys = false
@@ -59,6 +59,9 @@ import SwiftUI
         }
     }
 
+    /// The search field is in use: a list that comes now leaves it the keys, and ⌫ with them.
+    private func typed(_ text: String, _ before: String) { if wantsKeys, text != before { wantsKeys = false } }
+
     // MARK: - Links
 
     func show(_ target: Target) {
@@ -79,7 +82,7 @@ import SwiftUI
             choosesAgain = false
             selection.open(id)
         }
-        wantsKeys = true
+        wantsKeys = !isListEmpty
         requests &+= 1
     }
 
@@ -113,8 +116,8 @@ import SwiftUI
 
     func opened() {
         isOpen = true
-        wantsKeys = true
         controller?.loadRecentMeetings()
+        wantsKeys = !isListEmpty
         listChanged()
         readDictations()
         if let controller { HistoryFullTextSearch.warm(root: controller.settings.outputDir) }
@@ -153,6 +156,15 @@ import SwiftUI
 
     /// Those the list shows now.
     var rows: [ListedMeeting] { rows(of: all) }
+
+    /// There is no list to give the keys to. One that comes later must not take them.
+    private var isListEmpty: Bool {
+        switch section {
+        case .meetings, .notTranscribed, .repeating: controller?.isFolderReadable == true && rows.isEmpty
+        case .dictations: dictations.map { DictationListing.matching($0, dictationFilter).isEmpty } ?? false
+        case .screenRecordings: false
+        }
+    }
 
     func rows(of all: [ListedMeeting]) -> [ListedMeeting] {
         MeetingList.matching(MeetingList.shown(all, in: section, onlyForYou: isOnlyForYou), search, found: Set(hits.keys))

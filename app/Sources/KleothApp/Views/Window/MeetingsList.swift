@@ -185,7 +185,11 @@ final class KeyTaker: NSView {
     private func turn() {
         turns -= 1
         isLooking = window != nil && turns > 0
-        guard let window, isLooking else { return }
+        guard let window, isLooking else {
+            // Not for a list that comes later: the user is somewhere else by then.
+            if window != nil, MainWindow.shared.wantsKeys { MainWindow.shared.wantsKeys = false }
+            return
+        }
         look(in: window)
         next(after: 0.05)
     }
