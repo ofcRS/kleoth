@@ -146,7 +146,8 @@ extension DemoDirector {
             if page.offset != page.rest { returned += 1 }
         }
         check(returned == 0, "Home after a click on a time stays, 20 times (\(returned) came back)")
-        check(steps > 4, "and the way to the time is animated (\(steps) states)")
+        // A jump has two. How many a way has depends on how often a window that nobody sees is drawn.
+        check(steps > 2, "and the way to the time is animated (\(steps) states)")
 
         // One that still ran took the place of the next one's.
         for gap in [0.08, 0.12, 0.17] {

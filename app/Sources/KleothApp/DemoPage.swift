@@ -176,8 +176,6 @@ import SwiftUI
         static let nextTime = Key(characters: String(UnicodeScalar(NSRightArrowFunctionKey)!), code: 124, modifiers: [.option, .function, .numericPad])
         static let copySummary = Key(characters: "C", code: 8, modifiers: [.command, .shift])
 
-        static let copy = Key(characters: "c", code: 8, modifiers: .command)
-
         private static func scroll(_ key: Int, _ code: UInt16) -> Key {
             Key(characters: String(UnicodeScalar(key)!), code: code, modifiers: [.function, .numericPad])
         }
@@ -194,6 +192,12 @@ import SwiftUI
             window.sendEvent(event)
         }
         try? await Task.sleep(for: .seconds(wait))
+    }
+
+    /// What Copy in the Edit menu does: ⌘C goes to the menu, and that looks for the key window, which this one never is.
+    func copy() async {
+        _ = window.firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+        try? await Task.sleep(for: .seconds(0.3))
     }
 
     /// Three lines of the wheel over the page.

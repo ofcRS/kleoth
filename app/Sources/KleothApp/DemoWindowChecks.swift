@@ -481,7 +481,7 @@ extension DemoDirector {
         isOpen(nil, "Space closes it")
         await window.press(.space)
         isOpen(row, "and opens it")
-        await window.press(.copy)
+        await window.copy()
         await soon("Command-C copies its text") { all[row].isPending || NSPasteboard.general.string(forType: .string) == DictationListing.text(all[row]) }
         main.dictationFilter = "budget"
         await hold(0.5)
