@@ -29,6 +29,12 @@ import SwiftUI
     @Published var dictations: Set<DictationLogEntry.ID>?
     @Published var problem: String?
 
+    /// The `window` script puts its own here.
+    var loadStatus: (RecordingController) async -> Void = { await $0.refreshProviderStatus() }
+
+    /// The question about transcribing on its way.
+    private var asking: Task<Void, Never>?
+
     private init() {}
 
     func renameSpeakers(of transcript: Transcript, in directory: URL, startingWith speakerId: String?) {
@@ -39,10 +45,12 @@ import SwiftUI
     /// Asks first, then one after another, and leaves alone what has a transcript by then.
     func transcribe(_ meetings: [RecentMeeting], controller: RecordingController) {
         let meetings = meetings.filter { !$0.isProcessed && !controller.isProcessingMeeting($0.directory) }
-        guard !meetings.isEmpty else { return }
-        Task {
+        guard !meetings.isEmpty, asking == nil else { return }
+        asking = Task {
             // The question names the AI.
-            if controller.providerStatus == nil { await controller.refreshProviderStatus() }
+            if controller.providerStatus == nil { await loadStatus(controller) }
+            guard !Task.isCancelled else { return }
+            asking = nil
             let providers = controller.settings.effectiveProviderSettings, ai = controller.aiInUse(.summary)
             let obstacle = MeetingRetry.summarize.obstacle(
                 summary: controller.providerStatus?.summary, pick: providers.pick, hasCloudKey: controller.hasElevenLabsKey)
@@ -63,6 +71,8 @@ import SwiftUI
     }
 
     func windowClosed() {
+        asking?.cancel()
+        asking = nil
         speakerNames = nil
         removal = nil
         transcription = nil

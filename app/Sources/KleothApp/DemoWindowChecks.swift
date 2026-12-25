@@ -454,6 +454,34 @@ extension DemoDirector {
         try? files.removeItem(at: first.directory)
         try? files.moveItem(at: trash, to: first.directory)
         recording.demoTranscriber = nil
+
+        // MARK: A question that waits for the AI
+
+        recording.showInDemo(providerStatus: nil)
+        var isAnswered = false, asked = 0
+        questions.loadStatus = { _ in while !isAnswered { try? await Task.sleep(for: .milliseconds(20)) } }
+        let count2 = questions.$transcription.sink { if $0 != nil { asked += 1 } }
+        let one = all().filter { $0.id == shown[0] }
+        questions.transcribe(one, controller: recording)
+        questions.transcribe(one, controller: recording)
+        await hold(0.1)
+        isAnswered = true
+        await soon("it comes") { asked > 0 }
+        await hold(0.3)
+        check(asked == 1, "two clicks ask once (\(asked))")
+        guard await answer("Cancel") else { return }
+        isAnswered = false
+        questions.transcribe(one, controller: recording)
+        await hold(0.1)
+        questions.windowClosed()
+        isAnswered = true
+        await hold(0.3)
+        check(asked == 1 && questions.transcription == nil, "closing the window takes it back")
+        questions.transcribe(one, controller: recording)
+        await soon("a click asks again") { asked == 2 }
+        guard await answer("Cancel") else { return }
+        count2.cancel()
+        questions.loadStatus = { await $0.refreshProviderStatus() }
         recording.showInDemo(providerStatus: codex)
 
         await dictationChecks(window, dictation)
