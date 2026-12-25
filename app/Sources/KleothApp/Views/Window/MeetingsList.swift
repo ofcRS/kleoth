@@ -12,6 +12,8 @@ struct MeetingRowContent: Equatable, Identifiable {
     var condition: MeetingCondition
     /// A typed title that isn't saved yet.
     var waiting: RecordingController.WaitingTitle?
+    /// A typed title that wasn't used.
+    var unused: String?
     var showsCover: Bool
     var failedActions: [AfterMeetingAction]
     /// Where the search found its words.
@@ -256,7 +258,7 @@ struct MeetingRow: View, @MainActor Equatable {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if !isRenaming, let reason = content.waiting?.reason { problem(reason) }
+                if !isRenaming, let reason = content.waiting?.reason ?? content.unused.map(MeetingText.titleNotUsed) { problem(reason) }
                 if let hit = content.hit, hit.kind != .title { HistorySearchSnippet(hit: hit) }
                 state
             }

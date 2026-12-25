@@ -54,7 +54,7 @@ import SwiftUI
     private var controller: RecordingController? { RecordingController.shared }
 
     private init() {
-        titleWatch = title.$draft.filter { $0 == nil }.sink { [weak self] _ in
+        titleWatch = title.$typed.filter { $0 == nil }.sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.renaming != nil { self?.renaming = nil } }
         }
     }

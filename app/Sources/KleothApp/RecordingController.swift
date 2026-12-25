@@ -2026,18 +2026,31 @@ public final class RecordingController: ObservableObject {
     public func renameMeeting(_ meeting: RecentMeeting, to newTitle: String) -> String? {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != meeting.title else { return nil }
+        return retitle(meeting) { store, dir in
+            try store.renameMeeting(in: dir, to: trimmed)
+            self.titled(trimmed, dir)
+        }
+    }
+
+    /// The same for a title nobody confirmed with Return: another one the meeting got meanwhile stays.
+    func renameMeeting(_ meeting: RecentMeeting, to title: TypedTitle) -> String? {
+        retitle(meeting) { store, dir in
+            let verdict = try store.renameMeeting(in: dir, to: title)
+            self.settled(title, verdict, dir)
+        }
+    }
+
+    private func retitle(_ meeting: RecentMeeting, _ write: (MeetingStore, URL) throws -> Void) -> String? {
         let dir = meeting.directory
         guard !isProcessingMeeting(dir) else {
             statusMessage = "\"\(meeting.title)\" is still transcribing — rename it when it finishes."
             return MeetingText.renameWhileBusy
         }
         do {
-            let store = MeetingStore(baseDir: dir.deletingLastPathComponent())
-            try store.renameMeeting(in: dir, to: trimmed)
+            try write(MeetingStore(baseDir: dir.deletingLastPathComponent()), dir)
             invalidateFolderSize(dir)
             loadRecentMeetings()
             contentRevision &+= 1
-            statusMessage = "Renamed to \"\(trimmed)\"."
             return nil
         } catch {
             statusMessage = "Could not rename: \(error.localizedDescription)"
@@ -2045,59 +2058,114 @@ public final class RecordingController: ObservableObject {
         }
     }
 
-    /// The meeting about to be worked on, said before it is: a title being typed
-    /// on its page is saved first.
-    let willStartWork = PassthroughSubject<URL, Never>()
+    private func settled(_ title: TypedTitle, _ verdict: TypedTitle.Verdict, _ dir: URL) {
+        switch verdict {
+        case .write: titled(title.text.trimmingCharacters(in: .whitespacesAndNewlines), dir)
+        case .nothing: break
+        case .keepTheOther: unusedTitles[dir.standardizedFileURL.path] = title.text
+        }
+    }
+
+    private func titled(_ title: String, _ dir: URL) {
+        dismissUnusedTitle(at: dir)
+        statusMessage = "Renamed to \"\(title)\"."
+    }
+
+    /// Work on a meeting, said before it begins and after it ended: a title being typed on its page is saved before.
+    enum MeetingJob { case begins(URL), ended(URL) }
+    let jobs = PassthroughSubject<MeetingJob, Never>()
+
+    /// The title in its `meta.json`; nil when it can't be read.
+    func storedTitle(in dir: URL) -> String? { try? MeetingStore(baseDir: dir.deletingLastPathComponent()).loadMetadata(in: dir).title }
 
     /// A typed title that couldn't be saved when its field was left.
     struct WaitingTitle: Equatable {
-        var title: String
+        var typed: TypedTitle
         /// As under the field.
         var reason: String
+
+        var title: String { typed.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     /// By standardized path. Written when the job on the meeting ends, when Kleoth is used again, and at the quit.
     @Published private(set) var waitingTitles: [String: WaitingTitle] = [:]
+    /// Those that were not written: the meeting had got another title. Until ✕, or the next rename.
+    @Published private(set) var unusedTitles: [String: String] = [:]
 
     func waitingTitle(of meeting: RecentMeeting) -> WaitingTitle? {
         waitingTitles.isEmpty ? nil : waitingTitles[meeting.directory.standardizedFileURL.path]
     }
 
+    func unusedTitle(of meeting: RecentMeeting) -> String? {
+        unusedTitles.isEmpty ? nil : unusedTitles[meeting.directory.standardizedFileURL.path]
+    }
+
+    func dismissUnusedTitle(at dir: URL) {
+        if !unusedTitles.isEmpty { unusedTitles[dir.standardizedFileURL.path] = nil }
+    }
+
     /// For a title `renameMeeting` refused, with its reason.
-    func keepTitle(_ title: String, for meeting: RecentMeeting, reason: String) {
-        waitingTitles[meeting.directory.standardizedFileURL.path] =
-            WaitingTitle(title: title.trimmingCharacters(in: .whitespacesAndNewlines), reason: reason)
+    func keepTitle(_ title: TypedTitle, for meeting: RecentMeeting, reason: String) {
+        waitingTitles[meeting.directory.standardizedFileURL.path] = WaitingTitle(typed: title, reason: reason)
     }
 
     /// The field has it again.
-    func takeWaitingTitle(of meeting: RecentMeeting) -> String? {
-        waitingTitles.removeValue(forKey: meeting.directory.standardizedFileURL.path)?.title
+    func takeWaitingTitle(of meeting: RecentMeeting) -> TypedTitle? {
+        waitingTitles.removeValue(forKey: meeting.directory.standardizedFileURL.path)?.typed
     }
 
     /// All of them at the quit; before it only those no job is running on.
     func writeWaitingTitles(isQuitting: Bool = false) {
+        var isWritten = false
         for path in Array(waitingTitles.keys) where isQuitting || !processingPaths.contains(path) {
-            writeWaitingTitle(at: path)
+            if writeWaitingTitle(at: path) { isWritten = true }
         }
+        if isWritten, !isQuitting { loadRecentMeetings() }
     }
 
-    private func writeWaitingTitle(at key: String) {
+    /// Whether the meeting's title is settled now. The list isn't read again here.
+    @discardableResult
+    private func writeWaitingTitle(at key: String) -> Bool {
         let dir = URL(fileURLWithPath: key)
-        guard let waiting = waitingTitles[key] else { return }
+        guard let waiting = waitingTitles[key] else { return false }
         // In the Trash: nothing to rename.
-        guard !waiting.title.isEmpty, !MeetingStore.isGone(dir) else { return waitingTitles[key] = nil }
-        // On a disk that isn't there now: it waits.
-        guard FileManager.default.fileExists(atPath: dir.path) else { return }
-        do {
-            try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: waiting.title)
+        guard !waiting.title.isEmpty, !MeetingStore.isGone(dir) else {
             waitingTitles[key] = nil
+            return false
+        }
+        // On a disk that isn't there now: it waits.
+        guard FileManager.default.fileExists(atPath: dir.path) else { return false }
+        do {
+            let verdict = try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: waiting.typed)
+            waitingTitles[key] = nil
+            settled(waiting.typed, verdict, dir)
             contentRevision &+= 1
+            return true
         } catch {
             log.error("the typed title of \(dir.lastPathComponent, privacy: .public) was not saved: \(error.localizedDescription, privacy: .public)")
             statusMessage = "Could not rename: \(error.localizedDescription)"
             let reason = MeetingText.notRenamed(error.localizedDescription)
             if waiting.reason != reason { waitingTitles[key]?.reason = reason }
+            return false
         }
+    }
+
+    /// Titles that wait or are being typed. What the job makes of the meeting's title is what they replace.
+    private func jobBegins(_ dir: URL) {
+        jobs.send(.begins(dir))
+        let key = dir.standardizedFileURL.path
+        guard waitingTitles[key] != nil else { return }
+        writeWaitingTitle(at: key)
+        if waitingTitles[key] != nil { waitingTitles[key]?.typed.jobBegan(file: storedTitle(in: dir)) }
+    }
+
+    private func jobEnded(_ dir: URL) {
+        let key = dir.standardizedFileURL.path
+        if waitingTitles[key] != nil {
+            waitingTitles[key]?.typed.jobEnded(file: storedTitle(in: dir))
+            writeWaitingTitle(at: key)
+        }
+        jobs.send(.ended(dir))
     }
 
     // MARK: - Pipeline
@@ -2341,7 +2409,7 @@ public final class RecordingController: ObservableObject {
     /// in between keeps the reason.
     private func markProcessing(_ dir: URL, as work: MeetingWork, reloads: Bool = true) {
         let key = dir.standardizedFileURL.path
-        if !processingPaths.contains(key) { willStartWork.send(dir) }
+        if !processingPaths.contains(key) { jobBegins(dir) }
         processingPaths.insert(key)
         meetingWork[key] = work
         meetingErrors.removeValue(forKey: key)
@@ -2375,7 +2443,7 @@ public final class RecordingController: ObservableObject {
         processingPaths.remove(dir.standardizedFileURL.path)
         meetingWork.removeValue(forKey: dir.standardizedFileURL.path)
         isProcessing = !processingPaths.isEmpty
-        writeWaitingTitle(at: dir.standardizedFileURL.path)
+        jobEnded(dir)
         // A pipeline run writes new artifacts into the folder — its cached size
         // is stale now; the next list reload re-enumerates it in the background.
         invalidateFolderSize(dir)

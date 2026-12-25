@@ -533,7 +533,23 @@ extension DemoDirector {
             try files.moveItem(at: elsewhere, to: folder)
             recording.writeWaitingTitles()
             check(saved(call) == "On a missing disk" && recording.waitingTitles.isEmpty, "and written when the folder is back")
+            // Renamed on another Mac meanwhile.
+            guard await type("Typed here", in: call) else { return }
+            try files.moveItem(at: folder, to: elsewhere)
+            main.title.leave()
+            let moved = elsewhere.appendingPathComponent(call.directory.lastPathComponent)
+            try MeetingStore(baseDir: elsewhere).renameMeeting(in: moved, to: "Named elsewhere")
+            try files.moveItem(at: elsewhere, to: folder)
+            recording.writeWaitingTitles()
+            check(saved(call) == "Named elsewhere" && recording.waitingTitles.isEmpty, "a title given elsewhere meanwhile stays")
+            main.show(.meeting(call.id))
+            await soon("and the page says which title wasn't used") {
+                recording.unusedTitles[path] == "Typed here" && words().contains("wasn't used")
+            }
+            add(window, "a title that wasn't used")
+            recording.dismissUnusedTitle(at: call.directory)
             try MeetingStore(baseDir: folder).renameMeeting(in: call.directory, to: "Call with Ines")
+            recording.loadRecentMeetings()
         } catch { failures.append("the folder was not moved: \(error)") }
         window.close()
     }

@@ -22,6 +22,12 @@ public struct TypedTitle: Sendable, Equatable {
         isTouched = true
     }
 
+    /// There is something to save.
+    public var isChanged: Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isTouched && !text.isEmpty && text != was
+    }
+
     /// It is in the file now.
     public mutating func saved() {
         was = text

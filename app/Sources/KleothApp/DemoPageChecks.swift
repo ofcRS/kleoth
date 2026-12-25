@@ -135,8 +135,10 @@ extension DemoDirector {
         choose(cover)
         await soon("and kept when the page is left") { recording.waitingTitles[harbourPath]?.title == "Harbour call four" }
         check(saved() == "Harbour call three" && engine.state == .running, "not written while the job runs")
+        // The summary's title.
+        _ = try? MeetingStore(baseDir: directory(harbour)).renameMeeting(in: directory(harbour), to: "By the job")
         engine.state = .stopped
-        await soon("and written when the job ends") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
+        await soon("and written when the job ends, over the title it gave") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
         recording.demoTranscriber = nil
         recording.showInDemo(providerStatus: codex)
 

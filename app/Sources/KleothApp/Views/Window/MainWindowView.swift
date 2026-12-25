@@ -166,7 +166,7 @@ private struct MeetingsPage: View {
                 meetings[listed.id].map { meeting in
                     MeetingRowContent(
                         meeting: meeting, day: day.title, time: meeting.startedAt.map(time.string), facts: listed.facts ?? MeetingListFact(),
-                        condition: controller.condition(of: meeting), waiting: controller.waitingTitle(of: meeting),
+                        condition: controller.condition(of: meeting), waiting: controller.waitingTitle(of: meeting), unused: controller.unusedTitle(of: meeting),
                         showsCover: covers.showsCovers && (meeting.coverImageURL != nil || covers.isBusy(meeting.directory)),
                         failedActions: after.failedActions(at: meeting.directory), hit: hits[listed.folder])
                 }
