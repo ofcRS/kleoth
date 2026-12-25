@@ -33,7 +33,7 @@ struct MeetingOverviewSection: View {
     var body: some View {
         MeetingSection("Overview") {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                Text(isWhole ? [first, rest].compactMap { $0 }.joined(separator: "\n\n") : first)
+                Text(isWhole ? MeetingPageFacts.whole((first, rest)) : first)
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

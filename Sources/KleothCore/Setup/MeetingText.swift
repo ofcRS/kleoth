@@ -93,6 +93,14 @@ public enum MeetingText {
 
     public static let you = "You"
     public static let noOwner = "No owner"
+
+    public static func owner(_ owner: MeetingPageFacts.Owner) -> String {
+        switch owner {
+        case .you: you
+        case .nobody: noOwner
+        case .named(let name): name
+        }
+    }
     public static let ticksUnreadable = "Ticks can't be read."
 
     public static func openTasks(_ count: Int) -> String { count == 0 ? "All done" : "\(count) open" }

@@ -228,15 +228,9 @@ private struct MeetingTaskRow: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var task: String { item.task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var task: String { MeetingPageFacts.task(item) }
     private var due: String? { MeetingPageFacts.shownDue(item.due) }
-    private var ownerName: String {
-        switch owner {
-        case .you: MeetingText.you
-        case .nobody: MeetingText.noOwner
-        case .named(let name): name
-        }
-    }
+    private var ownerName: String { MeetingText.owner(owner) }
 
     private func copy() {
         NSPasteboard.general.clearContents()
