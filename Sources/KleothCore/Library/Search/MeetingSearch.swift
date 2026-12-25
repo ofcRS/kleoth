@@ -9,13 +9,28 @@ public struct MeetingSearchOptions: Sendable, Equatable {
     public var hitsPerMeeting: Int
     /// About how many characters a snippet holds.
     public var snippetLength: Int
+    /// Where a match counts, for the order and as a hit.
+    public var kinds: Set<SearchRowKind>
+    /// Only meetings that have every word of the query, each in any place.
+    public var needsEveryTerm: Bool
 
-    public init(filter: MeetingFilter = MeetingFilter(), limit: Int = 10, hitsPerMeeting: Int = 3, snippetLength: Int = 220) {
+    public init(filter: MeetingFilter = MeetingFilter(), limit: Int = 10, hitsPerMeeting: Int = 3, snippetLength: Int = 220,
+                kinds: Set<SearchRowKind> = Set(SearchRowKind.allCases), needsEveryTerm: Bool = false) {
         self.filter = filter
         self.limit = limit
         self.hitsPerMeeting = hitsPerMeeting
         self.snippetLength = snippetLength
+        self.kinds = kinds
+        self.needsEveryTerm = needsEveryTerm
     }
+}
+
+/// The answers of one pass over the index.
+public struct MeetingSearchGroups: Sendable {
+    /// One for each group asked for, in that order.
+    public var groups: [MeetingSearchResponse]
+    /// Folder names of the meetings that have every word of the query, each in any place.
+    public var withEveryTerm: Set<String>
 }
 
 /// One place in a meeting where the query matched.
@@ -74,6 +89,22 @@ extension MeetingSearchIndex {
         progress: (@Sendable (Int, Int) -> Void)? = nil,
         shouldStop: @escaping @Sendable () -> Bool = { false }
     ) -> MeetingSearchResponse {
+        run(text, groups: [options], progress: progress, shouldStop: shouldStop).groups[0]
+    }
+
+    /// Several groups for one look at the files and one count: three searches take three times as long. All are narrowed by the
+    /// first one's filter. Nil when it was told to stop.
+    public func search(
+        _ text: String, groups: [MeetingSearchOptions], progress: (@Sendable (Int, Int) -> Void)? = nil,
+        shouldStop: @escaping @Sendable () -> Bool = { false }
+    ) -> MeetingSearchGroups? {
+        let answer = run(text, groups: groups, progress: progress, shouldStop: shouldStop)
+        return answer.groups.contains(where: \.cancelled) ? nil : answer
+    }
+
+    private func run(
+        _ text: String, groups: [MeetingSearchOptions], progress: (@Sendable (Int, Int) -> Void)?, shouldStop: @escaping @Sendable () -> Bool
+    ) -> MeetingSearchGroups {
         let began = Date()
         let (entries, report) = refreshEntries(progress: progress, shouldStop: shouldStop)
         let query = SearchQuery.parse(text, lemmatizer: Lemmatizer())
@@ -81,21 +112,20 @@ extension MeetingSearchIndex {
         var response = MeetingSearchResponse(
             terms: query.terms.map(\.display), results: [], matchingMeetings: 0,
             searchedMeetings: 0, refresh: report, seconds: 0)
-        func stopped() -> MeetingSearchResponse {
-            response.results = []
-            response.matchingMeetings = 0
+        func done(_ all: [MeetingSearchResponse]? = nil, everywhere: Set<String> = []) -> MeetingSearchGroups {
+            var all = all ?? groups.map { _ in response }
+            for index in all.indices { all[index].seconds = Date().timeIntervalSince(began) }
+            return MeetingSearchGroups(groups: all, withEveryTerm: everywhere)
+        }
+        func stopped() -> MeetingSearchGroups {
             response.cancelled = true
-            response.seconds = Date().timeIntervalSince(began)
-            return response
+            return done()
         }
         if report.stopped || shouldStop() { return stopped() }
-        guard !plans.isEmpty else {
-            response.seconds = Date().timeIntervalSince(began)
-            return response
-        }
+        guard !plans.isEmpty else { return done() }
 
         // Pass 1: which meetings have each term at all (their vocabulary line).
-        let filter = options.filter
+        let filter = groups.first?.filter ?? MeetingFilter()
         let searched = filter.isEmpty ? entries : entries.filter { entry in
             let header = entry.header
             let day = header.started.map { Date(timeIntervalSince1970: $0) } ?? MeetingFilter.day(header.date)
@@ -119,57 +149,98 @@ extension MeetingSearchIndex {
         if shouldStop() { return stopped() }
 
         // Pass 2: count the terms in those meetings' base-form sections.
-        var scored = Parallel.map(candidates) {
-            Self.score($0.entry, needles: $0.needles, plans: plans, idf: idf, averageLength: averageLength)
-        }.compactMap { $0 }
-        response.matchingMeetings = scored.count
-        scored.sort { lhs, rhs in
-            if lhs.matchedTerms.count != rhs.matchedTerms.count { return lhs.matchedTerms.count > rhs.matchedTerms.count }
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return (lhs.entry.header.started ?? 0) > (rhs.entry.header.started ?? 0)
-        }
+        let counted = Parallel.map(candidates) { Counted($0.entry, needles: $0.needles, plans: plans) }.filter { !$0.rows.isEmpty }
+        let everyTerm = Set(plans.indices)
+        let everywhere = Set(counted.lazy.filter { Set($0.matchedTerms) == everyTerm }.map(\.entry.folder))
 
-        if shouldStop() { return stopped() }
+        var answers: [MeetingSearchResponse] = []
+        for options in groups {
+            if shouldStop() { return stopped() }
+            var scored = counted.compactMap { meeting in
+                options.needsEveryTerm && !everywhere.contains(meeting.entry.folder)
+                    ? nil : meeting.scored(options.kinds, idf: idf, averageLength: averageLength)
+            }
+            scored.sort { lhs, rhs in
+                if lhs.matchedTerms.count != rhs.matchedTerms.count { return lhs.matchedTerms.count > rhs.matchedTerms.count }
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return (lhs.entry.header.started ?? 0) > (rhs.entry.header.started ?? 0)
+            }
 
-        // Pass 3: snippets, for the meetings returned only.
-        response.results = scored.prefix(max(0, options.limit)).map { meeting in
-            let header = meeting.entry.header
-            return MeetingSearchResult(
-                id: meeting.entry.folder,
-                directory: library.root.appendingPathComponent(meeting.entry.folder, isDirectory: true),
-                title: header.title,
-                date: header.date,
-                startedAt: header.started.map { Date(timeIntervalSince1970: $0) },
-                people: header.people,
-                score: meeting.score,
-                matchedTerms: meeting.matchedTerms.map { plans[$0].term.display },
-                hits: hits(meeting, plans: plans, idf: idf, options: options),
-                totalHits: meeting.rows.count
-            )
+            // Pass 3: snippets, for the meetings returned only.
+            var answer = response
+            answer.matchingMeetings = scored.count
+            answer.results = scored.prefix(max(0, options.limit)).map { meeting in
+                let header = meeting.entry.header
+                return MeetingSearchResult(
+                    id: meeting.entry.folder,
+                    directory: library.root.appendingPathComponent(meeting.entry.folder, isDirectory: true),
+                    title: header.title,
+                    date: header.date,
+                    startedAt: header.started.map { Date(timeIntervalSince1970: $0) },
+                    people: header.people,
+                    score: meeting.score,
+                    matchedTerms: meeting.matchedTerms.map { plans[$0].term.display },
+                    hits: hits(meeting, plans: plans, idf: idf, options: options),
+                    totalHits: meeting.rows.count
+                )
+            }
+            answers.append(answer)
         }
-        response.seconds = Date().timeIntervalSince(began)
-        return response
+        return done(answers, everywhere: everywhere)
     }
 
-    /// One meeting's matches, counted.
+    /// One meeting's matches for a group.
     private struct ScoredMeeting {
         var entry: SearchEntry
         var score: Double
-        /// Indices into the query's terms, in query order.
+        /// Indices into the query's terms, in query order: those the meeting has, in any kind of row.
         var matchedTerms: [Int]
         /// Matched rows in order: the row's index and a bit per term matched in it.
         var rows: [(index: Int, terms: UInt16)]
     }
 
-    private static func score(
-        _ entry: SearchEntry, needles: [[Int]], plans: [TermPlan], idf: [Double], averageLength: Double
-    ) -> ScoredMeeting? {
-        var frequency = [Double](repeating: 0, count: plans.count)
-        var rows: [(index: Int, terms: UInt16)] = []
+    /// One meeting's matches in every kind of row.
+    private struct Counted: Sendable {
+        var entry: SearchEntry
+        /// By term, then by kind.
+        var counts: [[SearchRowKind: Int]]
+        var rows: [(index: Int, terms: UInt16, kind: SearchRowKind)] = []
+
+        var matchedTerms: [Int] { counts.indices.filter { !counts[$0].isEmpty } }
+
+        init(_ entry: SearchEntry, needles: [[Int]], plans: [TermPlan]) {
+            self.entry = entry
+            var counts = [[SearchRowKind: Int]](repeating: [:], count: plans.count)
+            var rows: [(index: Int, terms: UInt16, kind: SearchRowKind)] = []
+            MeetingSearchIndex.count(entry, needles, plans, &counts, &rows)
+            self.counts = counts
+            self.rows = rows
+        }
+
+        func scored(_ kinds: Set<SearchRowKind>, idf: [Double], averageLength: Double) -> ScoredMeeting? {
+            let rows = rows.filter { kinds.contains($0.kind) }.map { (index: $0.index, terms: $0.terms) }
+            guard !rows.isEmpty else { return nil }
+            let k1 = 1.2, b = 0.75
+            let length = Double(max(entry.header.tokens, 1))
+            var score = 0.0
+            for (term, counts) in counts.enumerated() {
+                let tf = counts.reduce(0) { kinds.contains($1.key) ? $0 + Double($1.value) * $1.key.weight : $0 }
+                guard tf > 0 else { continue }
+                score += idf[term] * tf * (k1 + 1) / (tf + k1 * (1 - b + b * length / averageLength))
+            }
+            return ScoredMeeting(entry: entry, score: score, matchedTerms: matchedTerms, rows: rows)
+        }
+    }
+
+    private static func count(
+        _ entry: SearchEntry, _ needles: [[Int]], _ plans: [TermPlan],
+        _ counts: inout [[SearchRowKind: Int]], _ rows: inout [(index: Int, terms: UInt16, kind: SearchRowKind)]
+    ) {
         entry.data.withUnsafeBytes { raw in
             let lineStarts = ByteSearch.lineStarts(in: raw, range: entry.forms)
             guard !lineStarts.isEmpty else { return }
             var masks = [UInt16](repeating: 0, count: lineStarts.count)
+            var kinds = [SearchRowKind?](repeating: nil, count: lineStarts.count)
             func row(containing offset: Int) -> Int {
                 var low = 0, high = lineStarts.count - 1
                 while low < high {
@@ -193,23 +264,14 @@ extension MeetingSearchIndex {
                         }
                         let index = row(containing: offset)
                         guard let kind = SearchRowKind(byte: raw[lineStarts[index]]) else { return }
-                        frequency[termIndex] += kind.weight
+                        counts[termIndex][kind, default: 0] += 1
+                        kinds[index] = kind
                         masks[index] |= 1 << UInt16(termIndex)
                     }
                 }
             }
-            for (index, mask) in masks.enumerated() where mask != 0 { rows.append((index, mask)) }
+            for (index, mask) in masks.enumerated() where mask != 0 { kinds[index].map { rows.append((index, mask, $0)) } }
         }
-        guard !rows.isEmpty else { return nil }
-        let k1 = 1.2, b = 0.75
-        let length = Double(max(entry.header.tokens, 1))
-        var score = 0.0
-        var matched: [Int] = []
-        for (index, tf) in frequency.enumerated() where tf > 0 {
-            score += idf[index] * tf * (k1 + 1) / (tf + k1 * (1 - b + b * length / averageLength))
-            matched.append(index)
-        }
-        return ScoredMeeting(entry: entry, score: score, matchedTerms: matched, rows: rows)
     }
 
     /// The best rows of a meeting as snippets: most terms, then weight (where
