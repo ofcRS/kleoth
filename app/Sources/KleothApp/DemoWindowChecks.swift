@@ -433,6 +433,26 @@ extension DemoDirector {
             if left > 0 { await soon("the next one runs") { engine.state == .running } }
         }
         check((try? Data(contentsOf: done.directory.appendingPathComponent("transcript.json"))) == before, "and its transcript is the same")
+        // One is put away while another one's sound is finished. The marker of another Mac: that one is left alone.
+        let first = all().first { $0.id == shown[0] }!, second = all().first { $0.id == shown[1] }!
+        let trash = files.temporaryDirectory.appendingPathComponent(UUID().uuidString), marker = second.directory.appendingPathComponent(".recording")
+        try? Data(#"{"host":"0000000000000000"}"#.utf8).write(to: marker)
+        engine.state = .waiting
+        var isAway = false
+        let watch = recording.$processingPaths.sink { paths in
+            guard !isAway, paths.contains(second.directory.standardizedFileURL.path) else { return }
+            isAway = (try? files.moveItem(at: first.directory, to: trash)) != nil
+        }
+        recording.transcribeOnDevice([first, second], receiver: SummaryReceiver(.notSetUp, localServer: recording.settings.effectiveProviderSettings.localServerURL))
+        await soon("a meeting goes while the next one is looked at") { isAway }
+        await hold(0.6)
+        check(working().isEmpty && !recording.isProcessingMeeting(first.directory) && !files.fileExists(atPath: first.directory.path), "it isn't transcribed")
+        watch.cancel()
+        engine.state = .stopped
+        await soon("nothing runs") { recording.processingPaths.isEmpty }
+        try? files.removeItem(at: marker)
+        try? files.removeItem(at: first.directory)
+        try? files.moveItem(at: trash, to: first.directory)
         recording.demoTranscriber = nil
         recording.showInDemo(providerStatus: codex)
 

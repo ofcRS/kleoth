@@ -2882,7 +2882,8 @@ public final class RecordingController: ObservableObject {
         Task {
             var ready: [(RecentMeeting, URL)] = []
             for meeting in meetings { if let audio = await audioToTranscribe(meeting) { ready.append((meeting, audio)) } }
-            for (meeting, audio) in ready where !isProcessingMeeting(meeting.directory) {
+            // One can be in the Trash by now.
+            for (meeting, audio) in ready where !isProcessingMeeting(meeting.directory) && FileManager.default.fileExists(atPath: audio.path) {
                 queueOnDevice(meeting, audio: audio, receiver: receiver, onlyWithoutTranscript: true, reloads: false)
             }
             loadRecentMeetings()
