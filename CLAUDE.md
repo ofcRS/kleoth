@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1794 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1797 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -976,9 +976,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.13.0 (`feature/redesign-5-cover`, 2026-12-24): redesign stage 5, the cover. Verified: core 1744 / CLI 25 / capture 124, both builds, the
   release smoke test, the `page` script (237 checks), every state as pictures, also in the old look. Not yet: a real trackpad and
   mouse, Quick Look, VoiceOver, Reduce Motion switched on in macOS, full screen, macOS 14–15.
-- Unreleased (`feature/redesign-6-window`, 2026-12-24): redesign stage 6, the window. Verified: core 1794 / CLI 25 / capture 124, both builds,
-  the release smoke test, the `window` and `page` scripts, every state as pictures. Not yet: a real mouse and trackpad, the running app by
-  eye, VoiceOver, macOS 14–15, full screen, a real calendar's series. The `settings` script fails (0.13.0 too): its text recognition can't
-  read two pop-ups.
+- Unreleased (`feature/redesign-6-window`, 2026-12-24): redesign stage 6, the window. Verified: core 1797 / CLI 25 / capture 124, both builds,
+  the release smoke test, the `window`, `page`, `settings` and `pages` scripts, every state as pictures. Not yet: a real mouse and trackpad,
+  the running app by eye, VoiceOver, macOS 14–15, full screen, a real calendar's series.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

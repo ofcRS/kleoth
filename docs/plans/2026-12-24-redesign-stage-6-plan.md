@@ -107,7 +107,8 @@ the switch.
 
 **The keyboard goes to the list** when the window opens. Left alone, the search field takes it, and ⌫ and Return do nothing.
 SwiftUI's own focus wasn't enough: a new list gets its `NSTableView` a few turns later and can get another one. So our marker keeps
-looking for two seconds and gives it the keys itself.
+looking for two seconds and gives it the keys itself. Typing in the search field ends that, and with no row to show it doesn't
+begin: a list that comes later would take the user's letters, and ⌫.
 
 **The title field in a row is AppKit's** (found while building). A `List` makes a changing row more than once, and SwiftUI gives
 the keys to a field nobody sees: typing went nowhere.
@@ -141,7 +142,10 @@ question. At 0 not transcribed the window goes to Meetings.
 | | The folder read for each | Read once |
 |---|---|---|
 | All marked "Waiting" | 10.9 s, the app stands still | 0.4 s |
-| Each time one is done | 0.7 s in all, 0.3 s at a time | the same: as today for one meeting |
+| Each time one is done | 0.7 s in all, in two or three pauses | the same: as today for one meeting |
+
+One reading of the list stops the app for 0.4 s when nothing changed and 0.61 s when one title did (the review's numbers, 602 meetings,
+debug build).
 
 **macOS 14 and 15 are not here.** In the old look every place is right, and the clicks on bar, filter and dictations work. The
 parts it needs are old: `NavigationSplitView` with a binding (13), a wide `.navigation` item (0.13.0 ships one), `onKeyPress`
@@ -196,7 +200,8 @@ Kleoth). Nothing waits for `onChange` in a view that isn't there yet, so
 | ⌘1 ⌘2 ⌘3, also from Settings | – | `.meetings`, `.dictations`, `.screenRecordings` |
 
 A link to a meeting clears search and filter, or its row could be hidden. A title being typed is saved first. A repeated link to
-the open meeting brings the window forward. A meeting that isn't listed changes nothing but the section. Closing the window
+the open meeting brings the window forward. Its row stands clear of the day's name: SwiftUI alone left it half behind it when it came from
+above, and a user could get that with the list scrolled down. A meeting that isn't listed changes nothing but the section. Closing the window
 resets all: it opens on Meetings and the newest, as today.
 
 ## Selection
@@ -229,6 +234,7 @@ resets all: it opens on Meetings and the newest, as today.
 | A meeting records | red strip above the rows: "Recording", clock, Stop. Its title and the click come with the call page, stage 8 |
 | Not transcribed | above the rows: Transcribe All 48 On-device, for the rows shown. Those being worked on aren't counted; off with the reason while settings can't be read |
 | A repeating group falls under three | Meetings |
+| Five other groups are newer than the open one | it stays, as the sixth |
 | No dictations | "No dictations yet. Hold fn and shift to start.", or "Dictation is off." Open Settings |
 | A dictation failed | "Not transcribed. *reason*", Try Again in the Cloud, Try Again On-device, and what they do |
 | Its sound is gone | "The saved sound is gone." Delete |
@@ -255,6 +261,7 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 | … not pasted | copied, not pasted |
 | Its buttons | Copy, Copy What Was Heard, Show Replaced Text, Copy Replaced Text |
 | Failed dictation | The cloud gets the sound (ElevenLabs). The text is copied to the clipboard when it's ready. |
+| Try Again On-device, its help | The sound stays on this Mac. The first time downloads about 600 MB. |
 | Dictation, VoiceOver | *time*, *text*, *app*, *line*; value Open or Closed; action Open or Close |
 | Pill's menu | Dictations… |
 | After this meeting, Dismiss | Hides the mark in the list. Nothing runs again by itself. |
@@ -263,17 +270,19 @@ An empty page sets no height (`ContentUnavailableCompat` in a frame with a `minH
 
 - Transcribe All can't be stopped, as any queued job today. Quitting stops it; what isn't transcribed stays listed.
 - A meeting recorded meanwhile waits behind all of them, and so does the update of Kleoth.
-- With 600 meetings the app stops for 0.3 s, two or three times, whenever a transcription ends. As before this stage.
+- With 600 meetings the app stops for 0.4–0.6 s at every reading of the list, two or three times whenever a transcription ends (debug
+  build). As before this stage.
 - A tiled or full-screen window under 1,000 pt with the sidebar opened cuts the page at its right.
 - Dragging the divider or the window's edge over an hour of transcript moves in steps of 0.3 s.
 - Repeating is empty without calendar access (§5.4).
-- "Performed a reentrant operation in its NSTableView delegate" is logged once when a list appears. Today's window logs it too.
-
-- The script checks neither ⌫ (it would fill the real Trash), nor ⌃⌘S as a key, nor a tiled or full-screen window.
-- `settings` fails on this Mac, on 0.13.0 as well: its text recognition can't read two pop-ups.
+- "Performed a reentrant operation in its NSTableView delegate" is logged once when a list's rows change. Traced: SwiftUI's
+  `OutlineListCoordinator.diffRows` calls `endUpdates`, and AppKit measures the row heights a second time inside its own measuring. No
+  code of ours is in it, the window before logged it too, and the rows are right afterwards.
+- The script checks neither ⌫ on meetings (it would fill the real Trash), nor ⌃⌘S as a key, nor a tiled or full-screen window.
 
 **Found on the way, not from this stage:** since 0.12.0 the demo's window took the keyboard as soon as a script clicked in it, and what the
-user typed in another app came to its fields. It no longer can, and a run ends when a key comes from macOS.
+user typed in another app came to its fields. It no longer can, and a run ends when a key comes from macOS. An alert could still bring the
+demo to the front, since AppKit asks for that before every alert: it now stays behind.
 
 ## Review Focus
 
