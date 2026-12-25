@@ -219,7 +219,7 @@ public struct FindPanelState: Sendable {
         // What the list then shows. Not known before the index answered.
         let count = isOlder ? 0 : MeetingList.matching(facts.meetings, words, found: withEveryWord).count
         var showAll: ShowAll? = count > 1 ? .meetings(count) : nil
-        for (group, rows) in [(Group.meetings, titles), (.said, said), (.written, written)] where !rows.isEmpty {
+        for (group, rows) in [(Group.meetings, titles), (.said, Array(said.prefix(4))), (.written, written)] where !rows.isEmpty {
             add(group, rows, showAll)
             showAll = nil
         }
@@ -269,7 +269,7 @@ public struct FoundText: Sendable, Equatable {
     public init(_ text: String) { self.text = text }
 
     /// The words of the index's hit, behind a name.
-    init(_ hit: MeetingSearchHit, after name: String = "") {
+    public init(_ hit: MeetingSearchHit, after name: String = "") {
         text = name + hit.snippet
         let characters = Array(hit.snippet)
         marks = hit.matches.filter { $0.upperBound <= characters.count }.map { match in

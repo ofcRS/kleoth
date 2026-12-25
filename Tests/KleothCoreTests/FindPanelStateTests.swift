@@ -98,8 +98,9 @@ import Testing
         facts.meetings = (0..<9).map { Self.meeting($0, "Harbour \($0)") }
         var panel = panel(facts)
         _ = panel.type("harbour", now: Self.now)
-        panel.answered(Self.answer(titles: [(7, "Harbour 7")]), for: "harbour", now: Self.now)
-        #expect(ids(panel, .meetings).count == 4)
+        let two = [1.0, 2].map { Self.hit(.transcript, "a harbour", "harbour", start: $0) }
+        panel.answered(Self.answer(titles: [(7, "Harbour 7")], said: (0..<4).map { ($0, two) }), for: "harbour", now: Self.now)
+        #expect(ids(panel, .meetings).count == 4 && ids(panel, .said).count == 4)
         #expect(FindPanelState.asks.map(\.limit) == [4, 4, 2] && FindPanelState.asks.map(\.hitsPerMeeting) == [1, 2, 1])
         #expect(FindPanelState.asks.map(\.needsEveryTerm) == [true, true, true])
         #expect(FindPanelState.asks.reduce(Set()) { $0.union($1.kinds) } == Set(SearchRowKind.allCases))

@@ -29,6 +29,11 @@ public struct PageFind: Sendable, Equatable {
     public struct Mark: Hashable, Sendable {
         public var range: Range<Int>
         public var isCurrent: Bool
+
+        public init(range: Range<Int>, isCurrent: Bool) {
+            self.range = range
+            self.isCurrent = isCurrent
+        }
     }
 
     /// A row of the find panel that is opened.
