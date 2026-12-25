@@ -46,9 +46,13 @@ bar. It dims sidebar, list, page, toolbar and the window's three buttons alike, 
 follows the window's size. Added to the content view it is not seen at all (SwiftUI's own layers cover it), and a SwiftUI overlay
 ends under the toolbar. macOS 26 wrote no warning.
 
+Where the frame view puts it isn't promised. So a hit test at the panel's place follows: another view there, or no frame view, and the
+same layer goes into a borderless child window over the window's frame. There is never no search.
+
 - The host has `safeAreaRegions = []`, `sizingOptions = []`, takes the first click, and doesn't move the window.
 - A click beside the panel closes it, also one on the dimmed toolbar or the window's buttons. That click does nothing else.
-- In full screen the toolbar is in another window and stays bright. A known limit.
+- In full screen the toolbar is in another window and stays bright, and a field up there can take the keys. When the panel's field loses
+  them to anything in Kleoth, the panel closes and leaves them there. Another app in front changes nothing.
 - Surface: `windowBackgroundColor`, corner 16, a hairline in `separatorColor`, a shadow. Without the hairline its edge is lost in
   dark. No glass: ours stays the pill and the Check that card.
 - 720 pt wide or the window less 80; 56 pt from the top; the results scroll when they are higher than the window less 200.
@@ -61,12 +65,12 @@ keys in the toolbar. `control(_:textView:doCommandBy:)` takes ↑ ↓ Return Esc
 - **Esc is never passed on.** With composed text it takes that away and the panel stays. Passed on, it reached the window
   and closed the trial's panel window. A real window would leave full screen.
 
-**Who has the keys.** Opening remembers the first responder. Closing gives them back to it if it is still in the window. Else to the
-list, else to the page (`MeetingPageModel.takeKeys`).
+**Who has the keys.** While a field is edited the first responder is the window's shared field editor, and `FindField` takes that same
+object. So opening remembers the control behind it (the editor's delegate). Closing takes the panel away first, then gives the keys to
+that control if it is still in the window, else to the list, else to the page (`MeetingPageModel.takeKeys`).
 
-- A title that is being typed: `title.leave()` for the list's, and the page's saves when it loses the keys. Tried: the typed
-  title was saved, no typed letter of the search got into it, and after Esc nobody had the keys, so the rule above is needed.
-  A title that can't be saved stays in its field with its reason; after Esc its field has the keys.
+- A title that is being typed is left, as by a click elsewhere. In the list its field always goes: a title that can't be saved waits,
+  with its reason in the row. On the page such a title stays in its field, and has the keys again after Esc.
 - `KeyTaker` (`MeetingsList.swift:220`) takes the keys for a list that is read again. In the trial it took them from the open panel.
   It must not look while the panel is open, and a wish from that time is dropped.
 
@@ -124,16 +128,19 @@ what the list then shows. Dictations and Screen recordings have their own "Show 
 | Words spread over title, people, summary and transcript | `needsEveryTerm`: the same meetings |
 | The words around the hit under each row | the panel's rows; the list after Show All |
 | Selecting several of the found, then Transcribe, Draw Covers, Trash | after Show All |
-| Together with Only with Tasks for You | after Show All, as today |
+| Together with Only with Tasks for You | after Show All, which turns the filter off: turn it on again |
 | Inside Not transcribed, where Transcribe All takes only the found | Show All, then Not transcribed in the sidebar: "Found" stays on |
 | Inside a repeating meeting | the same way |
 | ✕ and Esc clear it | ✕ in the line "Found: launch". Opening and closing the panel leaves it |
 | "Searching transcripts…", "No meeting has …" | in the list after Show All; in the panel "Nothing found for …" |
 | The fields of Dictations and Screen recordings | unchanged |
 
-One rule of stage 6 changes for this: the search is no longer cleared on the way between Meetings, Not transcribed and a repeating
-meeting. The line "Found: launch" with ✕ is in all of them. Links and ⌘1 clear it, as does leaving for Dictations or Screen recordings.
-The filter for tasks is cleared as before.
+One rule of stage 6 changes for this: `enter(_:)` never clears the search. Today it goes on the way to Not transcribed or a repeating
+meeting, and stays from Meetings to Dictations and back. The line "Found: launch" with ✕ is in every list of meetings. A link to one
+meeting clears it. The filter for tasks is cleared as before.
+
+**Show All turns the tasks filter off**, or "Show All 9" would list two. It hands its answer over, so the list never says "No meeting has…"
+while it looks again.
 
 ### The first time
 
@@ -152,8 +159,8 @@ parts. On the trial's library its ranges were the index's in 4,316 of 4,316 hits
 54,000 characters): 10 ms, the first time 210 ms (macOS loads its dictionaries). It runs off the main thread, one `Lemmatizer` per
 object, since that isn't thread-safe.
 
-When no word on the page has the form, the typed text is looked for as it stands (case and `ё` ignored). So ⌘F "kick" marks "Kickoff",
-and half a typed word marks something. One rule for the whole page: forms if there are any, else the text.
+**One rule, always:** a word in any form as the index has it, or a word that starts with what was typed (from two letters; of a phrase the
+last word). So ⌘F "kick" marks "Kickoff", and what the index found is always marked. Nothing changes the rule when the transcript arrives.
 
 **Yellow behind the words, by `AttributedString.backgroundColor`.** It changes no height and no line break. Rounded marks as in the
 mockup, drawn from `Text.LayoutKey`, cost 2 to 2.5 times as much. Per hour of transcript (800 turns, 32 blocks):
@@ -168,11 +175,12 @@ mockup, drawn from `Text.LayoutKey`, cost 2 to 2.5 times as much. Per hour of tr
 So: first the block with the current match, then the rest four at a time with 50 ms between, nearest first. Taking them away: the
 same way. Three hours (2,400 turns): four at a time takes 4.4 s with two turns of the main loop of 1.7 and 1.9 s, the next match 0.13 s. A known limit.
 
-The current match is orange, the others yellow; both with black text in light and dark, contrast at least 7. Colours in `KleothPalette`.
+The current match is orange and underlined, the others yellow: not told apart by colour alone. Black text in light and dark, contrast at
+least 7. Colours in `KleothPalette`. An underline changes no height.
 
-**A long turn.** Scrolling to a turn's first line left a word in a turn of 5,200 characters off the screen. In a turn of more than 400
-characters the current match gets a place of its own from `Text.LayoutKey` (macOS 14), and the page scrolls to that. Tried:
-the word is a third down the page. Only for the current turn: it costs one more layout, 0.10 s instead of 0.06 s.
+**A long turn.** Scrolling to a turn's first line left a word in a turn of 5,200 characters off the screen: measured, so it needs an answer.
+Not a place from `Text.LayoutKey`: the height of the text up to the word, from the same function as the held places, is how much further the
+page goes. No more layout, no more views.
 
 ### Opening at the word
 
@@ -191,10 +199,14 @@ drawn from the top. Heights come from `NSString.boundingRect`: 55 ms an hour, 16
 
 - In the trial every height was right to the point and the word didn't move. With each of them made 7 pt wrong on purpose, the page
   was put right before each frame (`BeforeCommit`) and the word stayed; only at the page's very end it moved by 14 pt.
-- `MeetingPageScroll` does it: one more marker, `held`, on the wanted turn. It moves the offset by as much as the marker moved.
+- `MeetingPageScroll` does it: one more marker, `held`, on the wanted turn. It keeps the marker's distance to the clip, not its place in the
+  document: when a cover or a state line above gets higher, `CoverPageOffset` has already moved the page, and nothing is left to do.
+  Each shift is told to that keeper (`shifted(to:)`), or its next settling would take it back.
+- Home, End, the page and arrow keys, `goToRest` and any other jump end the hold. After scrolling by hand it goes on from where
+  the reader is, as long as the turn is not below the screen.
+- Another transcript drops the places.
 - Without a wanted turn nothing changes: blocks from the top, no places. The whole transcript takes as long as today
   (about 4 s an hour).
-- Scrolling by hand ends the hold. The marker then stays where the reader is: at the first turn on screen.
 - The player's following uses it too, instead of `wanted` in `MeetingDetailView.swift:34,169-180`.
 
 **Which turn.** Of the turns with a match: that speaker, then the nearest time. The index keeps two decimals, so a time is the
@@ -203,10 +215,12 @@ match. Speaker renamed meanwhile, so nobody has that name: the time alone. No tu
 match on the page, or the page as usual with "Not found" in the bar.
 
 **The page** opens with the bar "launch · 3 of 7", the current match a third down, the player at that turn's second and **not playing**
-(`MeetingPlayer.seek`). A sound that is already playing in another meeting stops, as with any other page. The list shows
+(`MeetingPlayer.ready(at:)`): one that plays pauses first, and a time past the sound's end moves nothing, as in `play(from:)`. The list shows
 the row and has the keys. Its filter is cleared only when it hides the row.
 
-A hit in the summary, a task, the overview or a highlight opens at that mark. One in Meetings or in people opens the page as usual,
+A hit in the summary, a task, the overview or a highlight opens at that mark: the text that holds the words the row showed, not the first
+match of its kind. A task is in the index as `owner: task (due …)`, so a hit can be the owner alone: it opens at that task, with the whole
+owner marked (the page may say "You"). One in Meetings or in people opens the page as usual,
 without a bar. A dictation opens its row, in sight. A screen recording is selected.
 
 ### The page's bar
@@ -251,6 +265,7 @@ the first answer, nothing is chosen and Return does nothing. ↓ or a click choo
 - What was chosen stays chosen by its id. If the user hasn't moved, the first row is.
 - The list of meetings changes (a rename, one deleted, a new one): rows of meetings that are gone go at once, titles are the new
   ones, and the same words are searched again. The chosen one gone: the next one.
+- **A Do row that goes leaves nothing chosen.** A shortcut can start a meeting while Record a Meeting is chosen: Return must not stop it.
 - A meeting whose folder went without the app knowing: its row goes, the panel stays open, the list is read again.
 - The index hears of a deleted meeting as today (`forget`).
 
@@ -262,7 +277,7 @@ buttons with the same label. The bar's count is said after next and previous: "3
 
 ### macOS 14 and 15
 
-Same code. The panel has no glass anywhere, `Text.LayoutKey` and `safeAreaRegions` are there from 14 and 13.3, `sharedBackgroundVisibility` is already
+Same code. The panel has no glass anywhere, `safeAreaRegions` is there from 13.3, `sharedBackgroundVisibility` is already
 behind `#available`. The frame view exists there too. None of it was run on 14 or 15.
 
 ## States
@@ -283,8 +298,11 @@ behind `#available`. The frame view exists there too. None of it was run on 14 o
 |---|---|
 | Empty field | no count, ↑ ↓ off |
 | Marks | "3 of 7" |
-| None | "Not found", ↑ ↓ off |
+| None | "Not found", ↑ ↓ off; a hit still opens at its turn, task or line |
 | Transcript still being read | the count of what is there; the rest is added, the current one stays |
+
+That no words get out is checked, not only written down: the `window` script types an invented word and looks for it in the process's
+own log (`OSLogStore`) and in its defaults.
 
 ## Texts
 
@@ -303,7 +321,8 @@ behind `#available`. The frame view exists there too. None of it was run on 14 o
 | `panelKeys` | ↑ ↓ to move, Esc to close |
 
 `MeetingText`: `findOnPage` "Find in this meeting", `notFound` "Not found", `match(3, of: 7)` "3 of 7", `nextMatch`, `previousMatch`, `closeFind`, and for a
-title that wasn't used: `titleChangedElsewhere(kept)` "It was renamed “Harbour weekly” elsewhere. That name was kept."
+title that wasn't used: `titleNotUsed(typed)` "Your title “Harbour” wasn't used. The meeting was
+renamed elsewhere."
 
 Menu Edit: Find Everything… ⌘K, Find in Meeting… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G.
 
@@ -313,6 +332,7 @@ Menu Edit: Find Everything… ⌘K, Find in Meeting… ⌘F, Find Next ⌘G, Fin
 |---|---|
 | Kinds, one pass | `Library/Search/MeetingSearch.swift` |
 | Ranges | `Library/Search/SearchMarks.swift` (new) |
+| A typed title and the one it replaces | `Storage/TypedTitle.swift` (new) |
 | Panel: groups, choice, late answers | `Window/FindPanelState.swift` (new) |
 | Page: places, order, next, blocks, the hit's turn | `Page/PageFind.swift` (new) |
 | Undrawn blocks: order | `Page/TranscriptBlocks.swift` |
@@ -323,7 +343,8 @@ Menu Edit: Find Everything… ⌘K, Find in Meeting… ⌘F, Find Next ⌘G, Fin
 ## Known limits
 
 - In full screen the toolbar isn't dimmed. Not seen in the trial, which can't go full screen without the user's screen.
-- The index finds whole words: "kick" finds "Kickoff" under Meetings and, when nothing else is on the page, with ⌘F.
+- The index finds whole words: "kick" finds "Kickoff" under Meetings and with ⌘F, not under Said.
+- "Your title wasn't used" is gone with Kleoth's next start.
 - A transcript of three hours stops the window for up to 2 s while it is marked, and for longer while it is drawn (today too).
 - No partial answers during the first reading.
 - A title changed on another Mac while a job runs on the meeting here is replaced by the one typed here.
@@ -379,11 +400,10 @@ extension MeetingSearchIndex {
 ```swift
 public final class SearchMarks {                        // not thread-safe, like its Lemmatizer
     public init(_ query: String)
-    public func words(in text: String) -> [Range<Int>]  // UTF-16, in any form
-    public func text(in text: String) -> [Range<Int>]   // as typed; case and ё ignored
+    public func ranges(in text: String) -> [Range<Int>] // UTF-16
 }
 public struct PageFind: Sendable, Equatable {
-    public enum Place: Hashable, Sendable { case title, summary, task(Int), check(Int), overview, said(person: Int, line: Int), turn(Int) }
+    public enum Place: Hashable, Sendable { case title, summary, task(Int), owner(Int), due(Int), say(Int), detail(Int), overview, said(person: Int, line: Int), turn(Int) }
     public struct Match: Hashable, Sendable { public var place: Place; public var range: Range<Int> }
     public struct Hit: Sendable, Equatable { public var kind: SearchRowKind; public var speaker: String?; public var start: Double?; public var words: String }
     public let matches: [Match]                         // in the page's order
@@ -400,10 +420,11 @@ extension TranscriptBlocks { public func order(first turn: Int, drawn: Set<Int>)
       елки; "бюджет запуска" in quotes finds "бюджета запуска" as one range and not the words apart; из-за and CI/CD as one; `deplo*`; a
       capital that is a name; a word with an emoji before it (UTF-16 offsets); two terms on one word give one range. For a list of
       queries and texts: the ranges equal those of `MeetingSearchHit.matches` from a real index over the same texts.
-      "kick" has no word range in "Kickoff" and one text range; "елк" in "Ёлка".
-- [ ] **Step 2: Failing tests, page.** The order; around both ends; forms anywhere on the page switch the text rule off everywhere; nothing found:
+      "kick" marks "Kickoff", "елк" marks "Ёлка", "k" doesn't mark "Kickoff"; what the index found is always among the ranges.
+- [ ] **Step 2: Failing tests, page.** The order; around both ends; nothing found:
       `current` nil. The hit's turn: rounded time; two turns with one time, by speaker, then by more of the words; no time; a
-      renamed speaker; a turn nearer in time without a match isn't taken; no match in the transcript. A page read again with one
+      renamed speaker; a turn nearer in time without a match isn't taken; no match in the transcript. A hit in the third task or the
+      second line of a person, by its words; a hit on an owner; one on "due", which the page doesn't have. A page read again with one
       turn more keeps the current match. Blocks: first the current one's, each once, four at a time. `order`: wanted, next, before, then
       from the top; drawn ones left out; first and last block.
 - [ ] **Step 3: Build, run, commit** `git commit -m "Find on a page: marks, order, the turn of a hit"`
@@ -430,10 +451,9 @@ public struct FindPanelState: Sendable, Equatable {
 - [ ] **Step 1: Failing tests.** Order and limits of the groups; two hits of one meeting at most; a title found by part and by form is there
       once; an answer for older words changes nothing; the choice stays by id when rows come above it; not moved: the first; nothing
       found: nothing chosen, also with Do there; ↓ from there chooses Do; ends don't go around; a meeting gone takes its rows, the
-      choice goes to the next; a rename changes the row; Do while recording, starting, saving; "Show All" counts what the list then
+      choice goes to the next; a Do row gone or turned into the other leaves nothing chosen; a rename changes the row; Do while recording, starting, saving; "Show All" counts what the list then
       shows (the same fixture through `MeetingList.matching`); spaces only.
 - [ ] **Step 2: Failing tests, texts:** every line at most 14 words, no line ends without its stop where it is a sentence, one test for all.
-      `renameMeeting(in:to:ifStill:)`: another title in the file: nothing is written and that title comes back, under the store's lock.
 - [ ] **Step 3: Build, run, commit** `git commit -m "Find panel: groups, choice, texts"`
 
 ### Task 4: The panel (app)
@@ -442,7 +462,8 @@ public struct FindPanelState: Sendable, Equatable {
 `WindowQuestions.swift`, `RecordingController.swift:1941`.
 
 - [ ] **Step 1: In the real window first.** In the `window` script (a SwiftUI `Window`): the layer covers the toolbar, the field has the keys,
-      ↑ ↓ Return Esc work, Esc gives the keys back. If AppKit or SwiftUI take the view out or cover it, stop and report before the rest.
+      ↑ ↓ Return Esc work, Esc gives the keys back. If it doesn't hold there, the child window is the way, and the report says so.
+      The child window is checked too, forced.
 - [ ] **Step 2: Worker.** One serial queue; `warm`, `search`, `forget`; `@Published isReading`. Only the newest words wait. Demo cache as today.
 - [ ] **Step 3: Panel.** Field, groups, rows (time, words with the match marked, meeting, day and people), Show All, the bottom line. Rows aren't
       buttons that take the keys. The chosen row is kept in sight.
@@ -454,11 +475,12 @@ public struct FindPanelState: Sendable, Equatable {
 
 ### Task 5: The list (app)
 
-**Files:** `MainWindowView.swift:135-160,188-200`, `MainWindow.swift:94-150`, `WindowPieces.swift:116`, `ScreenRecordingsPage.swift`.
+**Files:** `MainWindowView.swift:135-160,188-200`, `MainWindow.swift:94-150`, `WindowPieces.swift:116`, `ScreenRecordingsPage.swift`,
+`DictationsPage.swift` (an opened dictation is scrolled to: the list has no way to do that yet).
 
 - [ ] **Step 1:** The field becomes a button of the same size, "Search everything" with ⌘K at its right. `WindowSearchField` stays for Screen recordings.
 - [ ] **Step 2:** "Found: launch" with ✕ under it, in the three lists of meetings, while `search` isn't empty. ✕ gives the keys to the list.
-- [ ] **Step 3:** `enter(_:)` keeps `search` between lists of meetings and clears it on links, ⌘1 and other sections.
+- [ ] **Step 3:** `enter(_:)` no longer touches `search`. Show All sets it with its answer and turns the tasks filter off.
 - [ ] **Step 4: Commit** `git commit -m "The list's field opens Find, and shows what was found"`
 
 ### Task 6: Marks and opening at the word (app)
@@ -468,7 +490,8 @@ public struct FindPanelState: Sendable, Equatable {
 
 - [ ] **Step 1: Places.** `TranscriptDrawing` knows which blocks are drawn, not how many. `go(to: turn)` holds places for the undrawn ones and
       changes the order. Heights by the real column width, off the main thread; new ones when the width changes. The marker `held` in
-      `MeetingPageScroll`, set right in `BeforeCommit`, before its own observer. `show(_:)` and `showWanted` use it.
+      `MeetingPageScroll`, set right in `BeforeCommit`, told to `CoverPageOffset`. Core test: a cover and a state line that come during the
+      hold, each before and after a shift. `show(_:)` and `showWanted` use it.
 - [ ] **Step 2: Marks.** `MeetingFindModel`, an object of its own that the page doesn't watch. `PlayingBlock` hands a block only its own marks; `==`
       compares them. Texts outside the transcript use `MarkedText`, each watching the model.
 - [ ] **Step 3: Bar** in `MeetingBarItem`, with `FindField`.
@@ -480,23 +503,24 @@ public struct FindPanelState: Sendable, Equatable {
 
 ### Task 7: Left over from stage 6
 
-- [ ] **Step 1: A waiting title is compared.** `WaitingTitle` gets `was`, the title when the editing began (`MeetingTitleEditor.saved`); `keepTitle(_:was:for:reason:)`.
-      `writeWaitingTitle` (`RecordingController.swift:2084`) calls `renameMeeting(in:to:ifStill: was)`. Another title in the file: that one is
-      kept, the waiting one is dropped, the status line says `titleChangedElsewhere`. The same title in both: written, nothing said.
-      **Kleoth's own job isn't "elsewhere":** a summary may give a meeting its title while the user's waits. So when a job on the
-      meeting ends (`unmarkProcessing`, :2374) and at a quit during one, `was` first becomes the title the job left in the file; the
-      user's then replaces it, as today. A field opened again takes `was` with the text, so leaving it a second time still compares
-      with the first. Return in that field writes without comparing: the user sees the title and wants it.
+- [ ] **Step 1: A waiting title is compared.** `TypedTitle` (core): the text, and `was`, the title it is typed over. One pure function decides
+      whether to write it, keep the file's, or do nothing.
+      - When a job on the meeting begins, the file's title is compared with `was`. When it ends, `was` becomes the title in the file, but only
+        if they were equal at the beginning: what changed in between was Kleoth's own summary, what changed before was somebody.
+      - The field that is open holds a `TypedTitle` too and hears the same. If nothing was typed in it, its text follows.
+      - A placeholder `was` and a file's title equal to `summary.json`'s: a summary gave it (the CLI, another Mac), so the user's is written.
+      - Another title in the file: that one stays, and `titleNotUsed` stands in red under the title on the page and in the list's row,
+        until ✕ or the next rename. The comparison is under the store's lock.
+      - Return writes without comparing: the user sees the title and wants it. Losing the focus, a job, a quit and a kept title compare.
+      Tests: a table of orders of these events (disk away, rename elsewhere, job, summary's title, save fails, field opened again), each
+      with the title at the end.
 - [ ] **Step 2: Transcribe on another selection.** `WindowQuestions.transcribe` keeps what the question will be about. A click on other meetings while the
       AI's status loads replaces it; one question comes, about the newest click. A question that is already shown stays.
-- [ ] **Step 3: A window as a control for the glass.** `DemoCoverChecks.swift:368-390`. A bare toolbar window (one button, a black or white page)
-      gets the same change at the same time. The page's glass doesn't follow in 40 s and the control's doesn't either: the line says "not
-      checked", and the script ends with "4 not checked". The control's does: a failure. The contrast check stays as it is, also
-      when the glass was not checked. In the trial the control followed in 15 of 16 changes on an unlocked screen, in 0.07 to
-      0.73 s; once not within 10 s. On a locked screen it was not tried.
+- [ ] **Step 3: The glass on a locked screen.** `DemoCoverChecks.swift:368-390`. The screen is locked (`CGSessionCopyCurrentDictionary`): the
+      four lines say "not checked", and the script ends with "4 not checked". Not locked: once more, then a failure. No window as a control:
+      it is in the same process, so a fault of the whole app would hide behind it. The contrast check stays as it is in both.
 - [ ] **Step 4: Checks.** `window` script: a title kept, the folder's file renamed by `MeetingStore`, the folder back: the file's title stays; without that
-      rename the kept one is written. A title typed while a summary gives the meeting another: the typed one stays. Two selections clicked while the status is held: one question, the second selection. Core:
-      Task 3's test.
+      rename the kept one is written. A title typed while a summary gives the meeting another: the typed one stays. Two selections clicked while the status is held: one question, the second selection.
 - [ ] **Step 5: Commit** each on its own.
 
 ### Task 8: Lasting checks and pictures
@@ -506,9 +530,9 @@ public struct FindPanelState: Sendable, Equatable {
       the keys afterwards. A list read again leaves the panel its keys. Return with nothing found starts nothing. A slow worker (the script
       holds it): an older answer changes nothing. A meeting deleted, renamed. Show All: count, rows and snippets equal to those of the old
       field for ten queries (part of a title, a date, a form, two words apart, a phrase, a prefix, with the filter, in Not
-      transcribed, in a repeating meeting, nothing). ✕. While recording: Stop Recording is there.
+      transcribed, in a repeating meeting, nothing). ✕. No typed word in the log or the defaults. While recording: Stop Recording is there.
 - [ ] **Step 2: `page` script.** A hit in minute 58: on screen within 2 s, marked, the player there and silent. The word doesn't move while the rest is
-      drawn, also with heights made wrong and with the window made narrower. Scrolled by hand meanwhile: not pulled back. ⌘F: count, around the
+      drawn, also with heights made wrong, with the window made narrower, and with a cover and a state line that come meanwhile. Scrolled by hand meanwhile: not pulled back. ⌘F: count, around the
       ends, ⌘G, Esc, the overview opened, a long turn, a page read again. No block drawn again that didn't change.
 - [ ] **Step 3: Pictures** in `pages`: the panel empty, found, nothing found, reading, while recording; the bar over a cover, over the slim bar, at 760; the
       list with "Found". Light and dark.
@@ -586,13 +610,14 @@ The only list of departures. The builder keeps it true.
 | Approved | Now | Why |
 |---|---|---|
 | Show All on each group | one for the three meeting groups, one each for the other two | Today's field finds words spread over title, summary and speech. |
-| Two filters at once are not possible | "Found" and the tasks filter work together | They do today; nothing to build. |
+| Two filters at once are not possible | "Found" and the tasks filter work together; Show All turns that filter off | They do today; nothing to build. |
 | Meetings: part of a title or date | also titles that have the word in another form | Today's field finds them. |
 | Rounded marks (mockup) | square corners | See above. |
 | Return does what the chosen row says | nothing is chosen when nothing is found | Else Return would start a recording. |
 | – | the words stay for the next ⌘K until the window closes | The first hit is often not the one. |
 | Do always there | not while a meeting starts or is saved | Neither would work. |
-| ⌘F marks words as the index | the typed text when no word has the form | "kick" would find nothing on a page with "Kickoff". |
+| Marks are the index's words | also words that begin with what was typed | "kick" would find nothing on a page with "Kickoff". |
+| The current match in orange | orange and underlined | Not by colour alone. |
 
 **Only the builder would**
 
