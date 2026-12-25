@@ -138,6 +138,15 @@ public enum MeetingText {
     /// The slim bar's button.
     public static let backToTitle = "Back to the title"
 
+    // MARK: - Find
+
+    public static let findOnPage = "Find in this meeting", notFound = "Not found"
+    public static let nextMatch = "Next", previousMatch = "Previous", closeFind = "Close"
+    public static func match(_ number: Int, of count: Int) -> String { "\(number) of \(count)" }
+
+    /// A title that waited to be saved, while the meeting got another one.
+    public static func titleNotUsed(_ title: String) -> String { "Your title “\(title)” wasn't used. The meeting was renamed elsewhere." }
+
     // MARK: - More
 
     /// `meta.json`'s `summary_provider` (none: OpenRouter) and `model`; nil
