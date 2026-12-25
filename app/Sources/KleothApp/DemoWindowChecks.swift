@@ -505,6 +505,20 @@ extension DemoDirector {
         main.dictationFilter = "budget"
         await hold(0.5)
         check(window.table?.numberOfRows ?? 0 < all.count && main.openDictation == all[row].id, "a filter opens nothing else")
+        // Selected, and hidden by the filter.
+        let hidden = all.first { !DictationListing.matching([$0], "budget").contains($0) }!, seen = DictationListing.matching(all, "budget")[0]
+        main.selectedDictations = [hidden.id, seen.id]
+        window.window.makeFirstResponder(window.table)
+        await hold(0.3)
+        await window.press(.delete)
+        await soon("⌫ asks") { WindowQuestions.shared.dictations != nil }
+        check(WindowQuestions.shared.dictations == [seen.id], "⌫ is about the rows shown (\(WindowQuestions.shared.dictations?.count ?? 0))")
+        WindowQuestions.shared.dictations = nil
+        main.selectedDictations = [hidden.id]
+        await hold(0.5)
+        await window.press(.delete)
+        check(WindowQuestions.shared.dictations == nil, "with none of them shown it asks nothing")
+        WindowQuestions.shared.dictations = nil
         main.dictationFilter = ""
         await hold(0.4)
         await click(rows[0])

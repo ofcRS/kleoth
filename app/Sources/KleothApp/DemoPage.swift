@@ -170,6 +170,7 @@ import SwiftUI
         var characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []
 
         static let space = Key(characters: " ", code: 49), escape = Key(characters: "\u{1b}", code: 53), enter = Key(characters: "\r", code: 36)
+        static let delete = Key(characters: "\u{7f}", code: 51)
         static let home = scroll(NSHomeFunctionKey, 115), end = scroll(NSEndFunctionKey, 119)
         static let pageDown = scroll(NSPageDownFunctionKey, 121), pageUp = scroll(NSPageUpFunctionKey, 116)
         static let down = scroll(NSDownArrowFunctionKey, 125), up = scroll(NSUpArrowFunctionKey, 126)

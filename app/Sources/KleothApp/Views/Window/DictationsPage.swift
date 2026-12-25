@@ -137,7 +137,9 @@ private struct DictationsList: View, @MainActor Equatable {
         }
     }
 
+    /// Only those shown: the filter leaves hidden ones selected, and they would be gone for good.
     private func delete(_ ids: Set<DictationLogEntry.ID>) {
+        let ids = ids.intersection(rows.map(\.id))
         // Its sound is in use.
         guard !ids.isEmpty, ids.isDisjoint(with: controller.busyPendingIds) else { return NSSound.beep() }
         WindowQuestions.shared.dictations = ids
