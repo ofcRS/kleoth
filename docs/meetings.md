@@ -49,6 +49,12 @@ server. It is free and open source (Apache-2.0).
    random; click it to see it full size. Rate it after the tasks, and the next ones follow your
    taste. See [Meeting covers](../README.md#meeting-covers).
 
+## Finding something again
+
+⌘K finds in meetings, dictations and screen recordings: titles, what was said, summaries and tasks, words in any form in
+Russian and English. Return opens the meeting at the word, with the player ready at that second. ⌘F finds on the open page,
+⌘G goes to the next match. **Show All** filters the list. Nothing you type is saved or sent anywhere.
+
 ## Calls that ask to be recorded
 
 Off by default. Turn on **Offer to record calls** in Settings → Meetings, and when another app

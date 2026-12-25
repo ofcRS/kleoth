@@ -62,6 +62,8 @@ your Mac unless you choose cloud transcription.
 - **Summaries in the meeting's language** — TL;DR, overview, action items and per-speaker
   highlights, written after each transcription by your AI provider (on Automatic, the first one
   Kleoth finds — see [Bring your own AI](#bring-your-own-ai)).
+- **Find it again** — ⌘K finds what was said in any meeting, in Russian and English, in any form of
+  the word, and opens the page there.
 - **Files, not a database** — every meeting is a folder of audio, `transcript.md`, `summary.md` and
   JSON in `~/Kleoth`. Grep it, sync it, delete it.
 
@@ -391,7 +393,7 @@ server — there isn't one. What does leave, and when:
   meeting lists, summaries, transcripts — and send it to their own model under their own account.
   The tool itself sends nothing anywhere. See [Use your meetings in AI apps](#use-your-meetings-in-ai-apps-mcp).
 
-**Search** (the list's search field, `kleoth search`, the MCP tools) runs on your Mac. It keeps a cache
+**Search** (⌘K, `kleoth search`, the MCP tools) runs on your Mac. It keeps a cache
 of every meeting's words in `~/Library/Caches/dev.kleoth.app/search-v1/`, readable by you only:
 derived from the meeting folders, rebuilt when a meeting changes, a meeting's part removed when you
 delete it in Kleoth (or at the next search after you delete its folder), a whole meetings folder's

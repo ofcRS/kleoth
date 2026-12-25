@@ -301,7 +301,7 @@ behind `#available`. The frame view exists there too. None of it was run on 14 o
 | None | "Not found", ↑ ↓ off; a hit still opens at its turn, task or line |
 | Transcript still being read | the count of what is there; the rest is added, the current one stays |
 
-That no words get out is checked, not only written down: the `window` script types an invented word and looks for it in the process's
+That no words get out is checked, not only written down: the `find` script types an invented word and looks for it in the process's
 own log (`OSLogStore`) and in its defaults.
 
 ## Texts
@@ -338,7 +338,9 @@ Menu Edit: Find Everything… ⌘K, Find in Meeting… ⌘F, Find Next ⌘G, Fin
 | Undrawn blocks: order | `Page/TranscriptBlocks.swift` |
 | Worker | `app/…/Views/Window/MeetingFinder.swift` (from `Views/HistoryFullTextSearch.swift`) |
 | Panel, field | `app/…/Views/Window/FindPanel.swift`, `FindField.swift` (new) |
-| Bar, marks, heights | `app/…/Views/Meeting/MeetingFindBar.swift`, `MarkedText.swift` (new) |
+| ⌘F: model, bar, menu | `app/…/Views/Meeting/MeetingFind.swift` (new) |
+| Marked texts, heights | `app/…/Views/Meeting/MarkedText.swift` (new) |
+| A held turn | `Page/PageHold.swift` (new) |
 
 ## Known limits
 
@@ -525,7 +527,7 @@ public struct FindPanelState: Sendable, Equatable {
 
 ### Task 8: Lasting checks and pictures
 
-- [ ] **Step 1: `window` script** (real window). ⌘K by its key; typing in Russian with composed text; ↑ ↓ Return Esc; the words stay for the next ⌘K;
+- [ ] **Step 1: `find` script.** ⌘K by its key; typing in Russian with composed text; ↑ ↓ Return Esc; the words stay for the next ⌘K;
       a click beside; the panel over Dictations; ⌘K with a sheet: nothing. A title in the list and one on the page: saved, no letter in it,
       the keys afterwards. A list read again leaves the panel its keys. Return with nothing found starts nothing. A slow worker (the script
       holds it): an older answer changes nothing. A meeting deleted, renamed. Show All: count, rows and snippets equal to those of the old
@@ -592,6 +594,33 @@ git grep -n 'HistoryFullTextSearch' -- app Sources Tests
 - [ ] Merge when CI is green. Release by `docs/RELEASING.md`, install on both Macs.
 - [ ] For the user, five things: ⌘K and type something said last week, Return; ⌘G and Esc there; type in Russian with the usual
       keyboard; Show All, then ✕; ⌘K in full screen.
+
+## Built otherwise than planned above
+
+- The checks are in a script of their own, `find`. Only the panel over the real SwiftUI `Window` is in `window`: the scene's page goes on
+  working after it is closed, beside the script's own window.
+- The real window takes the layer in its frame view. The child window is there and checked, but nothing needs it.
+- `MainWindow` has `open(_:at:words:)`, `open(dictation:)` and `open(recording:)`; `Target` has no new cases.
+- The arithmetic of a held turn is in the core (`PageHold`). `find` checks it again with a narrower window and a state line that arrives.
+- SwiftUI's `scrollTo` doesn't go to matches. It could run before the turn had its place, and the page stayed at the top: about one time in
+  five. And it set its place once more after the page had gone on to a word far down in a long turn. The page now goes to the marker behind
+  the text with the match, once that is laid out.
+- Scrolling before a match is found, or before the page is there, calls the way there off.
+- Until the page is at the turn only its block and the two around it are drawn. Otherwise it took up to 4.6 s in three hours.
+- While a meeting is saved Do is gone. There is no state for "starting", so Do stays then; Return on it can't start a second one.
+- Rows of what is written say where: Summary, Overview, Task. Rows of titles have the day at the right.
+
+Measured in the `find` script on the same Mac, screen on:
+
+| | There after | Longest turn of the main loop until there |
+|---|---|---|
+| An hour, a word in minute 52 or 59 | 0.8 s | 0.31 s |
+| Three hours, the last minute | 1.5 s | 0.32 s |
+| 403 marks in an hour | – | 0.23 to 0.42 s |
+| The next match | – | 0.04 to 0.13 s |
+
+All of an hour is drawn after 5 s, of three hours after 23 s (3.5 s and 19 s from the list). A turn of the main loop can take 2.5 s and 6 s
+meanwhile; from the list it was up to 1.6 s and 5.3 s. The word doesn't move. Search in 1,000 made-up meetings: 41 to 108 ms.
 
 ## The owner's choices
 
