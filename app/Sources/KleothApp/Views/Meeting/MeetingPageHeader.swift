@@ -93,16 +93,18 @@ struct MeetingPageHeader: View {
     private let userNames: Set<String>
     @ObservedObject private var editor: MeetingTitleEditor
     private let scroll: MeetingPageScroll
+    private let marks: PageMarks
 
     @State private var showsInfo = false
     @FocusState private var isFocused: Bool
 
-    init(meeting: RecentMeeting, content: MeetingPageContent, editor: MeetingTitleEditor, scroll: MeetingPageScroll, userNames: Set<String>) {
+    init(meeting: RecentMeeting, content: MeetingPageContent, editor: MeetingTitleEditor, scroll: MeetingPageScroll, marks: PageMarks, userNames: Set<String>) {
         self.meeting = meeting
         self.content = content
         self.userNames = userNames
         self.editor = editor
         self.scroll = scroll
+        self.marks = marks
     }
 
     var body: some View {
@@ -199,7 +201,7 @@ struct MeetingPageHeader: View {
     }
 
     private var titleText: some View {
-        Text(shownTitle)
+        MarkedText(shownTitle, .title, marks)
             .font(KleothFont.pageTitle)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)

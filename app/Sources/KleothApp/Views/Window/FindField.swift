@@ -9,7 +9,7 @@ struct FindField: NSViewRepresentable {
     let prompt: String
     let size: CGFloat
     let text: String
-    /// Another number: the field takes the keys and selects its text.
+    /// Another number: the field takes the keys and selects its text. 0: it leaves them where they are.
     let focus: Int
     let type: @MainActor (String) -> Void
     let press: @MainActor (Key) -> Void
@@ -20,6 +20,7 @@ struct FindField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Field {
         let field = Field(string: text)
+        field.wantsKeys = focus != 0
         field.font = .systemFont(ofSize: size)
         field.placeholderString = prompt
         field.isBordered = false
@@ -40,20 +41,24 @@ struct FindField: NSViewRepresentable {
         if field.stringValue != text, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true { field.stringValue = text }
         if context.coordinator.focus != focus {
             context.coordinator.focus = focus
-            field.takeKeys()
+            if focus != 0 { field.takeKeys() }
         }
     }
 
     final class Field: NSTextField {
+        fileprivate var wantsKeys = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard wantsKeys, window != nil else { return }
+            wantsKeys = false
             takeKeys()
         }
 
         /// Selects its text too.
         func takeKeys() { window?.makeFirstResponder(self) }
 
-        /// ⌘-keys of the menu and of the page don't type.
+        /// The click that brings Kleoth to the front goes into the field too.
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 

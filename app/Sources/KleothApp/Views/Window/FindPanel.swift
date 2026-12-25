@@ -13,7 +13,7 @@ import SwiftUI
     @Published private(set) var text = ""
     @Published private(set) var isOpen = false
     /// The field takes the keys at another number.
-    @Published private(set) var focus = 0
+    @Published private(set) var focus = 1
     /// For the `window` script: the other way to lie over the window.
     static var usesChildWindow = false
 

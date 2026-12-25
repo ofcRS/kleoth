@@ -27,9 +27,10 @@ struct MeetingBarLine: View {
     }
 }
 
-/// Thumbnail and title in the slim bar. In the toolbar: a click up there never gets to the page.
+/// Thumbnail and title in the slim bar, or the bar for finding. In the toolbar: a click up there never gets to the page.
 struct MeetingBarItem: ToolbarContent {
     let scroll: MeetingPageScroll
+    let find: MeetingFind
     let title: String
     let cover: MeetingCover?
     let modifiedAt: Date?
@@ -46,7 +47,10 @@ struct MeetingBarItem: ToolbarContent {
     }
 
     private var button: some View {
-        MeetingBarButton(bar: scroll.bar, title: title, thumbnail: thumbnail, action: scroll.goToRest)
+        ZStack(alignment: .leading) {
+            MeetingBarButton(bar: scroll.bar, find: find, title: title, thumbnail: thumbnail, action: scroll.goToRest)
+            MeetingFindBar(find: find, bar: scroll.bar)
+        }
             // Its item is new too.
             .onAppear { scroll.fitBar() }
     }
@@ -59,11 +63,14 @@ struct MeetingBarItem: ToolbarContent {
 
 private struct MeetingBarButton: View {
     @ObservedObject var bar: MeetingBarModel
+    @ObservedObject var find: MeetingFind
     let title: String
     let thumbnail: NSImage?
     let action: () -> Void
 
     var body: some View {
+        // The bar for finding takes its place.
+        let isShown = bar.isShown && !find.isOn
         Button(action: action) {
             // No `Spacer` in here: AppKit would take the whole item for a space.
             HStack(spacing: KleothMetrics.spacingM) {
@@ -87,11 +94,11 @@ private struct MeetingBarButton: View {
         .frame(maxWidth: bar.maxWidth, alignment: .leading)
         .clipped()
         .padding(.leading, KleothMetrics.spacingS)
-        .opacity(bar.isShown ? 1 : 0)
-        .allowsHitTesting(bar.isShown)
-        .help(bar.isShown ? MeetingText.backToTitle : "")
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
+        .help(isShown ? MeetingText.backToTitle : "")
         .accessibilityLabel(MeetingText.backToTitle)
-        .accessibilityHidden(!bar.isShown)
+        .accessibilityHidden(!isShown)
     }
 }
 

@@ -52,6 +52,14 @@ import SwiftUI
         return transcript.convert(transcript.bounds, to: view.contentView).intersects(seen)
     }
 
+    /// How much of the transcript is above the screen, from 0 to 1. Nil: it is further down.
+    var transcriptAbove: Double? {
+        guard let view, let transcript = markers[.transcript]?.view, transcript.frame.height > 0 else { return nil }
+        let top = transcript.convert(transcript.bounds, to: view.contentView).minY
+        let above = view.contentView.bounds.minY + CoverPlace.bar - top
+        return above > 0 ? min(1, above / transcript.frame.height) : nil
+    }
+
     /// Selected words of the page: a text view that can't be edited.
     var hasSelectedWords: Bool {
         guard let text = view?.window?.firstResponder as? NSTextView else { return false }
@@ -61,6 +69,26 @@ import SwiftUI
     // MARK: - Its place
 
     private var keeper = CoverPageOffset()
+    /// The held text stays where it is while the blocks above it are drawn.
+    private var hold: PageHold?
+    private weak var heldView: NSView?
+    private var heldID: String?
+    /// Two can be there: a turn that is held and the text with the current match.
+    private var texts: [String: Weak] = [:]
+    private var heldText: NSView? { heldID.flatMap { texts[$0]?.view } }
+    /// The held text is wanted on the screen, as soon as it is laid out.
+    private var aim: Aim?
+    /// The one the page glides to now.
+    private var glide: Aim?
+
+    private struct Aim {
+        var id: String
+        /// So much further: to a word in a long text.
+        var down: CGFloat
+        var isAnimated: Bool
+        /// More is drawn above it later.
+        var holds: Bool
+    }
     private var isPlacing = false
     private var beforeCommit: BeforeCommit?
 
@@ -69,7 +97,12 @@ import SwiftUI
     var place: CoverPlace { CoverPlace(width: width, head: head) }
     /// Where the page opens.
     var rest: CGFloat { place.rest }
-    /// Nil before the page is in its window. These are for a demo's checks.
+    /// The held text from the screen's top. This one and the next two are for a demo's checks.
+    var heldAt: CGFloat? {
+        guard let view, let turn = heldText, let document = view.documentView, turn.isDescendant(of: document) else { return nil }
+        return turn.convert(turn.bounds, to: document).minY - view.contentView.bounds.minY
+    }
+    /// Nil before the page is in its window.
     var offset: CGFloat? { view?.contentView.bounds.minY }
     var end: CGFloat { view.map { max(0, shape($0).page - shape($0).visible) } ?? 0 }
 
@@ -108,11 +141,14 @@ import SwiftUI
         let clip = view.contentView
         if let offset = keeper.settle(at: clip.bounds.minY, shape(view), text: textY) {
             isPlacing = true
+            let before = clip.bounds.minY
             clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX, y: offset))
             view.reflectScrolledClipView(clip)
+            hold?.keeperMoved(by: clip.bounds.minY - before)
             isPlacing = false
             // On the way to a turn, which moved too: SwiftUI finds it again.
             if isGliding, destination != nil, let target { go(to: target.id, anchor: target.anchor, isAnimated: true) }
+            if destination != nil, let glide { aim = glide }
         }
         let width = CoverPlace.barWidth(column: width, isSidebarHidden: isSidebarHidden)
         if bar.maxWidth != width {
@@ -182,6 +218,51 @@ import SwiftUI
         go(to: MeetingTranscriptSection.turnID(turn), anchor: UnitPoint(x: 0.5, y: 0.33), isAnimated: isAnimated)
     }
 
+    /// The same without SwiftUI, for a text with the marker `held` behind it, or a line that is so much further down in it. SwiftUI
+    /// looks for a turn that was just drawn where it isn't yet, and sets its place once more when the page goes further by itself.
+    /// Scrolling meanwhile calls it off.
+    func show(held id: String, down: CGFloat, isAnimated: Bool, holds: Bool) {
+        endHold()
+        heldID = id
+        aim = Aim(id: id, down: down, isAnimated: isAnimated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, holds: holds)
+    }
+
+    func endHold() {
+        hold = nil
+        aim = nil
+        glide = nil
+    }
+
+    var isWaitingForTurn: Bool { aim != nil }
+
+    /// Before each frame, when everything was laid out: a block above the text that got another height than the place it had moves the
+    /// page by as much.
+    private func keepHeld() {
+        guard hold != nil || aim != nil, let view, let text = heldText, let document = view.documentView, text.isDescendant(of: document) else { return }
+        let y = text.convert(text.bounds, to: document).minY, clip = view.contentView
+        if let aim {
+            guard isLaidOut else { return }
+            let top = view.contentInsets.top
+            scroll(to: y + aim.down - top - 0.33 * (clip.bounds.height - top), isAnimated: aim.isAnimated)
+            self.aim = nil
+            glide = aim.isAnimated ? aim : nil
+            hold = aim.holds ? PageHold() : nil
+        }
+        if text !== heldView {
+            heldView = text
+            if hold != nil { hold = PageHold() }
+        }
+        guard let further = hold?.settle(turn: y), abs(further) > 0.01, destination == nil,
+              // Below the screen: what moved it isn't above what is read.
+              y - further < clip.bounds.maxY else { return }
+        isPlacing = true
+        clip.setBoundsOrigin(CGPoint(x: clip.bounds.minX, y: min(max(0, clip.bounds.minY + further), end)))
+        view.reflectScrolledClipView(clip)
+        isPlacing = false
+        keeper.shifted(to: clip.bounds.minY)
+        updateBar()
+    }
+
     func showRating() {
         isFollowing = false
         go(to: Self.ratingID, anchor: .center, isAnimated: false)
@@ -190,10 +271,12 @@ import SwiftUI
     /// Back to the title.
     func goToRest() {
         isFollowing = false
+        endHold()
         scroll(to: rest, isAnimated: false)
     }
 
     private func go(to id: String, anchor: UnitPoint, isAnimated: Bool) {
+        endHold()
         serial += 1
         target = Target(id: id, anchor: anchor, isAnimated: isAnimated, serial: serial)
     }
@@ -216,6 +299,8 @@ import SwiftUI
 
     /// Where a page further is on its way to: pressed twice, it goes two pages.
     private var destination: CGFloat?
+    /// How often the reader scrolled. A match that is found after that doesn't pull them away.
+    private(set) var timesByHand = 0
 
     /// A page with the focus doesn't scroll by these keys itself. False for any other key.
     func scroll(by key: KeyEquivalent) -> Bool {
@@ -234,6 +319,8 @@ import SwiftUI
         default: return false
         }
         isFollowing = false
+        timesByHand += 1
+        endHold()
         let isPage = key == .pageDown || key == .pageUp
         scroll(to: wanted, isAnimated: isPage && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         return true
@@ -263,6 +350,9 @@ import SwiftUI
     /// Trackpad, wheel and scroller; never our own scrolling.
     private func startedByHand() {
         isFollowing = false
+        timesByHand += 1
+        aim = nil
+        glide = nil
         stop()
     }
 
@@ -272,7 +362,11 @@ import SwiftUI
 
     // MARK: -
 
-    fileprivate func attach(_ marker: NSView, _ part: MeetingPageMarker.Part) {
+    fileprivate func attach(_ marker: NSView, _ part: MeetingPageMarker.Part, _ id: String?) {
+        if let id {
+            texts = texts.filter { $0.value.view != nil }
+            texts[id] = Weak(view: marker)
+        }
         markers[part] = Weak(view: marker)
         guard part == .page, let view = marker.enclosingScrollView, view !== self.view else { return }
         self.view = view
@@ -292,8 +386,11 @@ import SwiftUI
         on(NSView.boundsDidChangeNotification, of: view.contentView) { $0.moved() }
         // A lower window changes no marker.
         on(NSView.frameDidChangeNotification, of: view.contentView) { $0.settle() }
-        // A jump to where the page already is moves nothing.
-        beforeCommit = BeforeCommit { [weak self] in self?.glidesFrom = nil }
+        beforeCommit = BeforeCommit { [weak self] in
+            // A jump to where the page already is moves nothing.
+            self?.glidesFrom = nil
+            self?.keepHeld()
+        }
         settle()
     }
 }
@@ -317,21 +414,25 @@ final class BeforeCommit {
 /// Tells `MeetingPageScroll` where a part of the page is, and when the page was laid out.
 struct MeetingPageMarker: NSViewRepresentable {
     /// `picture`: the room for the cover. `top`: title, facts and state lines, with the space above them.
-    enum Part { case page, picture, top, title, transcript }
+    enum Part { case page, picture, top, title, transcript, held }
 
     let part: Part
     let scroll: MeetingPageScroll
+    /// Of the held text.
+    var id: String?
 
-    func makeNSView(context: Context) -> NSView { Marker(part, scroll) }
+    func makeNSView(context: Context) -> NSView { Marker(part, scroll, id) }
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class Marker: NSView {
         private let part: Part
         private let scroll: MeetingPageScroll
+        private let id: String?
 
-        init(_ part: Part, _ scroll: MeetingPageScroll) {
+        init(_ part: Part, _ scroll: MeetingPageScroll, _ id: String?) {
             self.part = part
             self.scroll = scroll
+            self.id = id
             super.init(frame: .zero)
         }
 
@@ -339,15 +440,14 @@ struct MeetingPageMarker: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil { scroll.attach(self, part) }
+            if window != nil { scroll.attach(self, part, id) }
         }
 
         override func setFrameSize(_ size: NSSize) {
             let isNew = size != frame.size
             super.setFrameSize(size)
-            if isNew, part != .transcript { scroll.settle() }
+            if isNew, part != .transcript, part != .held { scroll.settle() }
         }
-
 
         override func isAccessibilityElement() -> Bool { false }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

@@ -52,6 +52,10 @@ import SwiftUI
     private var readingDictations: Task<Void, Never>?
     private var titleWatch: AnyCancellable?
 
+    /// A row of the find panel is opened: the meeting's page takes it.
+    struct Finding { var meeting: String, hit: PageFind.Hit, words: String }
+    let finding = CurrentValueSubject<Finding?, Never>(nil)
+
     /// Folders with every word, and the best place in each.
     struct Found: Equatable {
         var words: String, folders: Set<String>, hits: [String: MeetingSearchHit] = [:]
@@ -132,6 +136,7 @@ import SwiftUI
         if !isShown(MeetingList.shown(all, in: section, onlyForYou: isOnlyForYou)) { isOnlyForYou = false }
         if !isShown(rows(of: all)) { search = "" }
         choosesAgain = false
+        finding.value = hit.flatMap { hit in meeting(id).map { Finding(meeting: $0.directory.path, hit: hit, words: words) } }
         selection.open(id)
         wantsKeys = true
     }

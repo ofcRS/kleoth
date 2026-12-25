@@ -12,8 +12,9 @@ import os
 
     /// Meetings are read into the index: the first time, or many new ones.
     @Published private(set) var isReading = false
-    /// The `window` script holds an answer back with it.
+    /// Only for the `find` script: an answer is held back, and the first reading is shown.
     var holdsAnswers = false
+    var showsReading = false { didSet { isReading = showsReading } }
 
     private let queue = DispatchQueue(label: "dev.kleoth.find", qos: .userInitiated)
     private var indexes: [String: MeetingSearchIndex] = [:]
@@ -62,7 +63,7 @@ import os
         }
     }
 
-    private func done() { if isReading { isReading = false } }
+    private func done() { if isReading, !showsReading { isReading = false } }
 
     /// One for each folder, kept: it remembers which folders are no meetings.
     private func index(for root: URL) -> MeetingSearchIndex {

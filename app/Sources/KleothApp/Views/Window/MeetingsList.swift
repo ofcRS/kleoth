@@ -73,6 +73,8 @@ struct MeetingsList: View, @MainActor Equatable {
                 if ids.count == 1, let meeting = meetings(ids).first { MainWindow.shared.rename(meeting) }
             }
             .onDeleteCommand { controller.deleteMeetings(meetings(selected)) }
+            // The bar on the page. What is selected and found stays.
+            .onExitCommand { MeetingPageModel.shown?.closeFind() }
             // Built anew, it stands at its top.
             .onAppear { DispatchQueue.main.async { show(scroll) } }
             .onReceive(MainWindow.shared.keysWanted) { show(scroll) }

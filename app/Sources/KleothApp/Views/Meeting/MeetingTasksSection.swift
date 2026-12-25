@@ -57,16 +57,18 @@ struct MeetingTasksSection: View {
     @ObservedObject var ticks: MeetingTicksModel
     let userNames: Set<String>
     let isNarrow: Bool
+    let marks: PageMarks
     @EnvironmentObject private var after: AfterMeetingController
     @State private var isAdding = false
     @State private var note: MeetingTasksNote.Kind?
 
-    init(meeting: RecentMeeting, summary: MeetingSummary, ticks: MeetingTicksModel, userNames: Set<String>, isNarrow: Bool) {
+    init(meeting: RecentMeeting, summary: MeetingSummary, ticks: MeetingTicksModel, userNames: Set<String>, isNarrow: Bool, marks: PageMarks) {
         self.meeting = meeting
         self.summary = summary
         self.ticks = ticks
         self.userNames = userNames
         self.isNarrow = isNarrow
+        self.marks = marks
     }
 
     var body: some View {
@@ -82,9 +84,9 @@ struct MeetingTasksSection: View {
                     .help(SettingsText.reminders(everyone: after.settings.remindersEveryone))
             } content: {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                    ForEach(Array(tasks.enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(tasks.enumerated()), id: \.offset) { index, item in
                         MeetingTaskRow(
-                            item: item, isDone: ticks.ticks.isDone(item), owner: MeetingPageFacts.owner(item.owner, userNames: userNames),
+                            index: index, marks: marks, item: item, isDone: ticks.ticks.isDone(item), owner: MeetingPageFacts.owner(item.owner, userNames: userNames),
                             isNarrow: isNarrow, canAdd: canAdd, set: { ticks.set($0, for: item) }, add: { add([item]) })
                     }
                     if ticks.ticks == .unreadable { MeetingTasksNote(.ticksUnreadable) }
@@ -162,6 +164,8 @@ struct MeetingTasksNote: View {
 }
 
 private struct MeetingTaskRow: View {
+    let index: Int
+    @ObservedObject var marks: PageMarks
     let item: ActionItem
     /// Nil: the ticks can't be read.
     let isDone: Bool?
@@ -176,7 +180,7 @@ private struct MeetingTaskRow: View {
         HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
             Toggle(isOn: Binding(get: { isDone == true }, set: { set($0) })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(task)
+                    MarkedText(task, .task(index), marks)
                         .strikethrough(isDone == true)
                         .foregroundStyle(isDone == true ? .secondary : .primary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -221,9 +225,9 @@ private struct MeetingTaskRow: View {
     }
 
     private var facts: some View {
-        (Text(ownerName).fontWeight(owner == .you && isDone != true ? .semibold : .regular)
+        (Text(marks.text(ownerName, at: .owner(index))).fontWeight(owner == .you && isDone != true ? .semibold : .regular)
             .foregroundStyle(owner == .you && isDone != true ? .primary : .secondary)
-            + Text(due.map { " · \($0)" } ?? "").foregroundStyle(.secondary))
+            + Text(due.map { AttributedString(" · ") + marks.text($0, at: .due(index)) } ?? "").foregroundStyle(.secondary))
             .font(KleothFont.small)
             .fixedSize(horizontal: false, vertical: true)
     }
