@@ -502,6 +502,18 @@ extension DemoDirector {
         recording.loadRecentMeetings()
         await hold(0.6)
         check(main.selection.ids == [harbour.id] && MeetingPageModel.demoShown?.content.metadata?.title == harbour.title, "and back: the same meeting is open")
+        // The disk goes while a title is typed.
+        guard await type("On a missing disk", in: call) else { return }
+        do {
+            try files.moveItem(at: folder, to: elsewhere)
+            main.title.leave()
+            recording.writeWaitingTitles()
+            check(recording.waitingTitles.values.map(\.title) == ["On a missing disk"], "a title typed while the folder goes is kept")
+            try files.moveItem(at: elsewhere, to: folder)
+            recording.writeWaitingTitles()
+            check(saved(call) == "On a missing disk" && recording.waitingTitles.isEmpty, "and written when the folder is back")
+            try MeetingStore(baseDir: folder).renameMeeting(in: call.directory, to: "Call with Ines")
+        } catch { failures.append("the folder was not moved: \(error)") }
         window.close()
     }
 

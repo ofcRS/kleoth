@@ -127,4 +127,18 @@ import Foundation
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("summary.md").path))
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path))
     }
+
+    @Test func aMeetingOnAMissingDiskIsNotGone() throws {
+        let disk = FileManager.default.temporaryDirectory.appendingPathComponent("disk-\(UUID().uuidString)")
+        let folder = disk.appendingPathComponent("meetings"), dir = folder.appendingPathComponent("meeting-1")
+        defer { try? FileManager.default.removeItem(at: disk) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        #expect(!MeetingStore.isGone(dir))
+        try FileManager.default.removeItem(at: dir)
+        #expect(MeetingStore.isGone(dir))
+        try FileManager.default.removeItem(at: folder)
+        #expect(!MeetingStore.isGone(dir))
+        #expect(throws: (any Error).self) { try MeetingStore(baseDir: folder).renameMeeting(in: dir, to: "By hand") }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
 }

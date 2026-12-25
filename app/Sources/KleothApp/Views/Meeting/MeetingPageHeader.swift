@@ -51,7 +51,7 @@ import SwiftUI
     func leave() {
         guard let draft, let meeting, let controller else { return }
         // In the Trash: nothing to rename, and the status line says where it went.
-        if FileManager.default.fileExists(atPath: meeting.directory.path) {
+        if !MeetingStore.isGone(meeting.directory) {
             write()
             if let refusal { controller.keepTitle(draft, for: meeting, reason: refusal) }
         }

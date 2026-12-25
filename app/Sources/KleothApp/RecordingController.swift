@@ -2077,15 +2077,17 @@ public final class RecordingController: ObservableObject {
     /// All of them at the quit; before it only those no job is running on.
     func writeWaitingTitles(isQuitting: Bool = false) {
         for path in Array(waitingTitles.keys) where isQuitting || !processingPaths.contains(path) {
-            writeWaitingTitle(in: URL(fileURLWithPath: path))
+            writeWaitingTitle(at: path)
         }
     }
 
-    private func writeWaitingTitle(in dir: URL) {
-        let key = dir.standardizedFileURL.path
+    private func writeWaitingTitle(at key: String) {
+        let dir = URL(fileURLWithPath: key)
         guard let waiting = waitingTitles[key] else { return }
         // In the Trash: nothing to rename.
-        guard !waiting.title.isEmpty, FileManager.default.fileExists(atPath: dir.path) else { return waitingTitles[key] = nil }
+        guard !waiting.title.isEmpty, !MeetingStore.isGone(dir) else { return waitingTitles[key] = nil }
+        // On a disk that isn't there now: it waits.
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
         do {
             try MeetingStore(baseDir: dir.deletingLastPathComponent()).renameMeeting(in: dir, to: waiting.title)
             waitingTitles[key] = nil
@@ -2373,7 +2375,7 @@ public final class RecordingController: ObservableObject {
         processingPaths.remove(dir.standardizedFileURL.path)
         meetingWork.removeValue(forKey: dir.standardizedFileURL.path)
         isProcessing = !processingPaths.isEmpty
-        writeWaitingTitle(in: dir)
+        writeWaitingTitle(at: dir.standardizedFileURL.path)
         // A pipeline run writes new artifacts into the folder — its cached size
         // is stale now; the next list reload re-enumerates it in the background.
         invalidateFolderSize(dir)
