@@ -37,7 +37,7 @@ public enum MeetingNaming {
     /// A placeholder title, or one that names nothing: no letter or digit
     /// ("...", "—"), or one character repeated ("x", "xxx"). "1:1" is not one
     /// character repeated, so it stays.
-    private static func isReplaceableTitle(_ title: String) -> Bool {
+    static func isReplaceableTitle(_ title: String) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return MeetingMetadata.isPlaceholderTitle(trimmed)
             || SummaryContent.letterCount(trimmed) == 0
