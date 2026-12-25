@@ -104,6 +104,11 @@ enum KleothPalette {
     /// Words that say something is pending or missing (see `failureText`).
     static let pendingText = dynamic(light: .pendingLight, dark: .pendingDark)
 
+    /// Behind found words, which are black on it in light and dark.
+    static let mark = Color(red: 1, green: 0.88, blue: 0.35)
+    /// Of the match that ↑ ↓ are at: orange, and underlined.
+    static let currentMark = Color(red: 1, green: 0.65, blue: 0.2)
+
     private static func dynamic(light: StatusShade, dark: StatusShade) -> Color {
         func color(_ shade: StatusShade) -> NSColor {
             NSColor(srgbRed: shade.red, green: shade.green, blue: shade.blue, alpha: 1)

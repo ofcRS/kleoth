@@ -1,7 +1,7 @@
 import KleothCore
 import SwiftUI
 
-/// The View menu. It is there while a window makes Kleoth an app with a menu bar.
+/// The View menu, and Find in the Edit menu. They are there while a window makes Kleoth an app with a menu bar.
 struct WindowCommands: Commands {
     var body: some Commands {
         CommandGroup(before: .sidebar) {
@@ -11,5 +11,8 @@ struct WindowCommands: Commands {
             Divider()
         }
         SidebarCommands()
+        CommandGroup(after: .textEditing) {
+            Button("Find Everything…") { FindPanel.shared.toggle() }.keyboardShortcut("k")
+        }
     }
 }

@@ -1938,7 +1938,7 @@ public final class RecordingController: ObservableObject {
                 meetingErrors.removeValue(forKey: key)
                 for set in Self.noteSets { self[keyPath: set].remove(key) }
                 CoverController.shared?.forget(dir)
-                HistoryFullTextSearch.forget(dir) // its words in the search cache go with it
+                MeetingFinder.shared.forget(dir) // its words in the search cache go with it
                 trashedTitles.append(meeting.title)
             } catch {
                 failure = error.localizedDescription

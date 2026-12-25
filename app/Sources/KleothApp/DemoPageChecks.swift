@@ -34,7 +34,7 @@ extension DemoDirector {
             choose(day)
             await hold(0.6)
             await wholeTranscript(meetings[day]!.title)
-            guard let page = MeetingPageModel.demoShown, page.content.metadata?.title == meeting(day).title, window.scroll != nil else {
+            guard let page = MeetingPageModel.shown, page.content.metadata?.title == meeting(day).title, window.scroll != nil else {
                 failures.append("the page of \(meetings[day]!.title) did not open")
                 return nil
             }
@@ -152,7 +152,7 @@ extension DemoDirector {
             return keys
         }
         func shown() -> Set<String>? {
-            guard case .done(let keys)? = MeetingPageModel.demoShown?.ticks.ticks else { return nil }
+            guard case .done(let keys)? = MeetingPageModel.shown?.ticks.ticks else { return nil }
             return keys
         }
         guard let tasksPage = await open(harbour), let summary = tasksPage.content.summary.value, let old = ticked(harbour) else { return failures.append("no tasks") }
@@ -179,7 +179,7 @@ extension DemoDirector {
         var early: MeetingPageModel?
         for _ in 0..<600 where early == nil {
             await hold(0.01)
-            if let page = MeetingPageModel.demoShown, page.content.metadata?.title == meetings[hour]!.title, page.canPlay,
+            if let page = MeetingPageModel.shown, page.content.metadata?.title == meetings[hour]!.title, page.canPlay,
                page.transcript?.value != nil { early = page }
         }
         guard let early, let turns = early.transcript?.value?.utterances else { return failures.append("no hour to click in") }
@@ -224,7 +224,7 @@ extension DemoDirector {
             }
             await soon("\(gap) s: the sound left behind stops", within: 0.5) { !left.player.isPlaying && !left.player.isLoaded }
             await hold(1.5)
-            let last = MeetingPageModel.demoShown, words = window.lines().map(\.text).joined(separator: " ")
+            let last = MeetingPageModel.shown, words = window.lines().map(\.text).joined(separator: " ")
             check(last?.transcript?.value?.utterances.count == 7 && last?.content.metadata?.title == meeting(harbour).title, "\(gap) s: the last meeting is there")
             check(words.contains("Harbour call four") && !words.contains("Point") && !words.contains("Lighthouse relaunch"), "\(gap) s: and no other one on screen")
             check(offset() == 0, "\(gap) s: at its top")

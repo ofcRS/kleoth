@@ -51,6 +51,9 @@ final class DemoDirector {
         /// dictations, titles typed in the list, several at once. Checks and
         /// pictures, out of sight (`DemoWindowChecks.swift`).
         case window
+        /// Find used: the panel over the app's own window, its keys, what it finds, Show All, then its pictures. Out of
+        /// sight (`DemoFindChecks.swift`).
+        case find
         /// The packaged-app smoke test (`app/smoke-test.sh`): the window's three
         /// lists with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
@@ -72,10 +75,10 @@ final class DemoDirector {
     private static var appDelegate: DemoAppDelegate?
 
     /// `KleothMain` in demo mode: a plain AppKit app — no scenes, no
-    /// `AppDelegate` — whose only job is `start()`. The `window` script alone
-    /// has the app's window as a scene, and still nothing else of the app.
+    /// `AppDelegate` — whose only job is `start()`. Only the `window` and `find` scripts
+    /// have the app's window as a scene, and still nothing else of the app.
     static func launch() {
-        if DemoMode.script == Script.window.rawValue {
+        if [Script.window.rawValue, Script.find.rawValue].contains(DemoMode.script) {
             prepare()
             DemoWindowApp.prepare()
             return DemoWindowApp.main()
@@ -118,7 +121,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings, window or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings, window, find or smoke")
         }
         // The controllers the window reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -200,7 +203,7 @@ final class DemoDirector {
         // Wide enough for the viewer's side-by-side layout (video left,
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1320, height: 680)
-        case .cover, .rating, .pages, .page, .settings, .window: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .cover, .rating, .pages, .page, .settings, .window, .find: return CGSize(width: 700, height: 760)   // the meeting page alone
         }
     }
 
@@ -212,11 +215,11 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover, .window].contains(script) ? 600 : 150))
+            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover, .window, .find].contains(script) ? 600 : 150))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.cover, .rating, .pages, .page, .settings, .window].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings, .window, .find].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
@@ -224,6 +227,7 @@ final class DemoDirector {
                 case .cover: await coverScript(recording, dictation, screen)
                 case .settings: await settingsScript(recording, dictation, screen)
                 case .window: await windowScript(recording, dictation, screen)
+                case .find: await findScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
                 return end(hold: 0)
@@ -243,7 +247,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover, .rating, .pages, .page, .settings, .window: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings, .window, .find: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -498,8 +502,8 @@ final class DemoDirector {
 
     /// Waits until the meeting's page last opened has read and drawn all.
     func wholeTranscript(_ caption: String) async {
-        for _ in 0..<800 where MeetingPageModel.demoShown?.isWhole != true { await hold(0.05) }
-        if MeetingPageModel.demoShown?.isWhole != true { failures.append("\(caption): the transcript is not drawn to its end") }
+        for _ in 0..<800 where MeetingPageModel.shown?.isWhole != true { await hold(0.05) }
+        if MeetingPageModel.shown?.isWhole != true { failures.append("\(caption): the transcript is not drawn to its end") }
     }
 
     /// The window as the window server has it.
@@ -864,7 +868,7 @@ final class DemoDirector {
             if titles.allSatisfy({ sectionOffsets[$0] != nil }) || offset >= maxOffset { break }
             offset = min(maxOffset, offset + visible * 0.6)
         }
-        setOffsetFromTop(MeetingPageModel.demoShown?.scroll.rest ?? 0, clip: clip, document: document, in: scrollView)
+        setOffsetFromTop(MeetingPageModel.shown?.scroll.rest ?? 0, clip: clip, document: document, in: scrollView)
         try? await Task.sleep(for: .milliseconds(300))
         for title in titles where sectionOffsets[title] == nil { failures.append("did not find the \(title) header") }
     }

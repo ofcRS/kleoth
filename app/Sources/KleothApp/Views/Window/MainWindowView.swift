@@ -135,7 +135,8 @@ private struct MeetingsPage: View {
 
     @ViewBuilder private func above(_ rows: [ListedMeeting]) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            WindowSearchField(prompt: "Search meetings", text: $main.search)
+            WindowSearchButton()
+            if !main.search.isEmpty { FoundLine(words: main.search) }
             WindowNotices()
             if main.section == .notTranscribed {
                 let waiting = MeetingList.toTranscribe(rows)

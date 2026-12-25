@@ -94,7 +94,7 @@ extension DemoDirector {
         // MARK: Tasks, cover, automations
 
         await draw(6, "a tick just made") {
-            let page = MeetingPageModel.demoShown
+            let page = MeetingPageModel.shown
             if let item = page?.content.summary.value?.actionItems[1] { page?.ticks.set(true, for: item) }
         }
         let results: [MeetingTasksNote.Kind] = [
@@ -145,11 +145,11 @@ extension DemoDirector {
             let page = DemoPage(view(6), size: CGSize(width: width, height: 620), appearance: appearance)
             await hold(0.8)
             await wholeTranscript("the player")
-            MeetingPageModel.demoShown?.play(from: 42)
+            MeetingPageModel.shown?.play(from: 42)
             await hold(0.8)
-            if MeetingPageModel.demoShown?.player.playing.index != 3 { failures.append("\(look): the fourth turn is not the one that plays") }
+            if MeetingPageModel.shown?.player.playing.index != 3 { failures.append("\(look): the fourth turn is not the one that plays") }
             add(page, "\(look) · window, playing, \(Int(width))")
-            MeetingPageModel.demoShown?.player.toggle()
+            MeetingPageModel.shown?.player.toggle()
             if width == 660 {
                 await hold(0.3)
                 add(page, "\(look) · window, paused")

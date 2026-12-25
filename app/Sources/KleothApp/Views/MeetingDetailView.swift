@@ -13,8 +13,8 @@ import SwiftUI
     /// There is sound that can be played.
     @Published private(set) var canPlay = false
 
-    /// The page opened last, for a demo's pictures and checks.
-    static weak var demoShown: MeetingPageModel?
+    /// The page opened last.
+    static weak var shown: MeetingPageModel?
     /// macOS doesn't let a view's Reduce Motion be set.
     static var demoReducesMotion = false
     /// Covers a demo's click would have opened in Quick Look.
@@ -60,7 +60,7 @@ import SwiftUI
 
     /// `sound`: nil while it is saved, or without any.
     func open(sound: URL?) {
-        if DemoMode.isOn { Self.demoShown = self }
+        Self.shown = self
         player.load(sound)
         readTranscript()
     }

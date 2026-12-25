@@ -1,75 +1,71 @@
-import SwiftUI
+import Foundation
 import KleothCore
 import os
 
-/// The window's full-text search (meetings-MCP design §7): the same search as
-/// `kleoth search` and the MCP server, run off the main actor, one index per
-/// meetings folder. Its cache lives in `~/Library/Caches` (a demo launch keeps
-/// its own in the temporary folder).
-enum HistoryFullTextSearch {
-    /// One query's matches: folder name → the best snippet, for meetings that
-    /// have every word of the query.
-    struct Results: Equatable, Sendable {
-        var query: String
-        var hits: [String: MeetingSearchHit]
-    }
+/// The window's search in the words of all meetings: the same index as `kleoth search` and the MCP server, on one thread of its
+/// own. While the folders are read for the first time a search waits for minutes: in the app's shared threads every typed
+/// letter would hold one. Its cache lives in `~/Library/Caches` (a demo launch keeps its own in the temporary folder).
+///
+/// What is looked for is never logged.
+@MainActor final class MeetingFinder: ObservableObject {
+    static let shared = MeetingFinder()
 
-    /// The matches, or nil when the calling task was cancelled first (the
-    /// user typed on): the search stops between meetings and passes rather
-    /// than finishing for nobody.
-    static func search(_ query: String, root: URL) async -> Results? {
-        let index = indexes.index(for: root)
-        let stop = StopFlag()
-        let work = Task.detached(priority: .userInitiated) { () -> Results? in
-            let options = MeetingSearchOptions(limit: 1_000, hitsPerMeeting: 1, snippetLength: 140)
-            let response = index.search(query, options: options, shouldStop: { stop.isSet })
-            guard !response.cancelled else { return nil }
-            var hits: [String: MeetingSearchHit] = [:]
-            for result in response.results where result.matchedTerms.count == response.terms.count {
-                if let hit = result.hits.first { hits[result.id] = hit }
+    /// Meetings are read into the index: the first time, or many new ones.
+    @Published private(set) var isReading = false
+    /// The `window` script holds an answer back with it.
+    var holdsAnswers = false
+
+    private let queue = DispatchQueue(label: "dev.kleoth.find", qos: .userInitiated)
+    private var indexes: [String: MeetingSearchIndex] = [:]
+
+    private init() {}
+
+    /// Nil when the calling task was cancelled: other words were typed.
+    func search(_ words: String, groups: [MeetingSearchOptions], in root: URL) async -> MeetingSearchGroups? {
+        let index = index(for: root), stop = StopFlag(), progress = reports()
+        let found = await withTaskCancellationHandler {
+            await withCheckedContinuation { (answer: CheckedContinuation<MeetingSearchGroups?, Never>) in
+                queue.async {
+                    // Typed over while it waited.
+                    guard !stop.isSet else { return answer.resume(returning: nil) }
+                    answer.resume(returning: index.search(words, groups: groups, progress: progress, shouldStop: { stop.isSet }))
+                }
             }
-            return Results(query: query, hits: hits)
-        }
-        return await withTaskCancellationHandler {
-            await work.value
         } onCancel: {
             stop.set()
         }
+        done()
+        while holdsAnswers { try? await Task.sleep(for: .milliseconds(20)) }
+        return Task.isCancelled ? nil : found
     }
 
-    /// Brings the cache up to date in the background (the window opening), so
-    /// the first search does not wait for it.
-    static func warm(root: URL) {
-        let index = indexes.index(for: root)
-        Task.detached(priority: .utility) { index.refresh() }
+    /// Brings the cache up to date when the window opens, so the first search doesn't wait for it.
+    func warm(_ root: URL) {
+        let index = index(for: root), progress = reports()
+        queue.async { [weak self] in
+            index.refresh(progress: progress)
+            Task { @MainActor in self?.done() }
+        }
     }
 
-    /// Deletes a meeting's words from the search cache now (it went to the Trash).
-    static func forget(_ dir: URL) {
-        let index = indexes.index(for: dir.deletingLastPathComponent())
-        let folder = dir.lastPathComponent
-        Task.detached(priority: .utility) { index.forget(folder: folder) }
+    /// Takes a meeting's words out of the cache now: it went to the Trash.
+    func forget(_ dir: URL) {
+        let index = index(for: dir.deletingLastPathComponent()), folder = dir.lastPathComponent
+        queue.async { index.forget(folder: folder) }
     }
 
-    private static let indexes = IndexShelf()
-}
+    private func reports() -> @Sendable (Int, Int) -> Void {
+        { [weak self] done, total in
+            // One or two changed meetings are read before anybody sees it.
+            guard total > 5, done < total else { return }
+            Task { @MainActor in if let self, !self.isReading { self.isReading = true } }
+        }
+    }
 
-/// Set once from any thread, read from the search's workers.
-private final class StopFlag: Sendable {
-    private let state = OSAllocatedUnfairLock(initialState: false)
-    var isSet: Bool { state.withLock { $0 } }
-    func set() { state.withLock { $0 = true } }
-}
+    private func done() { if isReading { isReading = false } }
 
-/// One `MeetingSearchIndex` per folder, kept for the app's life (it remembers
-/// which folders are not meetings, and serializes its refreshes).
-private final class IndexShelf: @unchecked Sendable {
-    private let lock = NSLock()
-    private var indexes: [String: MeetingSearchIndex] = [:]
-
-    func index(for root: URL) -> MeetingSearchIndex {
-        lock.lock()
-        defer { lock.unlock() }
+    /// One for each folder, kept: it remembers which folders are no meetings.
+    private func index(for root: URL) -> MeetingSearchIndex {
         if let index = indexes[root.path] { return index }
         let cache: URL? = DemoMode.isOn
             ? FileManager.default.temporaryDirectory.appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "kleoth-demo").search", isDirectory: true)
@@ -80,51 +76,9 @@ private final class IndexShelf: @unchecked Sendable {
     }
 }
 
-/// A search hit under a meeting's row: where it matched, then the words around
-/// it with the matched ones in bold.
-struct HistorySearchSnippet: View {
-    let hit: MeetingSearchHit
-
-    var body: some View {
-        Text(attributed)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(2)
-            .truncationMode(.tail)
-            .accessibilityLabel("\(place): \(hit.snippet)")
-    }
-
-    /// "12:34 · Alice", "Summary", "Task · Bob", …
-    nonisolated var place: String {
-        switch hit.kind {
-        case .transcript:
-            return [hit.start.map(ClockTime.text), speaker].compactMap { $0 }.joined(separator: " · ")
-        case .title: return "Title"
-        case .people: return "People"
-        case .tldr: return "TL;DR"
-        case .overview: return "Summary"
-        case .actionItem: return ["Task", speaker].compactMap { $0 }.joined(separator: " · ")
-        case .highlight: return ["Highlight", speaker].compactMap { $0 }.joined(separator: " · ")
-        }
-    }
-
-    private nonisolated var speaker: String? { hit.speaker.map { SpeakerDisplay.name(id: $0, name: nil) } }
-
-    private var attributed: AttributedString {
-        var result = AttributedString(place.isEmpty ? "" : place + "  ")
-        result.font = .caption.weight(.medium)
-        let characters = Array(hit.snippet)
-        var position = 0
-        for range in hit.matches.sorted(by: { $0.lowerBound < $1.lowerBound })
-        where range.lowerBound >= position && range.upperBound <= characters.count {
-            result += AttributedString(String(characters[position..<range.lowerBound]))
-            var match = AttributedString(String(characters[range]))
-            match.font = .caption.bold()
-            match.foregroundColor = .primary
-            result += match
-            position = range.upperBound
-        }
-        result += AttributedString(String(characters[position...]))
-        return result
-    }
+/// Set once from any thread.
+private final class StopFlag: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: false)
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
 }

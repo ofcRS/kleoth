@@ -18,9 +18,10 @@ import SwiftUI
 
     // Meetings
     @Published private(set) var selection = MeetingSelection()
-    @Published var search = "" { didSet { typed(search, oldValue) } }
-    /// The words of `search` in summaries and transcripts; nil until the first answer.
-    @Published private(set) var fullText: HistoryFullTextSearch.Results?
+    /// The list holds only what has these words: "Found: launch". Set by Show All in the find panel, and kept from list to list.
+    @Published private(set) var search = ""
+    /// The answer of the index for `search`; nil until then.
+    @Published private(set) var found: Found?
     @Published private(set) var isSearching = false
     @Published private(set) var isOnlyForYou = false
     /// By folder path.
@@ -51,6 +52,11 @@ import SwiftUI
     private var readingDictations: Task<Void, Never>?
     private var titleWatch: AnyCancellable?
 
+    /// Folders with every word, and the best place in each.
+    struct Found: Equatable {
+        var words: String, folders: Set<String>, hits: [String: MeetingSearchHit] = [:]
+    }
+
     private var controller: RecordingController? { RecordingController.shared }
 
     private init() {
@@ -65,6 +71,7 @@ import SwiftUI
     // MARK: - Links
 
     func show(_ target: Target) {
+        FindPanel.shared.close(givesKeysBack: false)
         title.leave()
         switch target {
         case .meetings: enter(.meetings)
@@ -83,8 +90,11 @@ import SwiftUI
             selection.open(id)
         }
         wantsKeys = !isListEmpty
-        requests &+= 1
+        bringForward()
     }
+
+    /// Opens the window, or brings it to the front.
+    func bringForward() { requests &+= 1 }
 
     func enter(_ new: WindowSection) {
         guard new != section else { return }
@@ -92,11 +102,8 @@ import SwiftUI
         let old = section
         section = new
         guard new.listsMeetings else { return }
-        // Search and filter belong to the list they were set over.
-        if old.listsMeetings || new != .meetings {
-            search = ""
-            isOnlyForYou = false
-        }
+        // The filter belongs to the list it was set over. What was found stays.
+        if old.listsMeetings || new != .meetings { isOnlyForYou = false }
         choose()
     }
 
@@ -112,6 +119,70 @@ import SwiftUI
         choosesAgain = !hasAllFacts
     }
 
+    // MARK: - From the find panel
+
+    func meeting(_ id: RecentMeeting.ID) -> RecentMeeting? { controller?.recentMeetings.first { $0.id == id } }
+
+    /// Its row and its page, `hit` in sight. Section, "Found" and filter change only when they hide the row.
+    func open(_ id: RecentMeeting.ID, at hit: PageFind.Hit? = nil, words: String = "") {
+        title.leave()
+        let all = all
+        func isShown(_ rows: [ListedMeeting]) -> Bool { rows.contains { $0.id == id } }
+        if !section.listsMeetings || !isShown(MeetingList.shown(all, in: section, onlyForYou: false)) { enter(.meetings) }
+        if !isShown(MeetingList.shown(all, in: section, onlyForYou: isOnlyForYou)) { isOnlyForYou = false }
+        if !isShown(rows(of: all)) { search = "" }
+        choosesAgain = false
+        selection.open(id)
+        wantsKeys = true
+    }
+
+    func open(dictation id: DictationLogEntry.ID) {
+        enter(.dictations)
+        if let dictations, !DictationListing.matching(dictations, dictationFilter).contains(where: { $0.id == id }) { dictationFilter = "" }
+        selectedDictations = [id]
+        openDictation = id
+        wantsKeys = true
+    }
+
+    func open(recording id: ScreenRecordingItem.ID) {
+        enter(.screenRecordings)
+        if let recordings = ScreenRecordingController.shared?.recordings,
+           !ScreenRecordingListing.matching(recordings, recordingSearch).contains(where: { $0.id == id }) { recordingSearch = "" }
+        selectedRecording = id
+        wantsKeys = true
+    }
+
+    /// Show All: `folders` have every word, so the list is there at once.
+    func showFound(_ words: String, _ folders: Set<String>) {
+        enter(.meetings)
+        isOnlyForYou = false
+        found = Found(words: words, folders: folders)
+        search = words
+        choose()
+        wantsKeys = !isListEmpty
+    }
+
+    func clearFound() {
+        search = ""
+        choose()
+        wantsKeys = !isListEmpty
+    }
+
+    func showDictations(with words: String) {
+        enter(.dictations)
+        dictationFilter = words
+        wantsKeys = true
+    }
+
+    func showRecordings(with words: String) {
+        enter(.screenRecordings)
+        recordingSearch = words
+        wantsKeys = true
+    }
+
+    /// There is a list to give the keys to.
+    var hasList: Bool { !isListEmpty }
+
     // MARK: - The window
 
     func opened() {
@@ -120,17 +191,19 @@ import SwiftUI
         wantsKeys = !isListEmpty
         listChanged()
         readDictations()
-        if let controller { HistoryFullTextSearch.warm(root: controller.settings.outputDir) }
+        if let controller { MeetingFinder.shared.warm(controller.settings.outputDir) }
+        FindPanel.shared.windowOpened()
     }
 
     func closed() {
         isOpen = false
+        FindPanel.shared.windowClosed()
         title.leave()
         reading?.cancel()
         section = .meetings
         selection = MeetingSelection()
         search = ""
-        fullText = nil
+        found = nil
         isSearching = false
         isOnlyForYou = false
         choosesAgain = false
@@ -167,14 +240,12 @@ import SwiftUI
     }
 
     func rows(of all: [ListedMeeting]) -> [ListedMeeting] {
-        MeetingList.matching(MeetingList.shown(all, in: section, onlyForYou: isOnlyForYou), search, found: Set(hits.keys))
+        MeetingList.matching(MeetingList.shown(all, in: section, onlyForYou: isOnlyForYou), search, found: answer?.folders ?? [])
     }
 
-    /// The answer for what the field holds now.
-    var hits: [String: MeetingSearchHit] {
-        guard let fullText, !search.isEmpty, fullText.query == search else { return [:] }
-        return fullText.hits
-    }
+    /// For the words that are shown now.
+    private var answer: Found? { found.flatMap { !search.isEmpty && $0.words == search ? $0 : nil } }
+    var hits: [String: MeetingSearchHit] { answer?.hits ?? [:] }
 
     func pick(_ ids: Set<RecentMeeting.ID>) {
         choosesAgain = false
@@ -233,20 +304,21 @@ import SwiftUI
         }
     }
 
-    /// Title and date are found at once, the rest a moment after the typing stops.
+    /// The rows are there at once: the panel has asked before. This gives each its words.
     func searchFullText() async {
-        let query = search
-        guard query.contains(where: { !$0.isWhitespace }) else {
-            fullText = nil
+        let words = search
+        guard !words.isEmpty else {
+            found = nil
             isSearching = false
             return
         }
-        try? await Task.sleep(for: .seconds(0.25))
-        guard !Task.isCancelled, let controller else { return }
+        guard let controller else { return }
         isSearching = true
-        let results = await HistoryFullTextSearch.search(query, root: controller.settings.outputDir)
-        guard let results, !Task.isCancelled, query == search else { return }
-        fullText = results
+        let asked = MeetingSearchOptions(limit: 1_000, hitsPerMeeting: 1, snippetLength: 140, needsEveryTerm: true)
+        let answer = await MeetingFinder.shared.search(words, groups: [asked], in: controller.settings.outputDir)
+        guard let answer, !Task.isCancelled, words == search else { return }
+        let hits = answer.groups[0].results.compactMap { result in result.hits.first.map { (result.id, $0) } }
+        found = Found(words: words, folders: answer.withEveryTerm, hits: Dictionary(hits) { first, _ in first })
         isSearching = false
     }
 

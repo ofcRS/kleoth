@@ -40,7 +40,7 @@ extension DemoDirector {
             choose(day)
             await hold(0.3)
             await wholeTranscript(meetings[day]!.title)
-            guard let page = MeetingPageModel.demoShown, page.content.metadata?.title == meetings[day]!.title else {
+            guard let page = MeetingPageModel.shown, page.content.metadata?.title == meetings[day]!.title else {
                 failures.append("the page of \(meetings[day]!.title) did not open")
                 return nil
             }
@@ -116,7 +116,7 @@ extension DemoDirector {
         // MARK: Keys
 
         window.window.makeFirstResponder(nil)
-        MeetingPageModel.demoShown?.takeKeys()
+        MeetingPageModel.shown?.takeKeys()
         window.scroll(to: 9_000)
         await window.press(.home)
         check(page.offset == page.rest, "Home goes to rest")
@@ -137,9 +137,9 @@ extension DemoDirector {
         var returned = 0, steps = 0
         for _ in 0..<20 {
             states.start()
-            MeetingPageModel.demoShown?.play(from: 1_800)
+            MeetingPageModel.shown?.play(from: 1_800)
             await hold(0.5)
-            MeetingPageModel.demoShown?.player.toggle()
+            MeetingPageModel.shown?.player.toggle()
             steps = max(steps, Set(states.seen.map(\.offset)).count)
             _ = page.scroll(by: .home)
             await hold(0.4)
@@ -153,13 +153,13 @@ extension DemoDirector {
         for gap in [0.08, 0.12, 0.17] {
             var off: [CGFloat] = []
             for _ in 0..<8 {
-                MeetingPageModel.demoShown?.play(from: 900)
+                MeetingPageModel.shown?.play(from: 900)
                 await hold(0.6)
                 for _ in 0..<4 { await window.press(.nextTime, wait: gap) }
-                MeetingPageModel.demoShown?.player.toggle()
+                MeetingPageModel.shown?.player.toggle()
                 await hold(0.5)
                 let landed = page.offset ?? -1
-                MeetingPageModel.demoShown?.showHeardTurn()
+                MeetingPageModel.shown?.showHeardTurn()
                 await hold(0.5)
                 if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
             }
@@ -170,7 +170,7 @@ extension DemoDirector {
 
         window.scroll(to: page.rest)
         await hold(0.2)
-        let model = MeetingPageModel.demoShown, x = size.width - page.width / 2
+        let model = MeetingPageModel.shown, x = size.width - page.width / 2
         func fromTop(_ y: CGFloat) -> CGPoint { CGPoint(x: x, y: size.height - y) }
         for (offset, y, name) in [(page.rest, CoverPlace.bar + 6, "just under the toolbar"), (page.rest, 170, "on the band"), (0, 60, "on the whole picture"), (0, 280, "further down on it")] {
             window.scroll(to: offset)
@@ -203,7 +203,7 @@ extension DemoDirector {
         var early: MeetingPageModel?
         for _ in 0..<600 where early == nil {
             await hold(0.01)
-            if let shown = MeetingPageModel.demoShown, shown.content.metadata?.title == meetings[hour]!.title, shown.drawing.blocks > 1 { early = shown }
+            if let shown = MeetingPageModel.shown, shown.content.metadata?.title == meetings[hour]!.title, shown.drawing.blocks > 1 { early = shown }
         }
         guard let early else { return failures.append("no hour that is still being drawn") }
         let blocks = early.drawing.blocks
@@ -271,13 +271,13 @@ extension DemoDirector {
                 guard let page = await open(bare) else { return }
                 window.scroll(to: 3_000)
                 await hold(0.2)
-                MeetingPageModel.demoShown?.play(from: 900)
+                MeetingPageModel.shown?.play(from: 900)
                 if delay > 0 { await hold(delay) }
                 cover(hour)
                 await hold(0.8)
-                MeetingPageModel.demoShown?.player.toggle()
+                MeetingPageModel.shown?.player.toggle()
                 let landed = page.offset ?? -1
-                MeetingPageModel.demoShown?.showHeardTurn()
+                MeetingPageModel.shown?.showHeardTurn()
                 await hold(0.3)
                 if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
             }
@@ -321,7 +321,7 @@ extension DemoDirector {
         // MARK: Copy and "…" keep their place
 
         change(hour) { $0.title = "The harbour office and the ferry company on the new winter timetable, the glass and the budget of the tower for the year" }
-        guard let titled = await open(hour) ?? MeetingPageModel.demoShown?.scroll else { return }
+        guard let titled = await open(hour) ?? MeetingPageModel.shown?.scroll else { return }
         failures.removeAll { $0 == "the page of \(meetings[hour]!.title) did not open" }
         window.scroll(to: titled.place.height + 400)
         await hold(0.4)
@@ -407,7 +407,7 @@ extension DemoDirector {
 
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             let window = await history(appearance)
-            guard let page = await open(hour) ?? MeetingPageModel.demoShown?.scroll else { return }
+            guard let page = await open(hour) ?? MeetingPageModel.shown?.scroll else { return }
             failures.removeAll { $0 == "the page of \(meetings[hour]!.title) did not open" }
             window.scroll(to: page.place.height + 1_000)
             await hold(0.6)
@@ -444,7 +444,7 @@ extension DemoDirector {
             let size = CGSize(width: 1_100, height: 760)
             let window = await windowPage(recording, dictation, screen, size, appearance)
             func shot(_ caption: String, _ offset: (CoverPlace) -> CGFloat) async {
-                guard let page = MeetingPageModel.demoShown?.scroll else { return failures.append("\(caption): no page") }
+                guard let page = MeetingPageModel.shown?.scroll else { return failures.append("\(caption): no page") }
                 window.scroll(to: offset(page.place))
                 await window.settleGlass()
                 add(window, "\(name) · \(caption) · \(Int(page.offset ?? -1)) pt")
@@ -523,7 +523,7 @@ extension DemoDirector {
     func start() { seen = [] }
 
     private func look() {
-        guard let page = MeetingPageModel.demoShown?.scroll, let offset = page.offset, page.width > 0 else { return }
+        guard let page = MeetingPageModel.shown?.scroll, let offset = page.offset, page.width > 0 else { return }
         let state = State(page: page, offset: offset, end: page.end, place: page.place, textY: page.shownTextY, shownRest: page.shownRest ?? 0)
         if let last = seen.last, last.page === page, last.offset == offset, last.place == state.place, last.textY == state.textY, last.end == state.end, last.shownRest == state.shownRest { return }
         seen.append(state)
