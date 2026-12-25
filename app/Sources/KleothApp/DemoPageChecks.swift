@@ -189,7 +189,7 @@ extension DemoDirector {
         check(early.drawing.blocks < needed && offset() < 100, "before its turn is drawn (\(early.drawing.blocks) of \(needed) blocks)")
         // Silent, so that the turn after it doesn't bring the page there.
         early.togglePlaying()
-        await soon("the page goes there when it is", within: 40) { early.drawing.blocks >= needed && offset() > 1_000 }
+        await soon("the page goes there when it is, not after all that is above") { early.drawing.blocks < needed && offset() > 1_000 }
         await hold(0.5)
         let there = await window.shows("Point \(turn + 1):")
         check(there, "to the turn that was clicked")

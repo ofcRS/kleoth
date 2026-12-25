@@ -13,6 +13,8 @@ extension DemoDirector {
         recording.showInDemo(providerStatus: codex)
         await sidebarChecks()
         guard failures.isEmpty else { return }
+        await panelOverTheWindow()
+        guard failures.isEmpty else { return }
         await windowChecks(recording, dictation, screen, codex)
         await windowPictures(recording, dictation, screen, codex)
     }

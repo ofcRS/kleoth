@@ -51,7 +51,7 @@ final class DemoDirector {
         /// dictations, titles typed in the list, several at once. Checks and
         /// pictures, out of sight (`DemoWindowChecks.swift`).
         case window
-        /// Find used: the panel over the app's own window, its keys, what it finds, Show All, then its pictures. Out of
+        /// Find used: the panel, its keys, what it finds, Show All, ⌘F on a page, then the pictures. Out of
         /// sight (`DemoFindChecks.swift`).
         case find
         /// The packaged-app smoke test (`app/smoke-test.sh`): the window's three
@@ -75,10 +75,10 @@ final class DemoDirector {
     private static var appDelegate: DemoAppDelegate?
 
     /// `KleothMain` in demo mode: a plain AppKit app — no scenes, no
-    /// `AppDelegate` — whose only job is `start()`. Only the `window` and `find` scripts
-    /// have the app's window as a scene, and still nothing else of the app.
+    /// `AppDelegate` — whose only job is `start()`. Only the `window` script
+    /// has the app's window as a scene, and still nothing else of the app.
     static func launch() {
-        if [Script.window.rawValue, Script.find.rawValue].contains(DemoMode.script) {
+        if DemoMode.script == Script.window.rawValue {
             prepare()
             DemoWindowApp.prepare()
             return DemoWindowApp.main()
