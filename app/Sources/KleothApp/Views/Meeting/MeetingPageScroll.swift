@@ -233,6 +233,13 @@ import SwiftUI
         glide = nil
     }
 
+    /// Everything is drawn. What gets higher from now on is the reader's doing, and moves what is below it.
+    func finishHold() {
+        keepHeld()
+        hold = nil
+        aim?.holds = false
+    }
+
     var isWaitingForTurn: Bool { aim != nil }
 
     /// Before each frame, when everything was laid out: a block above the text that got another height than the place it had moves the

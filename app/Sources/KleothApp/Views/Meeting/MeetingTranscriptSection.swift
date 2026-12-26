@@ -28,6 +28,8 @@ import SwiftUI
     /// The page is still on its way to that turn. Until then only it and what is around it is drawn: each further block would put the
     /// moment off when the page is laid out.
     var isOnItsWay: () -> Bool = { false }
+    /// All is drawn and laid out.
+    var onWhole: () -> Void = {}
     private var waitsUntil = ContinuousClock.now
     /// Counts the measurings; an overtaken one is dropped.
     private var measuring = 0
@@ -102,7 +104,10 @@ import SwiftUI
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard let next = self.next else { return self.isFilling = false }
+                guard let next = self.next else {
+                    self.isFilling = false
+                    return self.onWhole()
+                }
                 if self.isOnItsWay(), self.isEnough(before: next), ContinuousClock.now < self.waitsUntil { return self.step() }
                 var new = self.now
                 new.drawn.insert(next)

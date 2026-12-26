@@ -355,6 +355,12 @@ extension DemoDirector {
             let places = turns.places, spread = (places.max() ?? 0) - (places.min() ?? 0)
             check(places.count > 3 && spread < 1, "\(name): it didn't move while the rest was drawn (\(places.count) frames, \(spread) pt)")
             check(await window.shows("Point \(point):"), "\(name): on the screen")
+            let place = page().scroll.offset ?? 0, end = page().scroll.end
+            page().find.marks.showsWholeOverview = true
+            await hold(0.3)
+            check(page().scroll.end > end + 10 && page().scroll.offset == place, "\(name): once all is drawn, a longer overview doesn't move the page (\(page().scroll.end - end) pt longer, \((page().scroll.offset ?? 0) - place) pt)")
+            page().find.marks.showsWholeOverview = false
+            await hold(0.3)
             if point == 700, error == 0 { add(window, "opened at a word") }
             Self.report("\(name): longest turn of the main loop \(Int(longest * 1_000)) ms until there, \(Int(whole * 1_000)) ms until all is drawn (\(String(format: "%.1f", CACurrentMediaTime() - began)) s)")
         }
@@ -388,6 +394,14 @@ extension DemoDirector {
         await hold(0.4)
         check(abs((page().scroll.heldAt ?? 0) - place) < 1, "scrolled by hand it stays where the reader is (\(place), \(page().scroll.heldAt ?? 0))")
         recording.showInDemo(providerStatus: recording.providerStatus)
+        // Show All while the rest is drawn.
+        await open(harbour)
+        main.open(three.id, at: hit(2_000, longest), words: "point 2000")
+        for _ in 0..<800 where page().content.metadata?.title != three.title || !(page().scroll.heldAt.map { (0..<760).contains($0) } ?? false) { await hold(0.01) }
+        let was = page().scroll.offset ?? 0, top = page().scroll.heldAt ?? 0
+        page().toggleOverview()
+        await hold(0.2)
+        check(!page().isWhole && (page().scroll.heldAt ?? 0) > top + 10 && abs((page().scroll.offset ?? 0) - was) < 1, "Show All meanwhile doesn't move the page (\((page().scroll.offset ?? 0) - was) pt)")
         // Scrolled away before the turn is drawn.
         await open(harbour)
         main.open(three.id, at: hit(2_000, longest), words: "point 2000")

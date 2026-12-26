@@ -46,6 +46,7 @@ import SwiftUI
         .store(in: &watching)
         find.page = self
         drawing.isOnItsWay = { [weak scroll] in scroll?.isWaitingForTurn ?? false }
+        drawing.onWhole = { [weak scroll] in scroll?.finishHold() }
         // The first one is taken when the page opens.
         MainWindow.shared.finding.dropFirst().sink { [weak self] _ in MainActor.assumeIsolated { self?.takeFinding() } }.store(in: &watching)
         // Also gone when the sound can't go on after headphones came or went.
@@ -53,6 +54,12 @@ import SwiftUI
             MainActor.assumeIsolated { self?.canPlay = isLoaded }
         }
         .store(in: &watching)
+    }
+
+    /// Show All and Show Less. What the reader looks at now is the overview.
+    func toggleOverview() {
+        scroll.endHold()
+        find.marks.showsWholeOverview.toggle()
     }
 
     // MARK: - Reading
@@ -387,7 +394,7 @@ struct MeetingDetailView: View {
             MeetingChecksSection(page.content.checks, canPlay: page.canPlay, marks: page.find.marks) { play(from: $0) }
             if let summary {
                 if let overview = MeetingPageFacts.overview(summary.overview) {
-                    MeetingOverviewSection(first: overview.first, rest: overview.rest, marks: page.find.marks)
+                    MeetingOverviewSection(first: overview.first, rest: overview.rest, marks: page.find.marks, toggle: page.toggleOverview)
                 }
                 MeetingSaidSection(highlights: summary.perSpeakerHighlights, transcript: transcript, isNarrow: isNarrow, marks: page.find.marks)
             }

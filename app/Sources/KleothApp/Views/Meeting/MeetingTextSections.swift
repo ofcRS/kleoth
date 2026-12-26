@@ -27,9 +27,11 @@ struct MeetingSummaryText: View {
 struct MeetingOverviewSection: View {
     private let first: String
     private let rest: String?
+    private let toggle: () -> Void
     @ObservedObject private var marks: PageMarks
 
-    init(first: String, rest: String?, marks: PageMarks) {
+    init(first: String, rest: String?, marks: PageMarks, toggle: @escaping () -> Void) {
+        self.toggle = toggle
         self.first = first
         self.rest = rest
         self.marks = marks
@@ -45,7 +47,7 @@ struct MeetingOverviewSection: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if rest != nil {
-                    Button(isWhole ? "Show Less" : "Show All") { marks.showsWholeOverview.toggle() }
+                    Button(isWhole ? "Show Less" : "Show All") { toggle() }
                         .buttonStyle(.link)
                         .font(KleothFont.small)
                 }
