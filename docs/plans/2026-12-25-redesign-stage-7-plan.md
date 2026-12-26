@@ -610,6 +610,18 @@ git grep -n 'HistoryFullTextSearch' -- app Sources Tests
 - While a meeting is saved Do is gone. There is no state for "starting", so Do stays then; Return on it can't start a second one.
 - Rows of what is written say where: Summary, Overview, Task. Rows of titles have the day at the right.
 
+After the code review:
+
+- Dictations and screen recordings are looked through beside the main thread (`FindPanelLists`), in texts prepared once. Rows for older words
+  stay until then, as with the index. What is found is the same as on their pages.
+- A title is compared as it is written, without spaces around it. At a quit during a job the typed title wins: a title the file got meanwhile
+  is taken for the job's. One given by another program in that time loses.
+- A quit also saves the title in the page's field.
+- Each notch of the wheel counts as scrolling by hand. The rest of a throw that began before doesn't.
+- The held place of a page ends when all is drawn, and with Show All. Scrolling by hand while the rest is drawn keeps it: the blocks above
+  would still move what is read.
+- `find` allows 2 s until a word is there. A slower run under more load than the Mac has cores is "not checked", never passed.
+
 Measured in the `find` script on the same Mac, screen on:
 
 | | There after | Longest turn of the main loop until there |
@@ -621,6 +633,13 @@ Measured in the `find` script on the same Mac, screen on:
 
 All of an hour is drawn after 5 s, of three hours after 23 s (3.5 s and 19 s from the list). A turn of the main loop can take 2.5 s and 6 s
 meanwhile; from the list it was up to 1.6 s and 5.3 s. The word doesn't move. Search in 1,000 made-up meetings: 41 to 108 ms.
+
+A typed letter with 1,000 meetings, release build, main thread (`FindPanelSpeedTests`; the rows are drawn after that and not counted):
+
+| | Before | Now | Beside the main thread |
+|---|---|---|---|
+| 1,000 dictations | 227 ms, at most 380 | 0.3 ms | 10 ms, at most 17 |
+| 5,000 dictations | 1,012 ms, at most 1,814 | 0.3 ms, at most 3.0 | 50 ms, at most 84 |
 
 ## The owner's choices
 
@@ -644,6 +663,7 @@ The only list of departures. The builder keeps it true.
 | Rounded marks (mockup) | square corners | See above. |
 | Return does what the chosen row says | nothing is chosen when nothing is found | Else Return would start a recording. |
 | – | the words stay for the next ⌘K until the window closes | The first hit is often not the one. |
+| – | Return within a second after the panel's Return doesn't rename | Pressed twice it would. |
 | Do always there | not while a meeting starts or is saved | Neither would work. |
 | Marks are the index's words | also words that begin with what was typed | "kick" would find nothing on a page with "Kickoff". |
 | The current match in orange | orange and underlined | Not by colour alone. |
@@ -654,6 +674,7 @@ The only list of departures. The builder keeps it true.
 |---|---|---|
 | A search by kinds | one call answers several sets of kinds | Three calls miss 0.3 s. |
 | A layer in the same window | in the window's frame view | Elsewhere the toolbar covers it. |
+| Dictations found at once | a moment later, up to 0.1 s with 5,000 | On the main thread each letter stopped the window. |
 | Marks every match | a few blocks at a time, the current one's first | All at once stops the window for 0.5 s. |
 | The page opens at the word | places are held for undrawn blocks | From the top it took up to 21 s in three hours. |
 | – | a serial worker for the index | Typing during the first reading held the app's threads. |

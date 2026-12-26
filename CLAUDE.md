@@ -74,7 +74,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
   meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingTaskStore` = `tasks.json`, `MeetingProblem` = where a failure is said),
   `Window/` (`WindowColumns` = which columns fit, `MeetingSelection`, `MeetingList` = days, filter, repeating, `MeetingListFacts` = what a
-  row says, `DictationListing`, `FindPanelState` = ⌘K's groups, choice and late answers), `Page/` (the meeting page without a view: content, `PageFind` = ⌘F's matches, `PageHold`, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
+  row says, `DictationListing`, `FindPanelState` = ⌘K's groups, choice and late answers, `FindPanelLists` = its search in dictations and recordings), `Page/` (the meeting page without a view: content, `PageFind` = ⌘F's matches, `PageHold`, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -358,14 +358,17 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   watch it) with `PageFind` (core), marks a few blocks at a time. A far turn: its block is drawn first, the others get places as high as
   their text will be (`TextHeight`), and `PageHold` keeps the turn where it is, each shift told to `CoverPageOffset`. The page
   goes to a match by the marker behind its text, not by SwiftUI's `scrollTo`: that looks for a turn that isn't laid out yet, and sets its
-  own place once more when the page then goes on to the word. Opening a hit pauses, never plays.
+  own place once more when the page then goes on to the word. Opening a hit pauses, never plays. Dictations and screen recordings are
+  looked through in `FindPanelLists` (an actor), never on main: 5,000 took 1 s a letter (`KLEOTH_FIND_SPEED=1 swift test -c release
+  -Xswiftc -enable-testing --filter FindPanelSpeedTests`). Return pressed twice opens and doesn't rename (`FindPanel.isSameReturn`).
 - **The window (2026-12-24, `feature/redesign-6-window`, design `docs/plans/2026-12-23-redesign.md` §4.1, §4.6, stage 6 plan):** one
   window: sidebar, list, page; dictations have the whole width. The sidebar shows from 1,000 pt; opening it in a narrower window
   widens that to 1,000. The first opening after the update makes the window 1,180 wide, once. Section, selection, search and
   filter live in `MainWindow`, not in a view. The search is set by Show All and stays from list to list ("Found: …", ✕). A dictation opens by the click itself (the table's action), never by its selection.
   Transcribe All and Transcribe for several take the meetings at the click, ask, name what is sent, and leave alone what has a
   transcript; they are marked together (with a read of the folder for each, 50 of 600 stopped the app for 11 s). "Tasks for you" = `MeetingPageFacts.owner`
-  `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`. Questions are asked by
+  `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`
+  (`TypedTitle` = what it may replace; a quit writes it, and those still in a field: `MainWindow.saveTitlesAtQuit`). Questions are asked by
   `WindowQuestions`, each on a view of its own.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
   `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
@@ -642,6 +645,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   AppKit's (`MeetingTitleField`). A new list's `NSTableView` comes a few turns later and can be replaced: `ListMarker` keeps looking.
 - A demo window is never a `.nonactivatingPanel`: as soon as a script clicked in it, it had the keyboard, and what the user typed in
   another app came to the demo's fields (0.12.0 to 0.13.0). A run now ends when a key comes from macOS (`leaveTheUsersKeys`).
+- `NSString.range(of:)` is ten times as fast as `String.range(of:)` but not the same: it misses some combining marks and ß, and finds "Å" in
+  "aЯ". `PreparedText` uses it only among plain letters, and only to rule texts out.
+- Quick notches of an ordinary mouse wheel (under about 0.15 s apart) send one `willStartLiveScroll`, then only `didLiveScroll`: listen to
+  both. A bare `NSScrollView` sends no start at all for them. A demo's check has to turn it as quickly.
 - `@FocusState` doesn't reach a field in the toolbar or in a view added by AppKit: `FindField` is an `NSTextField` that takes the keys itself.
 - A demo script with the app's `Window` scene (`window`): the closed scene's page goes on working beside a `DemoPage`.
 - Text that wraps freely (`.fixedSize(vertical: true)`) in a split view's column is measured at zero width, one letter a
