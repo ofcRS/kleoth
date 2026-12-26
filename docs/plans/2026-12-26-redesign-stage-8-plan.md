@@ -9,7 +9,7 @@ records, works or failed.
 
 **Architecture:** What is shown is decided by pure code in KleothCore with tests: the notice, Latest, Next, the icon, the call's lines, the
 microphone's silence, Last time, where the window goes after Stop, one calendar read for a meeting. The app draws it and hears
-the capture's events. Nothing in the capture itself changes.
+the capture's events. In the capture itself one thing changes: the microphone's meter takes its loudest channel.
 
 **Tech stack:** Swift 6.4, SwiftUI, AppKit, EventKit as today, Swift Testing, bash. No new dependency.
 
@@ -39,6 +39,23 @@ meeting's id.
 unknown, and so is the moment it comes back into sight); the icon in the owner's own menu bar; a real calendar, a real call, a real
 `stop()`; `dismiss()` on macOS 14 and 15; VoiceOver; Reduce Motion; a click on a row while the call page is open.
 
+## Review of this plan
+
+Reviewed 2026-12-26. Every point was checked against the code, and none was wrong.
+
+| Point | Now in the plan |
+|---|---|
+| Next's Record would show the wrong event | The page shows the event of the click, however far ahead. Stop decides with the matcher. |
+| Stop's calendar answer was empty, or waited for ever | The finished answer goes with the stop. Without one: one read, 3 s. |
+| A meeting could vanish after Stop | Found by path, then by folder name; else the page says where it is. A stop without a folder ends the page too. |
+| Failures only the menu's status line said | They are in the window's notices. |
+| Notices | A waiting update shows while recording. ✕ belongs to what it closed. Broken settings can be closed. |
+| False "No sound from your microphone." | The meter takes the loudest channel. |
+| Order of tasks | The calendar and the call's record come before the menu. |
+| Icon | Recording is passed directly; the dot counts notes, not states. |
+| Glass check | Without a place compared in each direction it ends as incomplete. |
+| Small ones | The microphone's name from the recorder's own pick, off the main thread; more events for `CallPlace`; "Dictation is off." only when that is known; texts; no second click for macOS 14 and 15; Record Screen during a meeting. |
+
 ## Global Constraints
 
 - macOS 14.4. No macOS 15 call without a way for 14.
@@ -53,7 +70,7 @@ unknown, and so is the moment it comes back into sight); the icon in the owner's
 - The repo is public: invented names only. Never read `~/Kleoth`, the Keychain, `.env` or `config.json`. Never touch the installed app. No
   window is ordered to the front.
 - A new KleothCore file is invisible to a warm app build until `rm -f app/.build/arm64-apple-macosx/debug/description.json`.
-- `CHANGELOG.md` and `CLAUDE.md` are edited in Task 9 only.
+- `CHANGELOG.md` and `CLAUDE.md` are edited in Task 10 only.
 
 ## Decisions
 
@@ -64,7 +81,7 @@ unknown, and so is the moment it comes back into sight); the icon in the owner's
 | Kleoth is | Shows |
 |---|---|
 | idle | consent if it isn't given, one notice, Record Meeting, a failed start, the download, Dictate and Record Screen, Next, Latest, the last line |
-| recording a meeting | title, "Since 15:30 · Zoom", the time, Stop; Latest; the last line |
+| recording a meeting | title, "Since 15:30 · Zoom", the time, Stop; a waiting update; Latest; the last line |
 | recording the screen | "Recording the screen", the time, Stop; Record Meeting; Latest; the last line |
 | recording both | both blocks, the meeting first; Latest; the last line |
 | saving a meeting | as idle; the meeting stands first in Latest with "Saving…" |
@@ -82,11 +99,18 @@ The last line: Open Kleoth, Settings…, Quit. Quit's two texts and its question
 6. the calendar card
 7. an update: one that waits to be installed, else one that is available
 
-Without a way to put it away, a refused Accessibility would hide the update for ever. So 4, 5 and 7 have ✕, which holds until Kleoth
-quits. 3 and 6 keep Dismiss and Not Now. 1 and 2 go when they are fixed. While something records there is no notice: Allow Access opens a
-password question, and that doesn't belong in a call. In demo mode there is none except those a script puts in.
+Without a way to put it away, a refused Accessibility would hide the update for ever. So 4, 5 and 7 have ✕. It holds until Kleoth
+quits, and only for what it closed: Accessibility, the pill hidden until this time, this version of the update and whether it is available or waits. 3 and 6
+keep Dismiss and Not Now. 1 goes when it is fixed, except when the settings are broken (nothing to ask for): then it has ✕ too. 2 goes when it is fixed.
 
-**Record Meeting** is large. Under it, equal in width, Dictate and Record Screen. Dictate is off with "Dictation is off." when it is.
+While something records there is one notice at most: the update that waits for the end of it ("Kleoth 0.17.0 installs after the meeting recording, then
+reopens."). The others wait: Allow Access opens a password question, and that doesn't belong in a call. In demo mode there is none except those a
+script puts in.
+
+Settings shows Kleoth's version and Check for Updates also while the settings can't be read. An update may be the way out.
+
+**Record Meeting** is large. Under it, equal in width, Dictate and Record Screen. Dictate is off with "Dictation is off." when it is. While the
+settings can't be read it is off without that sentence: nobody knows then, and the notice above says why.
 
 **A failed start** is red under the buttons until the next try, for a meeting (`startFailure`) and for the screen (today
 `lastStopDetail`, which also held notes about good recordings: these go to their file, below).
@@ -101,14 +125,18 @@ user's is no row today either. An event that has ended while the window is open 
   `MeetingListFacts` that the window uses, for these rows only, off the main thread.
 - If something failed in an older meeting and hasn't been dismissed, the newest such meeting takes the third place. Else the dot on
   the icon could not be explained from here.
-- The last dictation: its first words in one line, "Dictated today, 14:12", Copy. Without words (it failed): "Dictation not transcribed",
-  no Copy. Only the newest day's file is read. Dictation off and none there: no row.
+- The last dictation: its first words in one line, "Dictated today, 14:12", Copy. While a meeting or the screen records: only "Dictated today, 14:12" and
+  Copy, since the screen may be shared (`MenuLatest.showsWords`, the one place). Without words (it failed): "Dictation not transcribed", no Copy. Only the newest day's file is read. Dictation off and none there: no row.
 - The last screen recording, if it is newer than the third meeting (or there are fewer than three). Right-click: Show in Finder, Copy Path.
 - A click opens the meeting, the dictation or the recording in the window. "Show all 28 meetings…" goes: Open Kleoth does it.
 
 **What goes from here, and where it is:** version and Check for Updates (Settings → General and the app menu have both already),
 the status line (states are on the rows; `statusMessage` itself stays for Shortcuts, consent and the page), five recent meetings (three), the
-badge "Cloud" (the meeting's info button).
+badge "Cloud" (the meeting's info button), Record Screen while a meeting records (the pill has it).
+
+**What the status line said and nothing else did** goes to the window's notices, with ✕: "Could not delete", "Could not remove transcription", "Could not
+rename speakers", "Skipped … still transcribing" and "… is still transcribing: rename its speakers when it finishes". One line, the newest, gone with the next try
+that works. The words stay.
 
 **The height isn't animated.** No `withAnimation` around anything that changes it.
 
@@ -119,8 +147,7 @@ badge "Cloud" (the meeting's info button).
 3. Then `startHandsFreeFromPill()`, unchanged: the same checks, the same faults on the pill, the target taken there.
 
 After 0.5 s it starts all the same: with Kleoth in front the words go to the clipboard, as today. A second click in that time does nothing. If something
-began to record or dictate meanwhile, the pill's own rules answer. If `dismiss()` leaves the window open on macOS 14 or 15, the second step clicks the
-menu bar's button once; if it is still there, the dictation starts anyway.
+began to record or dictate meanwhile, the pill's own rules answer.
 
 ### The icon
 
@@ -131,18 +158,21 @@ menu bar's button once; if it is still there, the dictation starts anyway.
 | a meeting or a screen recording is saved, waits, is transcribed or summarized | the lyre with three dots at its foot | Kleoth, working |
 | something failed and wasn't dismissed | idle or working, with a dot at the top right | Kleoth, something failed · Kleoth, working, something failed |
 
-Recording comes before everything and has no dot. The dot counts what §5.2 calls failed or not sent in any listed meeting, as
-`MeetingCondition` says it. It doesn't count a missing microphone, covers, automations or dictations: they say it at their own place. It is the menu
+Recording comes before everything and has no dot. The dot counts every failure that wasn't dismissed, however old, in any listed meeting: a note `.failure` or
+`.notSent` of its `MeetingCondition` (`MenuBarIcon.counts`, the one place). Not the state: a meeting whose second transcription failed is ready and still has the
+note, and ✕ on it takes the dot away. It doesn't count a missing microphone, covers, automations or dictations: they say it at their own place. It is the menu
 bar's colour, not red as in the mockup: a template picture has no colour, and a coloured one is wrong in a tinted bar.
 
-The label view keeps its other job: it opens the welcome, main and consent windows. `MenuBarIcon` is worked out in a small object that
-publishes only a change, so a redraw of the label doesn't walk through 600 meetings.
+The label view keeps its other job: it opens the welcome, main and consent windows. It gets "a meeting records" and "the screen records" passed from the
+scene, as now: nothing stands between a hot microphone and its sign. Only working and failed come from a small object that publishes a change, so a
+redraw of the label doesn't walk through 600 meetings. `@Published` tells before the value is there, so that object reads one turn later.
 
 ### The call
 
 **One record of it** (`LiveCall`): folder, start, title, app, people, recording or saving. A small app object, `LiveCalls`, hears the capture's
 events and holds one per folder, since a new meeting can start while the last is saved. The strip, the menu and the page read it. Its
-context is taken from `liveMeetingFacts()` at the start, with the calendar's answer, and when the page comes into sight.
+context is taken from `liveMeetingFacts()` at the start, with the calendar's answer, and when the page comes into sight. The microphone's name is that of the
+device this recorder was started with (`Recorder.inputDeviceId`), not of today's setting, and is read off the main thread.
 
 **The strip** gets the title over "Recording · 18:25", and a click opens the call page. Stop stays its own button. The strip is
 the list's row for the call; the list gets no second one.
@@ -170,33 +200,50 @@ buffer's level, so a dead capture would look like sound.
 that, a muted or lost microphone isn't. Only what the page has seen counts: covered for a minute, it starts again. It goes with the first
 sound. It is text on the page, nothing else happens.
 
+The microphone's meter read only its first channel, while the file mixes all of them. A person on the second channel of two would have been told there is no
+sound. So the meter takes the loudest channel (`MicLevel.loudest`, `KleothCapture`), and the pill's bar gets the same. Nothing else in the capture changes.
+
 **Reduce Motion:** the bars have no animation in either case. **VoiceOver:** "You, MacBook Air Microphone, sound" or "no sound" for the last second, no live region.
 
 ### The calendar, once
 
-`MeetingCalendar` (core, no EventKit): the first asker for a folder starts the read, everyone else gets the same task. An answer of a meeting that
-has ended is dropped.
+`MeetingCalendar` (core, no EventKit): the first asker for a folder starts the read, everyone else gets the same task. The answer isn't one event but all that
+were near (`CalendarEvents`), so who asks later, with the app known, chooses again from the same answer. One read for a call.
 
 - 2 s after `.started`, `LiveCalls` asks, if calendar access is given. Check that's setup asks at once, as today; then the later ask gets that answer.
-- Check that's preparation (20 s) asks too, and so does the page when it comes into sight. They get the same answer, except when the call's app
-  became known since: then one more read, since `CalendarEventMatcher` prefers the event with a link to that app. That answer is then
-  everyone's. So during a call mostly one read and at most two. Today it is two with Check that prepared, one with Check that alone, none without it.
-- The event pinned by Next goes into the read as today, and wins as today.
-- `stop()` keeps its own read: only then the end is known, and it is what `meta.json` gets. It waits for at most 10 s, then takes the
-  shared answer. Today it waits without an end, and "Saving…" would stay.
+- Check that's preparation (20 s) and the page ask too and get the same answer. Today there are two reads with Check that prepared, one with Check that alone, none
+  without it.
+- **The page shows the event of the click.** Next's Record pins its event, and the page takes its title, people and Last time from it, however far ahead it is. The
+  matcher takes a pin only up to 15 minutes ahead, so "15:30, in 26 minutes" would have shown the block that runs now. The read reaches to that event. Check that
+  is told what the matcher chooses, as today.
+- **Stop** (`MeetingCalendar.atStop`): the finished answer goes into `EndingRecording`, and the matcher chooses from it with the end known. An answer still on its way
+  isn't waited for. Then one read, for 3 s at most (`withDeadline`; `withTimeout` can't end a read that hangs), then the meeting is saved without it.
+  "Saving…" stands meanwhile. Transcribe looks for a missing title again as today, now also for 3 s at most.
+- Quit as today.
 - Without access, or in demo mode: no task, no `EKEventStore`, no question.
 
 ### After Stop
 
-`CallPlace` (core) holds the folder the page is about and decides at each event:
+`CallPlace` (core) holds the folder the page is about and decides at each event. The app only does what it says and never calls `MainWindow.show`: that brings the
+window to the front, over the call.
 
 | Event | Call page open for it | Else |
 |---|---|---|
 | `.finalizing` | "Saving…" | nothing |
-| `.saved`, `.stopFailed` with a listed folder | the list is read, that meeting is selected, the call page goes, all in one turn | nothing |
-| the same, folder not listed (nothing was recorded) | the page that was there before the call page | nothing |
-| the user picks a meeting, a link, a found row | the call page goes | – |
+| `.saved`, `.stopFailed` with a folder | the list is read; the meeting with this path, else with this folder name, is selected and the call page goes, all in one turn | nothing |
+| the same, not listed, folder there | "Saving…" stays until the list changes, 2 s at most; found then: as above; else "Saved in …" with Show in Finder | nothing |
+| the same, folder gone | the page that was there before the call page | nothing |
+| `.stopFailed` without a folder | the page that was there before | nothing |
+| a meeting picked, a link, a found row | the call page goes | – |
+| another section | the call page isn't seen; it is there again on the way back while the call runs | – |
+| Tasks for You, Show All, the filter | the call page stays | – |
+| a title renamed in the list, or being edited | the call page stays; at the end the meeting opens and the field keeps the keys | – |
+| ⌘K open | the page changes behind it and the panel keeps the keys | – |
+| the window closed | the call page goes | – |
 | `.started` of another meeting | stays at the one that is saved; the strip shows the new one | nothing |
+
+"Not listed" doesn't mean that nothing was recorded: settings that became readable during the call move the meeting home, and the output folder can be changed
+meanwhile.
 
 A call page never opens by itself. While it is open no row of the list is marked; the selection behind it is kept.
 
@@ -228,7 +275,7 @@ and drops it when it rewrites the file.
 
 | Fault | Then |
 |---|---|
-| The calendar hangs | the page keeps "Meeting at 15:30"; the recording doesn't know; Stop waits 10 s for it, then saves |
+| The calendar hangs | the page keeps "Meeting at 15:30"; the recording doesn't know; Stop waits 3 s for it, then saves |
 | The page crashes or hangs the main thread | the sound goes on: both lanes write on their own threads, and the launch pass finishes them. So nothing on the page may read files on the main thread. |
 | The levels stand still | drawn as no sound, and said after 60 s |
 | The headset changes during the call | the name is read again when the page comes into sight and every 10 s |
@@ -251,13 +298,14 @@ Existing texts that move without a change (consent, settings, a meeting elsewher
 | `next`, `latest` | Next · Latest |
 | `more(2)`, `less` | 2 more today · Show Less |
 | `record` | Record |
-| `when(event)` | 15:30, in 26 minutes · 15:30, in 1 minute · 17:00 (an hour or more ahead) · Now, since 15:30 |
+| `when(event)` | 15:30, in 26 minutes · 15:30, in 1 minute (also the last seconds: rounded up, never 0) · 17:00 (an hour or more ahead) · Now, since 15:30 |
 | `day(date)` | Today, 13:30 · Yesterday, 13:30 · 22 December, 13:30 |
 | `tasksForYou(2)` | 1 task for you · 2 tasks for you |
-| `dictated(date)` | Dictated today, 14:12 |
+| `dictated(date)` | Dictated today, 14:12 · Dictated yesterday, 14:12 · Dictated 22 December, 14:12 |
 | `dictationFailed` | Dictation not transcribed |
 | `copy`, `copied` | Copy · Copied |
 | `screenRecording(length)` | Screen recording, 2:14 |
+| `dictationOff` | Dictation is off. |
 | `recordingScreen`, `saving` | Recording the screen · Saving… |
 | `accessibility`, button | Dictation needs Accessibility. · Allow… |
 | `pillHidden(until)`, button | The pill is hidden until 16:00. · Show Now |
@@ -280,6 +328,7 @@ Existing texts that move without a change (consent, settings, a meeting elsewher
 | `pressToCheck(keys)` | Press ⌥⌘A to check something |
 | `lastTime(day)` | Last time: Tuesday, 22 December |
 | `noOpenTasks` | No open tasks. |
+| `savedIn(folder)`, button | Saved in “Calls”, not in your meetings folder. · Show in Finder |
 | `openCall`, `stopRecording` (VoiceOver) | Open the call · Stop recording |
 
 `ScreenRecordingNote`, words of today made into sentences:
@@ -304,7 +353,9 @@ Failed screen starts, red in the menu: "Quit and reopen Kleoth to record the scr
 | The call, Last time | `Page/LiveCall.swift`, `Page/LastTime.swift` (new) |
 | Levels, silence | `Page/CallLevels.swift` (new) |
 | Where the window goes | `Window/CallPlace.swift` (new) |
-| One calendar read | `Meetings/MeetingCalendar.swift` (new) |
+| One calendar read, Stop's rule | `Meetings/MeetingCalendar.swift`, `CalendarEvents.swift` (new) |
+| The loudest channel | `app/Sources/KleothCapture/AudioFormat.swift`, `MicCapture.swift` |
+| What the status line said | `RecordingController.swift` (`windowMessage`), `Views/Window/WindowPieces.swift` |
 | The note | `ScreenRecording/ScreenRecordingNote.swift` (new), `ScreenRecordingRecord.swift` |
 | The menu | `app/…/Views/Menu/MenuView.swift`, `MenuNotices.swift`, `MenuLatestRows.swift`, `MenuRecording.swift` (from `Views/MenuView.swift`) |
 | The icon | `app/…/MenuBarIconView.swift` (from `KleothApp.swift`), two more pictures from one script |
@@ -324,7 +375,8 @@ consent window; Settings; the meeting page after a call.
 - The menu window can't be higher than the screen. All at once it needs 776 pt; a screen with less cuts its end, as today. Notices one at a
   time make that rarer.
 - The strip's clock runs also when nobody sees it (0.6 % of one core, as today).
-- A calendar event that is added after the read shows only after Stop.
+- A calendar event that is added or changed after the read isn't seen at Stop. A meeting without a title from the calendar is looked up again by Transcribe, as today.
+- A failure that couldn't be written into `status.json` (a full or locked disk) is said on the meeting for this launch and has no dot.
 
 ## Review Focus
 
@@ -333,7 +385,7 @@ consent window; Settings; the meeting page after a call.
 3. No tick while the page can't be seen, after closing and opening the window ten times.
 4. The late answers: calendar, answers, Last time, for a call that ended or another one.
 5. Answers and Last time closed in every new call, also in a window that stayed open.
-6. The folder is compared by standardized path everywhere.
+6. The folder is compared by standardized path everywhere, and after Stop by its name too.
 7. Everything the old popover had is in the table above or in its new place.
 
 ---
@@ -342,11 +394,11 @@ consent window; Settings; the meeting page after a call.
 
 **Files:** `MenuBar/*.swift`, `Setup/MenuText.swift`; tests `MenuNoticeTests`, `MenuLatestTests`, `MenuBarIconTests`, `EarlierAppTests`, `MenuTextTests`.
 
-- [ ] **Step 1: Failing tests.** Notice: each alone; all at once gives the first; put away one by one gives the order of the table; while
-      recording none; ✕ on 4, 5, 7 only. Latest: 0, 2, 3, 5 meetings; an older failed one takes the third place, a dismissed one doesn't, one among the
+- [ ] **Step 1: Failing tests.** Notice: each alone; all at once gives the first; put away one by one gives the order of the table; ✕ on 4, 5, 7 and on broken settings only. Latest: 0, 2, 3, 5 meetings; an older failed one takes the third place, a dismissed one doesn't, one among the
       three changes nothing; a screen recording older, newer and equal to the third; a dictation without words. Next: none, one, three, one that has ended, one
       that runs, exactly 60 minutes. Icon: all combinations of recording, working, failed. Wait: window open, gone, Kleoth in front, 0.5 s over. Texts: length and
-      singular.
+      singular. While recording: only a waiting update. ✕ on one version, time or kind of update doesn't close the next. The dot: a ready meeting with a failed second
+      transcription. The dictation's words: gone while something records.
 - [ ] **Step 2: Run** `swift test --filter 'Menu|EarlierApp'`. Expected: doesn't compile, then red.
 - [ ] **Step 3: Build.** Values in, values out: no date from the clock inside, no AppKit.
 - [ ] **Step 4: Run** all core tests. **Step 5: Commit** `git commit -m "Menu bar: which notice, Latest, Next and the icon's state"`
@@ -363,15 +415,18 @@ public struct CallLevels: Sendable, Equatable {          // one for each side
     public var bars: [Double]; public var hasSound: Bool; public var isSilent: Bool
 }
 @MainActor public final class MeetingCalendar {          // no EventKit
-    public func info(for folder: String, service: String?, read: @escaping @Sendable () async -> CalendarEventFacts?) async -> CalendarEventFacts?
+    public func events(for folder: String, read: @escaping @Sendable () async -> CalendarEvents?) async -> CalendarEvents?
+    public func finished(_ folder: String) -> CalendarEvents?      // never waits
     public func ended(_ folder: String)
+    public nonisolated static func atStop(_ finished: CalendarEvents?, seconds: Double = 3, read: …) async -> CalendarEvents?
 }
 ```
 
 - [ ] **Step 1: Failing tests.** Levels: 599 and 600 quiet readings; one sound in between; `pause` in between; a level that stands still; −80 dBFS from
-      both sides; NaN. Calendar: the runs of the trial (two askers one read; service known later: one more, then for all; ended in the middle: not kept;
-      the next meeting isn't given the last one's answer; the pinned event reaches the read). Place: each row of "After Stop", with `/var` and
-      `/private/var`. Last time: a series, the same people, someone here who wasn't there, no event, no summary, unreadable ticks, itself never.
+      both sides; NaN. Calendar: two askers one read; the app known later: another event from the same read; ended in the middle: not kept; the next meeting isn't
+      given the last one's answer; without access asked again. An event pinned 26 minutes ahead with a solo block running: the page's is the pinned one, Stop's the
+      matcher's. Stop: a finished answer and no read; none and a read that never ends: back after the deadline, without it. Place: each row of "After Stop", with
+      `/var` and `/private/var`, moved to another folder, listed late, never listed. Last time: a series, the same people, someone here who wasn't there, no event, no summary, unreadable ticks, itself never.
 - [ ] **Step 2: Red. Step 3: Build. Step 4: All core tests. Step 5: Commit** `git commit -m "Call page: levels, one calendar read, where Stop leads"`
 
 ### Task 3: The note of a screen recording
@@ -380,7 +435,13 @@ public struct CallLevels: Sendable, Equatable {          // one for each side
       the store; a transcription keeps it. **Step 2: Build** in core, `handleFreshRecording` and `RecordingDetailView`. `lastStopDetail` keeps only
       failures. **Step 3: Commit** `git commit -m "Screen recordings: the note stays with the recording"`
 
-### Task 4: The menu bar window (app)
+### Task 4: The call's record and the calendar (app)
+
+- [ ] **Step 1: Failing test** in `KleothCaptureTests`: sound on channel 2 of 2 and on channel 3 of 3 is heard, interleaved or not. Then the meter.
+- [ ] **Step 2:** `LiveCalls`; the calendar through `MeetingCalendar` for it, Check that's setup and its preparation; Stop's rule; `EndingRecording` carries the
+      finished answer. **Commit** `git commit -m "One calendar read for a call, and Stop never waits for it"`
+
+### Task 5: The menu bar window (app)
 
 - [ ] **Step 1:** Split `Views/MenuView.swift` without a change in what it shows. Build. Commit.
 - [ ] **Step 2:** The new content. Facts, dictation and Next are read when the window opens, off the main thread; `.onDisappear` ends the clocks.
@@ -390,16 +451,16 @@ public struct CallLevels: Sendable, Equatable {          // one for each side
       Red once by putting `withAnimation` around a notice.
 - [ ] **Step 5: Tick off** today's `MenuView.swift` line by line against "The menu bar window". **Commit** `git commit -m "Menu bar: one notice, three jobs, Next and Latest"`
 
-### Task 5: The icon (app)
+### Task 6: The icon (app)
 
 - [ ] **Step 1:** Pictures of the lyre working, with a dot, and both, 1x and 2x, from a script next to the one of today's glyph. Loaded with
       `KleothAssets.url`. `accessibilityDescription` on each.
 - [ ] **Step 2:** The label view shows them and still opens the three windows, checked by the `smoke` script and the first run flag.
 - [ ] **Step 3: Commit** `git commit -m "Menu bar icon: working and failed"`
 
-### Task 6: The call page (app)
+### Task 7: The call page (app)
 
-- [ ] **Step 1:** `LiveCalls`, the calendar through `MeetingCalendar` for it, Check that's setup and its preparation. `stop()`'s own read with 10 s.
+- [ ] **Step 1:** The window's notices say what the status line said.
 - [ ] **Step 2:** The strip, the page, levels, silence, answers, Last time.
 - [ ] **Step 3:** `CallPlace` in `MainWindow`; the list without a mark while the call page is open; `closed()` forgets it.
 - [ ] **Step 4:** The `menu` script, second part, in the real window with a made-up recorder: the six runs of the trial with a picture every 25 ms, no empty
@@ -409,7 +470,7 @@ public struct CallLevels: Sendable, Equatable {          // one for each side
 - [ ] **Step 5:** The levels measured again as in the trial, release build. Over 8 % of the main thread: plain layers instead of `Canvas`.
 - [ ] **Step 6: Commit** `git commit -m "A page for the running call"`
 
-### Task 7: The `page` script's check of the buttons' glass
+### Task 8: The `page` script's check of the buttons' glass
 
 On an unlocked screen it fails now and then. A bare window without our code gets stuck at the same changes: 30 of 30 pairs agreed, 12 stuck
 in both. So the fault is macOS's, and the check compares.
@@ -426,11 +487,13 @@ in both. So the fault is macOS's, and the check compares.
 | doesn't, screen locked | any | "not checked", as today |
 
       The check that Copy and "…" can be read (4.5) runs only where ours followed; else it is "not checked" for the same reason.
+      At least one place where ours and the control both changed to light and one where both changed to dark, else the script ends as "incomplete" (status 3),
+      not as passed: a control that never follows would let everything through.
 - [ ] **Step 3: Red on purpose.** An opaque background behind our two buttons, so their glass can't change: the script must fail where the
       control follows. Undo, run again. Three runs of `page` on an unlocked screen.
 - [ ] **Step 4: Commit** `git commit -m "Page checks: compare the buttons' glass with a bare window"`
 
-### Task 8: Pictures
+### Task 9: Pictures
 
 Light and dark, by the `pages` script, looked at one by one, not committed.
 
@@ -443,7 +506,7 @@ Light and dark, by the `pages` script, looked at one by one, not committed.
 - A screen recording with its note.
 - [ ] **Commit** `git commit -m "Pictures of the menu bar and the call page"`
 
-### Task 9: Documents and full check
+### Task 10: Documents and full check
 
 - [ ] **Step 1: Changelog**
   - Added: "A page for the running call: the time, both sides' sound, answers of Check that, and the summary from last time."
@@ -462,7 +525,7 @@ Light and dark, by the `pages` script, looked at one by one, not committed.
 | Architecture, KleothApp | `Views/Menu/`, `LiveCalls`, `CallPage`, `MenuBarIconView` |
 | Data on disk | `note` in a screen recording's `.json` |
 | Decision, new: "The menu bar and the call page" | the order of notices; what the dot counts; levels only while seen; both sections closed; one calendar read |
-| Decision "Calendar deeper" | the read 2 s after each start; Stop waits 10 s for its own |
+| Decision "Calendar deeper" | the read 2 s after each start; Stop takes its answer, else reads for 3 s |
 | Gotchas, new | `MenuBarExtra`: close with `dismiss()`, no animated height, VoiceOver reads the picture's description; a meeting's id isn't always the folder's path as text; the meter keeps its last level |
 | Tests' numbers, State | update |
 
@@ -483,7 +546,7 @@ done
 
 - [ ] **Step 5: Commit** `git commit -m "Docs: the menu bar and the call page"`
 
-### Task 10: Review and release
+### Task 11: Review and release
 
 - [ ] Independent review of the branch against this page, Review Focus first. Fixes in KleothCore with a test that failed first.
 - [ ] The owner looks at the pictures before the release.
@@ -517,19 +580,19 @@ texts in `README.md` say "action items" and "Start Recording": change them with 
 
 | Risk | Against it |
 |---|---|
-| `dismiss()` doesn't close the window on macOS 14 or 15 | one click on the menu bar's button, then the dictation starts anyway; not tried here |
+| `dismiss()` doesn't close the window on macOS 14 or 15 | the dictation starts after 0.5 s all the same; not tried here |
 | macOS says a window can be seen when it can't, or the reverse | 6 % of one core too much, or bars that stand still; the recording isn't touched |
 | −80 dBFS is wrong for some microphone (a headset that cuts silence to zero) | the sentence is true all the same, goes with the first word, and changes nothing |
-| The calendar's read now follows every start | same queue and store as Stop's; Stop waits 10 s at most |
-| The new menu loses something of the old | tick-off in Task 4 |
+| The calendar's read now follows every start | same queue and store as Stop's; Stop waits 3 s at most |
+| The new menu loses something of the old | tick-off in Task 5 |
 | A dot from an old failure annoys | that meeting is in Latest; ✕ there takes it away for good |
 
 ## The owner's choices
 
-| Choice | Planned | Instead |
+| Choice | Decided | Where |
 |---|---|---|
-| The last dictation's words in the menu | shown, as in the mockup | only "Dictated today, 14:12" and Copy: the menu may be opened on a shared screen |
-| The dot for older failures | any meeting that wasn't dismissed | only the last seven days |
+| The last dictation's words in the menu | shown; only time and Copy while a meeting or the screen records | `MenuLatest.showsWords` |
+| The dot for older failures | every failure that wasn't dismissed | `MenuBarIcon.counts` |
 
 ## What differs from the approved design
 
@@ -544,6 +607,8 @@ The only list of departures. The builder keeps it true.
 | Three newest meetings | an older failed one can take the third place | The dot needs its reason. |
 | Opened from the red strip or the list | from the strip, which stands in the list | A second row for the same call says nothing new. |
 | Version and Check for Updates move to Settings | they only go from the menu | They are in Settings and the app menu already. |
+| No notice while recording (not said) | an update that waits for the end of it shows | It says why Kleoth will reopen. |
+| – | the last dictation without its words while something records | The screen may be shared. |
 | Last time with check boxes (mockup) | open tasks as text | The design says "shows"; they are ticked on that meeting's page. |
 | "Open Library" (mockup) | Open Kleoth | The design's own words. |
 
@@ -551,8 +616,9 @@ The only list of departures. The builder keeps it true.
 
 | Approved | Now | Why |
 |---|---|---|
-| The calendar is read once | one more read when the call's app gets known | Else Check that could prepare for the wrong one of two events, which it doesn't today. |
-| – | Stop waits at most 10 s for the calendar | It waited without an end. |
+| The calendar is read once | once, and everyone chooses from that answer | Else Check that could prepare for the wrong one of two events, which it doesn't today. |
+| – | Stop takes the finished answer, else waits at most 3 s | It waited without an end. |
+| Nothing in the capture changes | the microphone's meter takes the loudest channel | Else "No sound from your microphone." could be false. |
 | – | a level that stands still counts as none | The meter keeps the last one. |
 | Silent for 60 seconds | 60 seconds that the page has seen | Levels are read only then. |
 | The page reads levels while visible | its clock stops too | Nothing should run unseen. |
