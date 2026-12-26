@@ -197,7 +197,7 @@ public final class RecordingController: ObservableObject {
     @Published public private(set) var calendarAccessUndetermined: Bool = false
 
     /// Today's next events for the popover's Up next (personal-context design
-    /// §1): in progress or later today, at most 3, meetings first. Empty
+    /// §1): in progress or later today, meetings first. Empty
     /// without access. Refreshed off the main actor by `refreshUpcomingEvents()`.
     @Published private(set) var upcomingEvents: [CalendarLookup.Upcoming] = []
 

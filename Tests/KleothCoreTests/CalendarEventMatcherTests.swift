@@ -160,7 +160,7 @@ import Foundation
     }
 }
 
-/// "Up next" in the popover (design §1): today's next events, at most three,
+/// "Up next" in the popover (design §1): today's next events,
 /// the ones with other people or a call link first.
 @Suite struct UpcomingEventsTests {
     let now = Date(timeIntervalSince1970: 1_758_708_000)
@@ -171,7 +171,7 @@ import Foundation
                           isCancelled: cancelled, declinedByUser: declined, otherAttendeeCount: others, linkText: link)
     }
 
-    @Test func runningAndLaterTodayOnlyMeetingsFirstAtMostThree() {
+    @Test func runningAndLaterTodayOnlyMeetingsFirst() {
         let ended = c("Ended", start: -7200, end: -60, others: 3)
         let running = c("Running", start: -600, end: 1200, others: 2)
         let focus = c("Focus", start: 300, end: 3600)
@@ -180,7 +180,7 @@ import Foundation
         let review = c("Review", start: 7200, end: 9000, others: 1)
         let tomorrow = c("Tomorrow", start: 9 * 3600, end: 10 * 3600, others: 2)
         let picked = UpcomingEvents.pick([tomorrow, review, sync, call, focus, running, ended], now: now, until: endOfDay)
-        #expect(picked.map(\.title) == ["Running", "Vendor call", "Sync"])
+        #expect(picked.map(\.title) == ["Running", "Vendor call", "Sync", "Review", "Focus"])
     }
 
     @Test func soloBlocksFillTheListWhenThereAreFewMeetings() {

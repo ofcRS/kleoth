@@ -29,9 +29,14 @@ struct MenuNextRows: View {
                         Button(MenuText.record) { Task { await controller.start(origin: .calendar, event: event.key) } }
                     }
                 }
-                if next.more > 0 {
-                    Button(showsAll ? MenuText.less : MenuText.more(next.more)) { self.showsAll.toggle() }
-                        .buttonStyle(.link)
+                if next.canShowLess || next.hidden > 0 {
+                    HStack(spacing: KleothMetrics.spacingS) {
+                        Button(next.canShowLess ? MenuText.less : MenuText.more(next.hidden)) { self.showsAll.toggle() }
+                            .buttonStyle(.link)
+                        if next.canShowLess && next.hidden > 0 {
+                            Text(MenuText.more(next.hidden)).font(KleothFont.small).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
         }

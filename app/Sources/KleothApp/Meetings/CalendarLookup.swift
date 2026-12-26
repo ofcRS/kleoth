@@ -32,7 +32,7 @@ enum CalendarLookup {
         !DemoMode.isOn && EKEventStore.authorizationStatus(for: .event) == .fullAccess
     }
 
-    /// The events of `meetingInfo`'s window around `date`, mapped for the
+    /// The events that can belong to a recording started at `date`, mapped for the
     /// matcher; nil without full access. Synchronous, for a call offer's
     /// text (`MeetingDetectionController`, cached there per source): the one
     /// store, on its queue, with the caller waiting.
@@ -52,26 +52,15 @@ enum CalendarLookup {
         }
     }
 
-    /// The event `CalendarEventMatcher.best` picks for a recording that ran
-    /// from `date` to `recordingEnd` (nil: only its start is known;
-    /// `serviceHint`: the detected service, e.g. "Zoom", whose link in the
-    /// event wins; `pinned`: the event an Up next row started it for, which
-    /// wins while it is near the recording); nil without full access or
-    /// without such an event.
-    static func meetingInfo(at date: Date, serviceHint: String?, pinned: CalendarEventKey? = nil,
-                            recordingEnd: Date? = nil) async -> Info? {
-        await events(near: date, pinned: pinned)?.best(at: date, service: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
-    }
-
-    /// Today's next events for Up next (`UpcomingEvents.pick`): the user's
-    /// own, in progress or later today, one row per occurrence, at most 3,
+    /// Today's next events for the menu's Next (`UpcomingEvents.pick`): all
+    /// of the user's own, in progress or later today, one row per occurrence,
     /// meetings first. Empty without full access.
-    static func upcoming(from now: Date, limit: Int = 3) async -> [Upcoming] {
+    static func upcoming(from now: Date) async -> [Upcoming] {
         let calendar = Calendar.current
         guard let endOfDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return [] }
         let rows: [Upcoming]? = await CalendarStore.shared.read { store in
             let pairs = events(in: store, from: now, to: endOfDay).map { (event: $0, candidate: candidate($0)) }
-            return UpcomingEvents.pick(pairs.map(\.candidate), now: now, until: endOfDay, limit: limit).compactMap { picked in
+            return UpcomingEvents.pick(pairs.map(\.candidate), now: now, until: endOfDay).compactMap { picked in
                 guard let key = picked.key else { return nil }
                 let title = picked.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let people = pairs.first { $0.candidate == picked }.flatMap { info($0.event)?.participants } ?? []

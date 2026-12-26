@@ -133,14 +133,22 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 12, day:
     }
 
     @Test func oneAndTheRest() {
-        #expect(next([]).shown == [] && next([]).more == 0)
-        #expect(next([60]).shown == [60] && next([60]).more == 0)
-        #expect(next([60, 120, 180]).shown == [60] && next([60, 120, 180]).more == 2)
-        #expect(next([60, 120, 180], showsAll: true).shown == [60, 120, 180] && next([60, 120, 180], showsAll: true).more == 2)
+        #expect(next([]).shown == [] && next([]).hidden == 0)
+        #expect(next([60]).shown == [60] && next([60]).hidden == 0 && !next([60], showsAll: true).canShowLess)
+        #expect(next([60, 120, 180]).shown == [60] && next([60, 120, 180]).hidden == 2)
+        let all = next([60, 120, 180], showsAll: true)
+        #expect(all.shown == [60, 120, 180] && all.hidden == 0 && all.canShowLess)
+    }
+
+    /// At most three are listed, and every one of today is counted.
+    @Test func aFullDay() {
+        let day: [TimeInterval] = [60, 120, 180, 240, 300, 360], all = next(day, showsAll: true)
+        #expect(next(day).hidden == 5 && !next(day).canShowLess)
+        #expect(all.shown == [60, 120, 180] && all.hidden == 3 && all.canShowLess)
     }
 
     @Test func oneThatHasEndedGoes() {
-        #expect(next([0, 120]).shown == [120] && next([0, 120]).more == 0)
+        #expect(next([0, 120]).shown == [120] && next([0, 120]).hidden == 0)
     }
 
     private func when(_ seconds: TimeInterval) -> String {
