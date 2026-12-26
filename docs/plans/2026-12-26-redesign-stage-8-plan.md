@@ -201,7 +201,7 @@ that, a muted or lost microphone isn't. Only what the page has seen counts: cove
 sound. It is text on the page, nothing else happens.
 
 The microphone's meter read only its first channel, while the file mixes all of them. A person on the second channel of two would have been told there is no
-sound. So the meter takes the loudest channel (`MicLevel.loudest`, `KleothCapture`), and the pill's bar gets the same. Nothing else in the capture changes.
+sound. So the meter takes the loudest channel (`LevelWord.storeLoudestRMS`, `KleothCapture`), and the pill's bar gets the same. Nothing else in the capture changes.
 
 **Reduce Motion:** the bars have no animation in either case. **VoiceOver:** "You, MacBook Air Microphone, sound" or "no sound" for the last second, no live region.
 
@@ -354,19 +354,19 @@ Failed screen starts, red in the menu: "Quit and reopen Kleoth to record the scr
 | Levels, silence | `Page/CallLevels.swift` (new) |
 | Where the window goes | `Window/CallPlace.swift` (new) |
 | One calendar read, Stop's rule | `Meetings/MeetingCalendar.swift`, `CalendarEvents.swift` (new) |
-| The loudest channel | `app/Sources/KleothCapture/AudioFormat.swift`, `MicCapture.swift` |
+| The loudest channel | `app/Sources/KleothCapture/ScreenRecording/LevelWord.swift`, `MicCapture.swift` |
 | What the status line said | `RecordingController.swift` (`windowMessage`), `Views/Window/WindowPieces.swift` |
 | The note | `ScreenRecording/ScreenRecordingNote.swift` (new), `ScreenRecordingRecord.swift` |
-| The menu | `app/…/Views/Menu/MenuView.swift`, `MenuNotices.swift`, `MenuLatestRows.swift`, `MenuRecording.swift` (from `Views/MenuView.swift`) |
-| The icon | `app/…/MenuBarIconView.swift` (from `KleothApp.swift`), two more pictures from one script |
+| The menu | `app/…/Views/Menu/MenuView.swift`, `MenuNotices.swift`, `MenuLatestRows.swift`, `MenuRecording.swift`, `MenuModel.swift` (from `Views/MenuView.swift`) |
+| The icon | `app/…/MenuBarIconView.swift` (from `KleothApp.swift`), which draws the other states over today's picture |
 | The call | `app/…/Meetings/LiveCalls.swift`, `Views/Window/CallPage.swift` (new), `WindowPieces.swift`, `MainWindow.swift`, `MainWindowView.swift` |
-| Checks | `app/…/DemoMenuChecks.swift` (new), `DemoCoverChecks.swift`, `DemoGlassControl.swift` (new) |
+| Checks | `app/…/DemoMenuChecks.swift`, `DemoCallChecks.swift` (new), `DemoCoverChecks.swift`, `DemoGlassControl.swift` (new) |
 
 ## What stays unchanged
 
 `start()`, `stop()` up to its calendar read, both captures, the lanes, quit and the launch pass; the pill, its bar, menu and faults; call
 detection; Check that's presses, card, preparation time and what they send; `meta.json`; `kleoth` and MCP; Shortcuts and `kleoth://`; the
-consent window; Settings; the meeting page after a call.
+consent window; Settings, but for the version while the settings can't be read; the meeting page after a call.
 
 ## Known limits
 
@@ -539,7 +539,7 @@ swift build --package-path app && swift test --package-path app
 KLEOTH_NO_INSTALL=1 KLEOTH_SMOKE_FRAMES="$D/smoke" bash app/make-app.sh release
 bash app/pill-film-check.sh --quick
 bun app/branding-src/demo/make-pages-data.ts "$D/data" --window
-for S in menu window page find cover pages rating settings; do
+for S in menu call window page find cover pages rating settings; do
   KLEOTH_DEMO_SCRIPT=$S KLEOTH_DEMO_FRAMES="$D/$S" caffeinate -d -u -i -s bash app/branding-src/demo/make-app-demos.sh "$D/data"
 done
 ```
@@ -623,3 +623,13 @@ The only list of departures. The builder keeps it true.
 | Silent for 60 seconds | 60 seconds that the page has seen | Levels are read only then. |
 | The page reads levels while visible | its clock stops too | Nothing should run unseen. |
 | "Mic dropped for 1.2 s at 3:12" | full sentences | They stay with the recording now. |
+
+**Built differently from this plan**
+
+| Plan | Built | Why |
+|---|---|---|
+| Two more icon files from a script | drawn in code over today's picture | One picture to change. |
+| The old menu split first, without a change | one commit with the new one | The parts are other ones now. |
+| One script, `menu` | two, `menu` and `call` | Two minutes less to wait for one of them. |
+| "Buttons on a cover" passes or fails | also "incomplete", exit 3, when the bare window's never changed | Else a run that compared nothing would pass. |
+| A message over the list goes with the next try | also with the window | It says what a click there couldn't do. |

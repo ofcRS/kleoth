@@ -15,7 +15,7 @@ server. It is free and open source (Apache-2.0).
 
 ## How it works
 
-1. **Record.** Click **Start Recording** in the menu bar, hover the pill at the edge of your screen
+1. **Record.** Click **Record Meeting** in the menu bar, hover the pill at the edge of your screen
    (shown while dictation is on) and click **Meeting**, press your global hotkey, use
    `kleoth://record` from a script or Raycast, or click **Record** when the pill asks at the start
    of a call ([call detection](#calls-that-ask-to-be-recorded), off by default). Kleoth records two
@@ -26,7 +26,9 @@ server. It is free and open source (Apache-2.0).
    and one for the system audio, and **Stop**. A system meter that stays flat while others talk
    means Kleoth isn't allowed to record system audio (*Privacy & Security → Screen & System Audio
    Recording*). Stopping shows "Meeting saved" for a few seconds; click it to open the
-   meeting.
+   meeting. During the call Kleoth's window has a page for it: click the red strip over the list. It shows
+   the time, both levels, what Check that answered and the summary from last time. With calendar access the event's
+   title and people are there too; the event is read once per recording, and nothing new is sent.
 2. **Transcribe.** On device by default, with Whisper large-v3 turbo through
    [WhisperKit](https://github.com/argmaxinc/WhisperKit) on the Apple Neural Engine. It is free,
    offline after a one-time ~600 MB model download, and needs no key. The language is detected

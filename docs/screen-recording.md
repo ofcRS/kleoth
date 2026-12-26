@@ -18,7 +18,7 @@ export yet.** If you need a link to send someone, Loom still does that and Kleot
 
 ## How it works
 
-1. **Start.** Pick "Record screen…" in the menu-bar popover, or hover the pill at the edge of your
+1. **Start.** Click **Record Screen** in the menu bar, or hover the pill at the edge of your
    screen (shown while dictation is on) and click **Screen**.
 2. **Pick what to record.** The screen dims. Drag a region, or press Return for the whole display.
    Esc cancels. Kleoth's own windows (the pill, the picker, the toolbar) are never in the frame.
@@ -28,7 +28,8 @@ export yet.** If you need a link to send someone, Loom still does that and Kleot
 4. **Stop.** The file lands in `~/Kleoth/screen-recordings/` as an H.264 MP4, at most 1920 px on the
    long edge and 30 fps, about 22 MB per minute. System audio and mic are mixed into one track. Quitting
    mid-recording asks first and still saves the file. A recording interrupted by a crash is
-   recovered on the next launch.
+   recovered on the next launch. What went wrong (no microphone, a sound that dropped out) is said on
+   the recording's page.
 5. **Read it.** Each recording is transcribed on device right after it is saved. Under **Screen recordings**
    in Kleoth's window (⌘3), the viewer shows the transcript beside the video. The current word is highlighted,
    clicking a word seeks, and double-clicking a word or the title corrects it. Older recordings

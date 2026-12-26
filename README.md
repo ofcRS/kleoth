@@ -75,7 +75,7 @@ your Mac unless you choose cloud transcription.
 
 ## Screen recording: Loom-style, local (beta)
 
-Pick "Record screen…" in the menu-bar popover (or hover the pill, shown while dictation is on, and click **Screen**), drag
+Click **Record Screen** in the menu bar (or hover the pill, shown while dictation is on, and click **Screen**), drag
 a region or take the whole display, and Kleoth records it with system audio **and** your microphone as one small H.264 MP4 (about 22 MB
 per minute) in `~/Kleoth/screen-recordings/`. Each recording is transcribed on device afterwards
 and opens in a viewer with the transcript beside the video: the spoken word is highlighted, clicking
@@ -154,8 +154,8 @@ macOS remembers the choice.
 
 ### Updates
 
-From 0.5.5, Kleoth checks once a day for a new version. When there is one, the menu-bar popover
-says **New version of Kleoth is available**: click **Update**, read what's new, and install. Kleoth
+From 0.5.5, Kleoth checks once a day for a new version. When there is one, the menu bar
+window says **Kleoth … is available**: click **Update**, read what's new, and install. Kleoth
 reopens as the new version, with no first-launch warning this time. It never installs during a
 meeting, its transcription, a screen recording or a dictation, and installs only updates signed
 with its own key. Turn the daily check off in Settings → General. Versions before 0.5.5 update by
@@ -183,18 +183,18 @@ The first launch opens a short welcome window: your name, recording consent, mic
 system-audio access, and the speech-model download. After that, Kleoth lives in the menu bar (the
 lyre).
 
-- **Record a meeting.** Click the lyre → **Start Recording**, hover the pill (shown while dictation is
+- **Record a meeting.** Click the lyre → **Record Meeting**, hover the pill (shown while dictation is
   on) and click **Meeting**, or press your recording hotkey. With **Offer to record calls** on
   (Settings → Meetings, off by default), the pill also asks when Zoom, Teams, Google Meet or another
   app starts using the microphone; nothing is recorded until you click **Record**. However you
   started it, the pill shows the meeting bar while it records — elapsed time, a mic and a
-  system-audio meter, and **Stop**; **Stop Recording** in the popover works too. Open the meeting
+  system-audio meter, and **Stop**; **Stop** in the menu bar and in Kleoth's window works too. Open the meeting
   and click **Transcribe** (free, on device), or turn on automatic transcription in Settings →
   Meetings. If an AI provider is available, the summary follows. Everything is also on disk in
   `~/Kleoth/meeting-<timestamp>/`.
 - **Dictate.** Turn on dictation in Settings → Dictation, allow Accessibility, and give it an
-  ElevenLabs key when it asks. Then hold **fn+shift** in any app, speak, and let go.
-- **Record your screen.** Click the lyre → **Record screen…**, drag a region or press Return for
+  ElevenLabs key when it asks. Then hold **fn+shift** in any app, speak, and let go. Or click the lyre → **Dictate**.
+- **Record your screen.** Click the lyre → **Record Screen**, drag a region or press Return for
   the whole display, and click **Stop** in the pill's toolbar. The recording is transcribed on
   device and opens under Screen recordings.
 
