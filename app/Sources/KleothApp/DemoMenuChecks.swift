@@ -254,6 +254,10 @@ extension DemoDirector {
         await hold(1.1)
         await page.click(on: "Stop", all: true)
         check(MenuModel.shared.demoStops == stops + 2, "both: a later one stops the other")
+        show(.recording, recording, screen, provider)
+        await hold(0.2)
+        await page.click(on: "Stop", all: true)
+        check(MenuModel.shared.demoStops == stops + 3, "both: the meeting's Stop works right after the screen's")
         await hold(1.1)
 
         // Dictate waits until the menu is gone.

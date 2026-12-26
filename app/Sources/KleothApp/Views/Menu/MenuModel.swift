@@ -19,6 +19,7 @@ import SwiftUI
     private let reader = MeetingListFacts()
     private var isStarting = false
     private var stopped: ContinuousClock.Instant?
+    private var meetingStopped: ContinuousClock.Instant?
 
     private init() {}
 
@@ -39,16 +40,30 @@ import SwiftUI
         if !Task.isCancelled, read != tasks { tasks = read }
     }
 
-    /// With a meeting and the screen recorded together, the other Stop comes to the same place: the second click doesn't count there either.
-    func stop(_ stop: () -> Void) {
-        guard takesStart else { return }
+    /// Always works: the meeting's Stop is on top and never moves.
+    func stopMeeting(_ stop: () -> Void) {
+        meetingStopped = .now
+        stopNow(stop)
+    }
+
+    /// With both recorded, this Stop moves up to where the meeting's was: right after that one it is the second click.
+    func stopScreen(_ stop: () -> Void) {
+        guard isPast(meetingStopped) else { return }
+        stopNow(stop)
+    }
+
+    private func stopNow(_ stop: () -> Void) {
         stopped = .now
         if DemoMode.isOn { demoStops += 1 }
         stop()
     }
 
+    private func isPast(_ stop: ContinuousClock.Instant?) -> Bool {
+        AfterStop.startCounts(sinceStop: stop.map { $0.duration(to: .now) / .seconds(1) })
+    }
+
     /// Not right after Stop (`AfterStop`). Only the menu's own starts ask.
-    var takesStart: Bool { AfterStop.startCounts(sinceStop: stopped.map { $0.duration(to: .now) / .seconds(1) }) }
+    var takesStart: Bool { isPast(stopped) }
 
     func start(_ start: () -> Void) {
         guard takesStart else { return }

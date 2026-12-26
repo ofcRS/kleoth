@@ -115,7 +115,7 @@ settings can't be read it is off without that sentence: nobody knows then, and t
 **A failed start** is red under the buttons until the next try, for a meeting (`startFailure`) and for the screen (today
 `lastStopDetail`, which also held notes about good recordings: these go to their file, below).
 
-**After Stop** in the menu its starts and the other Stop do nothing for 1 s (`AfterStop`): Record Meeting, or that Stop, comes to where Stop was. Only there; the shortcut, the pill and links
+**After Stop** in the menu its starts do nothing for 1 s (`AfterStop`): Record Meeting comes to where Stop was. The screen's Stop waits as long after the meeting's, which always works. Only there; the shortcut, the pill and links
 start at once.
 
 **Next** comes from `upcomingEvents` (all of today's, read when the window opens, only with calendar access). One row, Record,
@@ -379,7 +379,7 @@ consent window; Settings, but for the version while the settings can't be read; 
 - The menu window can't be higher than the screen. All at once it needs 776 pt; a screen with less cuts its end, as today. Notices one at a
   time make that rarer.
 - The strip's clock runs also when nobody sees it (0.6 % of one core, as today).
-- A calendar event that is added or changed after the read isn't seen at Stop. A meeting without a title from the calendar is looked up again by Transcribe, as today.
+- A calendar event that is added or changed after the read isn't seen at Stop if the first answer already had a match. A meeting without a title from the calendar is looked up again by Transcribe, as today.
 - A failure that couldn't be written into `status.json` (a full or locked disk) is said on the meeting for this launch and has no dot.
 
 ## Review Focus
@@ -616,7 +616,7 @@ The only list of departures. The builder keeps it true.
 | Last time with check boxes (mockup) | open tasks as text | The design says "shows"; they are ticked on that meeting's page. |
 | "Open Library" (mockup) | Open Kleoth | The design's own words. |
 | – | Record Screen while a meeting records | 0.15.0 had it, and the pill can be hidden. |
-| – | after Stop the menu starts and stops nothing for 1 s | Record Meeting, or the other Stop, comes to where Stop was. |
+| – | after Stop the menu starts nothing for 1 s; nor does the screen's Stop work right after the meeting's | Record Meeting, or that Stop, comes to where Stop was. |
 | "2 more today" opens the others | up to three are listed, and the number of the rest stands beside "Show Less" | The number was wrong on a full day. |
 | – | `kleoth://summarize-latest` brings the window when it can't start | A link has no dialog, and the menu has no status line now. |
 

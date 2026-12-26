@@ -16,8 +16,8 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if controller.isRecording { MenuMeeting(since: controller.recordingSince) { model.stop { Task { await controller.stop() } } } }
-            if screen.isRecordingNow { MenuScreen(since: screen.since) { model.stop { screen.stop() } } }
+            if controller.isRecording { MenuMeeting(since: controller.recordingSince) { model.stopMeeting { Task { await controller.stop() } } } }
+            if screen.isRecordingNow { MenuScreen(since: screen.since) { model.stopScreen { screen.stop() } } }
             if !isRecording && !controller.consentAcknowledged { ConsentView() }
             MenuNotices(isRecording: isRecording)
             if !(controller.isRecording && screen.isRecordingNow) {
