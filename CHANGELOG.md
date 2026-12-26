@@ -2,21 +2,29 @@
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-26
+
 ### Added
 
-- ⌘K finds in meetings, dictations and screen recordings. A found word opens the page at that word.
-- ⌘F finds on a meeting's page, ⌘G goes to the next.
+- ⌘K searches meetings, what was said, summaries and tasks, dictations and screen recordings. Return opens the meeting at the found words.
+- ⌘F searches in the open meeting, with a count and arrows. ⌘G goes to the next.
 
 ### Changed
 
-- The list's search field opens ⌘K. Show All there filters the list as the field did.
-- macOS may ask once for the Keychain after this update: click Always Allow.
+- The search field in the meetings list opens ⌘K. Show All puts all meetings found into the list.
+- After the update macOS asks for the Keychain once: click Always Allow.
 
 ### Fixed
 
-- A long meeting opens at a far turn at once.
+- A new title could be lost when a summary finished while you typed, or when you quit.
+- Scrolling with an ordinary mouse wheel didn't always stop the page from following the player.
+- Going to a far turn in a three-hour meeting took up to 21 seconds. It takes about one.
 - A title that waited for a missing disk no longer replaces a newer one.
 - Transcribe on another selection was ignored while the AI's status loaded.
+
+### Known
+
+- A three-hour meeting is slow to open. The window can stall for a few seconds.
 
 ## [0.14.0] — 2026-12-25
 
