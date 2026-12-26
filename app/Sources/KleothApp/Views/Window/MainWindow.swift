@@ -347,6 +347,13 @@ import SwiftUI
         }
     }
 
+    /// Written before it returns.
+    func saveTitlesAtQuit() {
+        title.leave()
+        MeetingPageModel.shown?.title.leave()
+        RecordingController.shared?.writeWaitingTitles(isQuitting: true)
+    }
+
     // MARK: - Dictations
 
     func readDictations() {

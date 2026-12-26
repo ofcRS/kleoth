@@ -155,6 +155,15 @@ extension DemoDirector {
             await hold(0.4)
             check(saved(ines) == "Call with Ines" && field() != nil, "a title typed on the page too")
             await window.press(.escape)
+            await hold(0.3)
+            for title in ["Named at the quit", "Call with Ines"] {
+                _ = await window.click(on: saved(ines) ?? "")
+                await hold(0.3)
+                type(title)
+                main.saveTitlesAtQuit()
+                check(saved(ines) == title, "and one in the page's field when Kleoth quits (\(saved(ines) ?? "none"))")
+                await hold(0.3)
+            }
         } else { check(false, "the title on the page can be clicked") }
 
         // A sheet comes first.
