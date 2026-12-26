@@ -403,38 +403,60 @@ extension DemoDirector {
 
         // MARK: The buttons on a cover
 
-        for (appearance, name, day) in [(NSAppearance.Name.aqua, "light, on a dark cover", wide), (.darkAqua, "dark, on a light cover", light)] {
+        // Where both changed, to dark and to light. Without one of each this proves nothing.
+        var compared: Set<Bool> = []
+        let sides = [(NSAppearance.Name.aqua, "light, on a dark cover", wide, Color(red: 0.06, green: 0.1, blue: 0.12)),
+                      (.darkAqua, "dark, on a light cover", light, Color(red: 0.94, green: 0.91, blue: 0.84))]
+        for (appearance, name, day, colour) in sides {
             let window = await history(appearance)
             guard let page = await open(day) else { return }
+            let control = DemoGlassControl(colour, size: size, appearance: appearance)
             let isDark = appearance == .darkAqua
             for (offset, isOnCover, place) in [(page.rest, true, "opened"), (.greatestFiniteMagnitude, false, "scrolled down"), (page.rest, true, "and back")] {
-                let start = CACurrentMediaTime()
+                let start = CACurrentMediaTime(), wants = isOnCover != isDark
+                var ours = false, others = false
                 // It can take long in a window that nobody sees. Without this the next check would prove nothing.
-                func follows(within seconds: Double) async -> Bool {
+                func follow(within seconds: Double) async {
                     window.scroll(to: offset)
+                    control.scroll(onCover: isOnCover)
                     let start = CACurrentMediaTime()
-                    while true {
-                        if window.buttons(2).allSatisfy({ ($0.glass < 0.3) == (isOnCover != isDark) }) { return true }
-                        guard CACurrentMediaTime() - start < seconds else { return false }
+                    while CACurrentMediaTime() - start < seconds, !ours || (!others && !compared.contains(wants)) {
+                        if !ours { ours = DemoGlassControl.isDark(window) == wants }
+                        if !others { others = control.isDark == wants }
                         await hold(0.05)
                     }
                 }
-                // The window server may have been busy: once more. Glass that fails twice is a fault of ours.
-                var isFollowing = await follows(within: Self.isScreenLocked ? 5 : 40)
-                if !isFollowing, !Self.isScreenLocked {
+                // The window server may have been busy: once more.
+                await follow(within: Self.isScreenLocked ? 5 : 40)
+                if !ours, !Self.isScreenLocked {
                     window.scroll(to: isOnCover ? .greatestFiniteMagnitude : page.rest)
+                    control.scroll(onCover: !isOnCover)
                     await hold(1)
-                    isFollowing = await follows(within: 40)
+                    others = false
+                    await follow(within: 40)
                 }
-                let what = "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)"
+                if ours, others, place != "opened" { compared.insert(wants) }
+                let what = "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s, a bare window's \(others ? "too" : "doesn't"))"
+                let verdict = DemoGlassControl.verdict(ours: ours, control: others)
+                switch verdict {
+                case .follows: check(true, what)
                 // Nothing is composited behind a locked screen.
-                if !isFollowing, Self.isScreenLocked { skip(what) } else { check(isFollowing, what) }
+                case _ where Self.isScreenLocked: skip(what)
+                case .fails: check(false, what)
+                case .notChecked: skip(what, because: "macOS doesn't change the glass of a bare window either")
+                }
                 await window.settleGlass()
                 let contrast = window.buttons(2).map { ($0.contrast * 10).rounded() / 10 }
-                check(contrast.count == 2 && contrast.allSatisfy { $0 > 4.5 }, "\(name), \(place): Copy and … can be read (\(contrast))")
+                let readable = "\(name), \(place): Copy and … can be read (\(contrast))"
+                if verdict == .follows { check(contrast.count == 2 && contrast.allSatisfy { $0 > 4.5 }, readable) }
+                else { skip(readable, because: "their glass didn't change") }
                 add(window, "\(name), \(place)")
             }
             window.close()
+            control.close()
+        }
+        for (isDark, name) in [(true, "dark"), (false, "light")] where !compared.contains(isDark) {
+            incomplete.append("no glass changed to \(name) in our window and in a bare one: run it again, with the screen on and unlocked")
         }
 
         // MARK: Colours
