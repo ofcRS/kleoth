@@ -133,8 +133,8 @@ with their own login; the local server and Apple's model never leave the machine
 ## Install
 
 <!-- release:start — generated from app/bundle/Info.plist + app/dist by `bun marketing/sync.ts apply` -->
-**[⬇ Download Kleoth-0.15.0.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.15.0/Kleoth-0.15.0.dmg)**
-(16.0 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.15.0/Kleoth-0.15.0.dmg.sha256))
+**[⬇ Download Kleoth-0.16.0.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.16.0/Kleoth-0.16.0.dmg)**
+(16.4 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.16.0/Kleoth-0.16.0.dmg.sha256))
 — or browse all [Releases](../../releases).
 <!-- release:end -->
 

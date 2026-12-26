@@ -1021,8 +1021,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   release smoke test, the `window` and `find` scripts, every state as pictures. `page` on an unlocked screen: 245 of 247; the two are
   the toolbar buttons' glass staying light over dark, and a bare window without our code does it too. Not yet: real keys and a mouse in
   the running app, VoiceOver, full screen, macOS 14–15, a real library.
-- Not released (`feature/redesign-8-menu-bar`, 2026-12-26): redesign stage 8, the menu bar and the call page. Verified: core 1919 / CLI 25 /
-  capture 125, both builds, the release smoke test, the `page` script on an unlocked screen, `menu` and `call`, every state as pictures. Not yet: a real call
-  and calendar, Dictate into another app, the icon and the levels by eye, VoiceOver, macOS 14–15, full screen; the README's popover picture is the old one.
+- v0.16.0 (`feature/redesign-8-menu-bar`, 2026-12-26): redesign stage 8, the menu bar and the call page. Verified: core 1919 / CLI 25 /
+  capture 125, both builds, the release smoke test, the `menu` (141 checks), `call` (78), `window` (228) and `find` (136) scripts, every
+  state as pictures. `page` on an unlocked screen: 243 ok, none failed; 4 comparisons of the buttons' glass not made, because macOS didn't
+  change a bare window's glass either. Not yet: a real call and calendar, Dictate from the menu into another app, the icon and the levels
+  by eye, VoiceOver, full screen, macOS 14–15; the README's popover picture is the old one.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

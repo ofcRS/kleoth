@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-26
+
 ### Added
 
 - A page for the running call: the time, both sides' sound, answers of Check that, and the summary from last time. Click the red strip over the list.
@@ -16,6 +18,7 @@
 - What went wrong in a screen recording stays with it, on its page.
 - Stop waits at most 3 seconds for the calendar.
 - `kleoth://summarize-latest` opens the window and says why when it can't start.
+- After the update macOS asks for the Keychain once: click Always Allow.
 
 ### Fixed
 
