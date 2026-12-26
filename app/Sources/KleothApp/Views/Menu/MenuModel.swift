@@ -39,8 +39,11 @@ import SwiftUI
         if !Task.isCancelled, read != tasks { tasks = read }
     }
 
+    /// With a meeting and the screen recorded together, the other Stop comes to the same place: the second click doesn't count there either.
     func stop(_ stop: () -> Void) {
+        guard takesStart else { return }
         stopped = .now
+        if DemoMode.isOn { demoStops += 1 }
         stop()
     }
 
@@ -77,6 +80,7 @@ import SwiftUI
     }
     /// One for each start that a demo launch leaves out: whether the menu was still open.
     private(set) var demoStarts: [Bool] = []
+    private(set) var demoStops = 0
 }
 
 /// Tells the model which window the menu is in.

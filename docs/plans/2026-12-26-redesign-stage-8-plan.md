@@ -115,7 +115,7 @@ settings can't be read it is off without that sentence: nobody knows then, and t
 **A failed start** is red under the buttons until the next try, for a meeting (`startFailure`) and for the screen (today
 `lastStopDetail`, which also held notes about good recordings: these go to their file, below).
 
-**After Stop** in the menu its starts do nothing for 1 s (`AfterStop`): Record Meeting comes to where Stop was. Only there; the shortcut, the pill and links
+**After Stop** in the menu its starts and the other Stop do nothing for 1 s (`AfterStop`): Record Meeting, or that Stop, comes to where Stop was. Only there; the shortcut, the pill and links
 start at once.
 
 **Next** comes from `upcomingEvents` (all of today's, read when the window opens, only with calendar access). One row, Record,
@@ -616,7 +616,7 @@ The only list of departures. The builder keeps it true.
 | Last time with check boxes (mockup) | open tasks as text | The design says "shows"; they are ticked on that meeting's page. |
 | "Open Library" (mockup) | Open Kleoth | The design's own words. |
 | – | Record Screen while a meeting records | 0.15.0 had it, and the pill can be hidden. |
-| – | after Stop the menu starts nothing for 1 s | Record Meeting comes to where Stop was. |
+| – | after Stop the menu starts and stops nothing for 1 s | Record Meeting, or the other Stop, comes to where Stop was. |
 | "2 more today" opens the others | up to three are listed, and the number of the rest stands beside "Show Less" | The number was wrong on a full day. |
 | – | `kleoth://summarize-latest` brings the window when it can't start | A link has no dialog, and the menu has no status line now. |
 

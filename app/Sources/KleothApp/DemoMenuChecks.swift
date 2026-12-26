@@ -241,6 +241,21 @@ extension DemoDirector {
             check(MenuModel.shared.demoStarts.count == before + 1, "\(state.rawValue): a later one does")
         }
 
+        // With both recorded, the screen's Stop comes to where the meeting's was.
+        await hold(1.1)
+        show(.both, recording, screen, provider)
+        await hold(0.3)
+        let stops = MenuModel.shared.demoStops
+        check(await page.click(on: "Stop", all: true), "both: Stop is there")
+        show(.screen, recording, screen, provider)
+        await hold(0.2)
+        check(await page.click(on: "Stop", all: true), "both: the other Stop is there")
+        check(MenuModel.shared.demoStops == stops + 1, "both: a second click on Stop stops only one")
+        await hold(1.1)
+        await page.click(on: "Stop", all: true)
+        check(MenuModel.shared.demoStops == stops + 2, "both: a later one stops the other")
+        await hold(1.1)
+
         // Dictate waits until the menu is gone.
         let starts = MenuModel.shared.demoStarts.count
         let dictate = page.lines(all: true).first { $0.text.contains("Dictate") && !$0.text.contains("Dictated") }
