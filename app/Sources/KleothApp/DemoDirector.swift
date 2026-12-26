@@ -54,9 +54,10 @@ final class DemoDirector {
         /// Find used: the panel, its keys, what it finds, Show All, ⌘F on a page, then the pictures. Out of
         /// sight (`DemoFindChecks.swift`).
         case find
-        /// The menu bar window in a real `MenuBarExtra`, and the page of a running call in the window, with a made-up recorder.
-        /// Out of sight (`DemoMenuChecks.swift`).
+        /// The menu bar window in a real `MenuBarExtra`, and its icon. Out of sight (`DemoMenuChecks.swift`).
         case menu
+        /// The page of a running call in the window, with a made-up recorder. Out of sight (`DemoCallChecks.swift`).
+        case call
         /// The packaged-app smoke test (`app/smoke-test.sh`): the window's three
         /// lists with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
@@ -189,6 +190,8 @@ final class DemoDirector {
     private var caption = ""
     /// What went wrong: any entry makes the run exit 1.
     var failures: [String] = []
+    /// What had to be seen once and wasn't: any entry makes the run exit 3, not passed.
+    var incomplete: [String] = []
     /// What a locked screen doesn't let us see, or a busy Mac measure. Before a release one run without any.
     private var notChecked = 0
     /// Of the last minute, if more wanted to run than the Mac has cores.
@@ -197,6 +200,7 @@ final class DemoDirector {
         guard getloadavg(&load, 1) == 1, load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) else { return nil }
         return load[0]
     }
+    static var isDisplayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
     static var isScreenLocked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
     func skip(_ what: String, because reason: String = "the screen is locked") {
         notChecked += 1
@@ -220,7 +224,7 @@ final class DemoDirector {
         // Wide enough for the viewer's side-by-side layout (video left,
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1320, height: 680)
-        case .cover, .rating, .pages, .page, .settings, .window, .find, .menu: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: return CGSize(width: 700, height: 760)   // the meeting page alone
         }
     }
 
@@ -232,11 +236,13 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover, .window, .find, .menu].contains(script) ? 600 : 150))
+            // `page` waits up to 80 s for the glass at each of six places.
+            let limit = script == .page ? 900 : [.settings, .pages, .cover, .window, .find, .menu, .call].contains(script) ? 600 : 150
+            try? await Task.sleep(for: .seconds(limit))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.cover, .rating, .pages, .page, .settings, .window, .find, .menu].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
@@ -246,6 +252,7 @@ final class DemoDirector {
                 case .window: await windowScript(recording, dictation, screen)
                 case .find: await findScript(recording, dictation, screen)
                 case .menu: await menuScript(recording, dictation, screen)
+                case .call: await callScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
                 return end(hold: 0)
@@ -265,7 +272,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover, .rating, .pages, .page, .settings, .window, .find, .menu: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -286,6 +293,10 @@ final class DemoDirector {
         guard failures.isEmpty else {
             failures.forEach { Self.report("\(script) failed: \($0)") }
             exit(1)
+        }
+        guard incomplete.isEmpty else {
+            incomplete.forEach { Self.report("\(script) incomplete: \($0)") }
+            exit(3)
         }
         // `smoke-test.sh` looks for its line as well as the exit status.
         Self.report(script == .smoke ? "smoke passed: \(written) screens" : "wrote \(written) frames")
@@ -627,7 +638,7 @@ final class DemoDirector {
             .padding(KleothMetrics.spacingS), 300, 330, "rows, selected")
             recording.showInDemo(startFailure: startFailure, providerStatus: codex)
             await draw(WindowNotices().padding(), 304, 80, "over the list, failed start")
-            await draw(RecordingStrip(since: Date(timeIntervalSinceNow: -754)) {}.padding(), 304, 80, "over the list, recording")
+            await draw(RecordingStrip(title: "Harbour timetable review with the ferry company", since: Date(timeIntervalSinceNow: -754)) {} stop: {}.padding(), 252, 80, "over the narrowest list, recording")
 
             // The menu bar window and what can stand in it.
             screen.reloadRecordings()

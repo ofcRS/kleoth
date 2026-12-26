@@ -205,6 +205,9 @@ public final class RecordingController: ObservableObject {
     /// downloading at launch; `nil` when idle or already available.
     @Published public var modelDownloadProgress: Double?
 
+    /// What a click in the window could not do: the window says it, over its list, until ✕ or a click that works.
+    @Published var windowMessage: String?
+
     /// Fractional upload progress (0…1) while a SOTA (ElevenLabs Scribe)
     /// transcription's audio is being uploaded; `nil` when not uploading. Scribe
     /// then transcribes server-side with no further progress, so once this
@@ -1879,7 +1882,7 @@ public final class RecordingController: ObservableObject {
         guard !isProcessingMeeting(meetingDir) else {
             let title = loadMetadata(in: meetingDir).title
             let work = meetingWork[meetingDir.standardizedFileURL.path] == .summarizing ? "summarizing" : "transcribing"
-            statusMessage = "\"\(title)\" is still \(work) — rename its speakers when it finishes."
+            windowMessage = "\"\(title)\" is still \(work) — rename its speakers when it finishes."
             return
         }
         do {
@@ -1920,8 +1923,9 @@ public final class RecordingController: ObservableObject {
             loadRecentMeetings()
             contentRevision &+= 1
             statusMessage = "Updated speaker names."
+            windowMessage = nil
         } catch {
-            statusMessage = "Could not rename speakers: \(error.localizedDescription)"
+            windowMessage = "Could not rename speakers: \(error.localizedDescription)"
         }
     }
 
@@ -1967,10 +1971,11 @@ public final class RecordingController: ObservableObject {
 
         if !trashedTitles.isEmpty { loadRecentMeetings() }
 
+        windowMessage = nil
         if let failure {
-            statusMessage = "Could not delete: \(failure)"
+            windowMessage = "Could not delete: \(failure)"
         } else if !busyTitles.isEmpty {
-            statusMessage = busyTitles.count == 1
+            windowMessage = busyTitles.count == 1
                 ? "Skipped \"\(busyTitles[0])\" — still transcribing."
                 : "Skipped \(busyTitles.count) meetings — still transcribing."
         } else if trashedTitles.count == 1 {
@@ -2021,10 +2026,11 @@ public final class RecordingController: ObservableObject {
             contentRevision &+= 1
         }
 
+        windowMessage = nil
         if let failure {
-            statusMessage = "Could not remove transcription: \(failure)"
+            windowMessage = "Could not remove transcription: \(failure)"
         } else if !busyTitles.isEmpty {
-            statusMessage = busyTitles.count == 1
+            windowMessage = busyTitles.count == 1
                 ? "Skipped \"\(busyTitles[0])\" — still transcribing."
                 : "Skipped \(busyTitles.count) meetings — still transcribing."
         } else if revertedTitles.count == 1 {

@@ -111,7 +111,7 @@ private struct MenuNoticeCard: View {
     }
 }
 
-private struct MenuCloseButton: View {
+struct MenuCloseButton: View {
     let action: () -> Void
 
     var body: some View {

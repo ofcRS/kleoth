@@ -76,7 +76,7 @@ public struct CheckedAnswer: Sendable, Equatable, Identifiable {
 
     /// The presses that were answered, in order of time. `id` is the place in
     /// the file, which only grows.
-    static func all(in log: LiveCheckLog?) -> [CheckedAnswer] {
+    public static func all(in log: LiveCheckLog?) -> [CheckedAnswer] {
         let answers = (log?.checks ?? []).enumerated().compactMap { index, entry -> CheckedAnswer? in
             guard entry.kind == nil || entry.kind == LiveCheckEntry.Kind.press, entry.outcome == "answered",
                   let reply = entry.answer, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }

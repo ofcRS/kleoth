@@ -142,6 +142,16 @@ private func event(_ title: String, at minutes: Double, length: Double = 60, peo
 }
 
 @Suite struct LiveCallTests {
+    @Test func theIdOutlivesTheFolder() throws {
+        let name = "kleoth-invented-\(UUID().uuidString)"
+        let folder = URL(fileURLWithPath: "/private/tmp/\(name)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = LiveCall.id(folder)
+        #expect(id == "/tmp/\(name)" && id == LiveCall.id(URL(fileURLWithPath: "/tmp/\(name)")))
+        try FileManager.default.removeItem(at: folder)
+        #expect(LiveCall.id(folder) == id)
+    }
+
     @Test func titleAndLine() {
         var call = LiveCall(folder: URL(fileURLWithPath: "/tmp/kleoth-invented/meeting-1"), since: start)
         #expect(call.title(calendar: calendar, locale: british) == "Meeting at 15:04")

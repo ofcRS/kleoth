@@ -193,33 +193,61 @@ struct WindowSearchField: View {
 struct WindowNotices: View {
     @EnvironmentObject private var controller: RecordingController
     @ObservedObject private var access = SettingsAccess.shared
+    @ObservedObject private var live = LiveCalls.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
             if let since = controller.recordingSince {
-                RecordingStrip(since: since) { Task { await controller.stop() } }
+                RecordingStrip(title: live.current?.title, since: since) {
+                    if let call = live.current { MainWindow.shared.open(call: call) }
+                } stop: {
+                    Task { await controller.stop() }
+                }
             }
             if let failure = controller.startFailure { StartFailureLine(failure) }
+            if let message = controller.windowMessage {
+                HStack(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingS) {
+                    KleothStatusLabel(message, systemImage: "exclamationmark.triangle.fill", tone: .pending)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MenuCloseButton { controller.windowMessage = nil }
+                }
+            }
             if case .unavailable = access.availability { SettingsUnavailableNotice(access: access) }
         }
     }
 }
 
-/// A meeting is being recorded.
+/// A meeting is being recorded: the list's row for the call. A click opens its page.
 struct RecordingStrip: View {
+    let title: String?
     let since: Date
+    let open: () -> Void
     let stop: () -> Void
 
     var body: some View {
         HStack(spacing: KleothMetrics.spacingS) {
-            Image(systemName: "record.circle").accessibilityHidden(true)
-            Text("Recording").fontWeight(.semibold)
-            TimelineView(.periodic(from: since, by: 1)) { context in
-                Text(ElapsedFormatter.string(seconds: max(0, Int(context.date.timeIntervalSince(since)))))
-                    .monospacedDigit()
-                    .fixedSize()
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let title {
+                        Text(title)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    HStack(spacing: KleothMetrics.spacingXS) {
+                        Image(systemName: "record.circle").accessibilityHidden(true)
+                        Text("Recording ·")
+                        ElapsedClock(since: since)
+                    }
+                    .font(KleothFont.small)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .accessibilityHint(MeetingText.openCall)
             Button(action: stop) {
                 Label("Stop", systemImage: "stop.fill")
                     .padding(.horizontal, KleothMetrics.spacingS)
@@ -228,7 +256,7 @@ struct RecordingStrip: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop recording")
+            .accessibilityLabel(MeetingText.stopRecording)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, KleothMetrics.spacingM)

@@ -7,6 +7,12 @@ public struct LastTime: Sendable, Equatable {
     /// Those not ticked; all of them when the ticks can't be read.
     public var openTasks: [String]
 
+    public init(date: Date, summary: String, openTasks: [String]) {
+        self.date = date
+        self.summary = summary
+        self.openTasks = openTasks
+    }
+
     /// Reads the meetings' folders: never on the main thread.
     public static func find(for call: LiveCall, in outputDir: URL) -> LastTime? {
         guard let event = call.event else { return nil }

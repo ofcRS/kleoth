@@ -10,6 +10,7 @@ extension DemoDirector {
         guard let board = ownClipboard() else { return }
         defer { board.releaseGlobally() }
         recording.userName = "Wren"
+        guard !Self.isDisplayAsleep else { return failures.append("the display is asleep: nothing can be captured") }
         let codex = SettingsState.status(summary: .success(.init(provider: .codex, model: "", fellThroughFrom: nil)), dictation: .failure(.noProvider))
         recording.showInDemo(providerStatus: codex)
         await menuWindowChecks(recording, dictation, screen, codex)
@@ -268,7 +269,7 @@ private struct DemoMenuLabel: View {
     var body: some View { MenuBarIconView(isRecording: recording.isRecording || screen.isActive) }
 }
 
-/// The app's window and its menu bar item, for the `menu` script.
+/// The menu bar item, for the `menu` script.
 struct DemoMenuApp: App {
     @NSApplicationDelegateAdaptor(DemoAppDelegate.self) private var delegate
 
@@ -315,9 +316,6 @@ struct DemoMenuApp: App {
     }
 
     var body: some Scene {
-        Window(WindowText.title, id: MainWindow.id) { DemoWindowRoot() }
-            .defaultSize(WindowColumns.first)
-            .commands { WindowCommands() }
         MenuBarExtra {
             DemoDirector.inApp(MenuView())
         } label: {

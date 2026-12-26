@@ -243,6 +243,7 @@ import SwiftUI
     func closed() {
         isOpen = false
         call(.windowClosed)
+        controller?.windowMessage = nil
         FindPanel.shared.windowClosed()
         title.leave()
         reading?.cancel()

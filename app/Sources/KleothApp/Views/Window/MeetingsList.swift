@@ -96,7 +96,8 @@ struct MeetingsList: View, @MainActor Equatable {
             guard let table = found.table, table.numberOfRows == all.count, let list = table.enclosingScrollView,
                   MainWindow.shared.selection.ids == selected else { return }
             // A row far from those drawn is shown as selected, but the arrow keys would go on from the one before.
-            if selected.count == 1, MainWindow.shared.renaming == nil, table.selectedRowIndexes != [place] {
+            // The call's page has no row: one selected here would take the page away.
+            if selected.count == 1, MainWindow.shared.renaming == nil, MainWindow.shared.callOnPage == nil, table.selectedRowIndexes != [place] {
                 table.selectRowIndexes([place], byExtendingSelection: false)
             }
             let top = place == 1 ? 0 : table.rect(ofRow: place).minY - table.rect(ofRow: 0).height

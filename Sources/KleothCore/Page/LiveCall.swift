@@ -15,9 +15,12 @@ public struct LiveCall: Sendable, Equatable, Identifiable {
         self.since = since
     }
 
-    /// The folder's standardized path.
+    /// The folder's standardized path. Foundation takes `/private` away only while the folder exists, and the id has to outlive it.
     public var id: String { Self.id(folder) }
-    public static func id(_ folder: URL) -> String { folder.standardizedFileURL.path }
+    public static func id(_ folder: URL) -> String {
+        let path = folder.standardizedFileURL.path
+        return ["/private/var/", "/private/tmp/"].contains { path.hasPrefix($0) } ? String(path.dropFirst(8)) : path
+    }
 
     public var people: [String] {
         (event?.participants ?? []).map(Summarizer.participantName).filter { !$0.isEmpty }
