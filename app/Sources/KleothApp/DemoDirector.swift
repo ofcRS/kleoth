@@ -638,6 +638,7 @@ final class DemoDirector {
                 await draw(MenuView(), 340, menuHeight(), "menu, \(state.rawValue)", isActive: true)
             }
             show(.idle, recording, screen, codex)
+            await draw(DemoMenuBar(), 340, 150, "menu bar icon: idle, recording, working, failed, both")
             LiveCalls.shared.showInDemo([])
             recording.showInDemo(providerStatus: codex)
             await draw(VStack(spacing: KleothMetrics.spacingM) {

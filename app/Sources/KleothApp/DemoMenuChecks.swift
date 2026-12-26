@@ -166,6 +166,31 @@ extension DemoDirector {
         }
         await change(to: .idle)
 
+        // The icon.
+        var icon: String { button.image?.accessibilityDescription ?? "nothing" }
+        MenuBarWork.shared.follow(recording, screen)
+        let width = button.frame.width
+        await soon("the icon has a dot for the failed meetings (\(icon))") { icon == "Kleoth, something failed" }
+        show(.saving, recording, screen, provider)
+        await soon("and says that Kleoth works") { icon == "Kleoth, working, something failed" }
+        for state in [MenuState.recording, .screen] {
+            show(.idle, recording, screen, provider)
+            await soon("idle again") { icon == "Kleoth, something failed" }
+            show(state, recording, screen, provider)
+            await hold(0.05)
+            check(icon == "Kleoth, recording", "\(state.rawValue): said at once (\(icon))")
+        }
+        show(.idle, recording, screen, provider)
+        for failed in recording.recentMeetings {
+            for note in recording.condition(of: failed).notes where note.kind == .failure || note.kind == .notSent { recording.dismiss(note, in: failed.directory) }
+        }
+        await soon("✕ on each takes the dot away") { icon == "Kleoth" }
+        check(button.frame.width == width && button.image?.isTemplate == true, "one width for all, in the bar's colour")
+        let one = MenuBarIcon(isRecording: false, isWorking: true, hasFailed: false)
+        check(Set([one, .init(isRecording: false, isWorking: false, hasFailed: false), .init(isRecording: true, isWorking: false, hasFailed: false),
+                   .init(isRecording: false, isWorking: false, hasFailed: true), .init(isRecording: false, isWorking: true, hasFailed: true)]
+            .map { MenuBarPicture.image($0).tiffRepresentation }).count == 5, "five different pictures")
+
         // Used.
         let height = menu.frame.height
         check(await page.click(on: "2 more today", all: true), "2 more today is there")
@@ -204,6 +229,43 @@ extension DemoDirector {
         check(menu.isVisible, "and one click opens it again")
         await click()
     }
+}
+
+/// The five icons as the bar tints them, and once four times as large.
+struct DemoMenuBar: View {
+    private static let icons = [(false, false, false), (true, false, false), (false, true, false), (false, false, true), (false, true, true)]
+        .map { MenuBarIcon(isRecording: $0.0, isWorking: $0.1, hasFailed: $0.2) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach([(Color.white, Color.black), (.black, .white), (.blue, .white), (.orange, .black)].indices, id: \.self) { index in
+                let colors = [(Color.white, Color.black), (.black, .white), (.blue, .white), (.orange, .black)][index]
+                bar(scale: 1).foregroundStyle(colors.1).background(colors.0)
+            }
+            bar(scale: 2.5).foregroundStyle(.primary)
+        }
+    }
+
+    private func bar(scale: CGFloat) -> some View {
+        HStack(spacing: 14) {
+            ForEach(Self.icons.indices, id: \.self) { index in
+                Image(nsImage: MenuBarPicture.image(Self.icons[index]))
+                    .resizable()
+                    .renderingMode(.template)
+                    .frame(width: 20 * scale, height: 18 * scale)
+            }
+        }
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// As `KleothApp` passes it.
+private struct DemoMenuLabel: View {
+    @EnvironmentObject private var recording: RecordingController
+    @EnvironmentObject private var screen: ScreenRecordingController
+
+    var body: some View { MenuBarIconView(isRecording: recording.isRecording || screen.isActive) }
 }
 
 /// The app's window and its menu bar item, for the `menu` script.
@@ -259,7 +321,7 @@ struct DemoMenuApp: App {
         MenuBarExtra {
             DemoDirector.inApp(MenuView())
         } label: {
-            Image(systemName: "circle.dotted")
+            DemoDirector.inApp(DemoMenuLabel())
         }
         .menuBarExtraStyle(.window)
     }
