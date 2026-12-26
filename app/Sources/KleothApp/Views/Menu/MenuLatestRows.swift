@@ -26,7 +26,7 @@ struct MenuNextRows: View {
                 MenuHeading(MenuText.next)
                 ForEach(next.shown) { event in
                     MenuRow(title: event.title, line: MeetingRowText.line(time: MenuText.when(start: event.start, now: now), seconds: nil, people: event.people)) {
-                        Button(MenuText.record) { Task { await controller.start(origin: .calendar, event: event.key) } }
+                        Button(MenuText.record) { model.start { Task { await controller.start(origin: .calendar, event: event.key) } } }
                     }
                 }
                 if next.canShowLess || next.hidden > 0 {

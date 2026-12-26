@@ -18,6 +18,7 @@ import SwiftUI
 
     private let reader = MeetingListFacts()
     private var isStarting = false
+    private var stopped: ContinuousClock.Instant?
 
     private init() {}
 
@@ -36,6 +37,19 @@ import SwiftUI
     func readTasks(_ folders: [URL], userName: String) async {
         let read = await reader.read(folders, userName: userName).mapValues(\.openTasksForYou)
         if !Task.isCancelled, read != tasks { tasks = read }
+    }
+
+    func stop(_ stop: () -> Void) {
+        stopped = .now
+        stop()
+    }
+
+    /// Not right after Stop (`AfterStop`). Only the menu's own starts ask.
+    var takesStart: Bool { AfterStop.startCounts(sinceStop: stopped.map { $0.duration(to: .now) / .seconds(1) }) }
+
+    func start(_ start: () -> Void) {
+        guard takesStart else { return }
+        if DemoMode.isOn { demoStarts.append(window?.isVisible ?? false) } else { start() }
     }
 
     /// The words go to the app that was in front, so this waits until our window is gone and that app is back (`EarlierApp`).

@@ -20,7 +20,7 @@ extension DemoDirector {
     enum MenuState: String, CaseIterable {
         case idle, more, longest, empty, consent, unreadable, broken, notSaved = "not saved", elsewhere, accessibility, hidden, calendar, update
         case failedStart = "failed start", failedScreen = "failed screen", download, running = "an event that runs", everything
-        case recording, recordingWaits = "recording, an update waits", screen, both, saving
+        case recording, recordingWaits = "recording, an update waits", recordingNoScreen = "recording, a failed screen", screen, both, saving, fullDay = "a full day"
     }
 
     private func upcoming(_ now: Date, from minutes: Double) -> [CalendarLookup.Upcoming] {
@@ -77,6 +77,12 @@ extension DemoDirector {
             source.facts.waitingUpdate = "0.17.0"
             source.facts.needsAccessibility = true
             source.updateWaitsFor = "the meeting recording"
+        case .recordingNoScreen:
+            since = now.addingTimeInterval(-1_105)
+            screenFailure = ScreenRecordingNote.failure(.permissionStale)
+        case .fullDay:
+            source.showsAll = true
+            events += upcoming(now, from: 240) + upcoming(now, from: 300).prefix(1)
         case .screen: screenState = .recording(since: now.addingTimeInterval(-134))
         case .both:
             since = now.addingTimeInterval(-1_105)
@@ -143,10 +149,12 @@ extension DemoDirector {
             }
             switch state {
             case .idle: says("Record Meeting", "Dictate", "Record Screen", "in 26 minutes", "2 more today", "Latest", "Copy")
-            case .recording: says("18:", "Stop", "Harbour timetable review", "Zoom"); silent("Record Meeting", "Dictate ", "more today")
+            case .recording: says("18:", "Stop", "Harbour timetable review", "Zoom", "Record Screen"); silent("Record Meeting", "Dictate ", "more today")
             case .recordingWaits: says("0.17.0", "then reopens"); silent("Accessibility")
             case .screen: says("Recording the screen", "2:1", "Record Meeting"); silent("Record Screen", "more today")
-            case .both: says("Harbour timetable review", "Recording the screen"); silent("Record Meeting")
+            case .both: says("Harbour timetable review", "Recording the screen"); silent("Record Meeting", "Record Screen")
+            case .recordingNoScreen: says("Record Screen", "Quit and reopen")
+            case .fullDay: says("Lamp budget", "Show Less", "4 more today")
             case .saving: says("Saving", "Record Meeting")
             case .consent: says("consents")
             case .everything: says("Accessibility", "Quit and reopen", "42%")
@@ -217,6 +225,21 @@ extension DemoDirector {
         await click()
         await hold(0.3)
         check(menu.isVisible && page.lines(all: true).contains { $0.text.contains("Record Meeting") }, "opened again in another state")
+
+        // The second click on Stop, and a start after it.
+        for (state, button) in [(MenuState.recording, "Record Meeting"), (.screen, "Record Screen")] {
+            show(state, recording, screen, provider)
+            await hold(0.3)
+            let before = MenuModel.shared.demoStarts.count
+            check(await page.click(on: "Stop", all: true), "\(state.rawValue): Stop is there")
+            show(.idle, recording, screen, provider)
+            await hold(0.2)
+            check(await page.click(on: button, all: true), "\(state.rawValue): \(button) is there")
+            check(MenuModel.shared.demoStarts.count == before, "\(state.rawValue): a click right after Stop starts nothing")
+            await hold(1.1)
+            await page.click(on: button, all: true)
+            check(MenuModel.shared.demoStarts.count == before + 1, "\(state.rawValue): a later one does")
+        }
 
         // Dictate waits until the menu is gone.
         let starts = MenuModel.shared.demoStarts.count

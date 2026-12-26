@@ -221,6 +221,15 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 12, day:
     }
 }
 
+@Suite struct AfterStopTests {
+    /// Record Meeting comes to where Stop was.
+    @Test func theSecondClickOnStopStartsNothing() {
+        #expect(AfterStop.startCounts(sinceStop: nil))
+        #expect(!AfterStop.startCounts(sinceStop: 0) && !AfterStop.startCounts(sinceStop: 0.99))
+        #expect(AfterStop.startCounts(sinceStop: 1) && AfterStop.startCounts(sinceStop: 600))
+    }
+}
+
 @Suite struct MenuTextTests {
     private func at(_ day: Int, _ hour: Int, year: Int = 2026) -> Date {
         calendar.date(from: DateComponents(year: year, month: 12, day: day, hour: hour, minute: 12))!

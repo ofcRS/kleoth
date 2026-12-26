@@ -16,13 +16,13 @@ struct MenuView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if controller.isRecording { MenuMeeting(since: controller.recordingSince) { Task { await controller.stop() } } }
-            if screen.isRecordingNow { MenuScreen(since: screen.since) { screen.stop() } }
+            if controller.isRecording { MenuMeeting(since: controller.recordingSince) { model.stop { Task { await controller.stop() } } } }
+            if screen.isRecordingNow { MenuScreen(since: screen.since) { model.stop { screen.stop() } } }
             if !isRecording && !controller.consentAcknowledged { ConsentView() }
             MenuNotices(isRecording: isRecording)
-            if !controller.isRecording {
+            if !(controller.isRecording && screen.isRecordingNow) {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                    start
+                    if !controller.isRecording { start }
                     if !screen.isRecordingNow { others }
                     if let failure = controller.startFailure { StartFailureLine(failure) }
                     if let failure = screen.lastFailure { StartFailureLine(failure) }
@@ -52,7 +52,7 @@ struct MenuView: View {
     private var isRecording: Bool { controller.isRecording || screen.isRecordingNow }
 
     @ViewBuilder private var start: some View {
-        Button { Task { await controller.start() } } label: {
+        Button { model.start { Task { await controller.start() } } } label: {
             Label(MenuText.recordMeeting, systemImage: "person.2.wave.2").frame(maxWidth: .infinity)
         }
         .kleothProminentButton()
@@ -74,23 +74,28 @@ struct MenuView: View {
 
     private var others: some View {
         HStack(spacing: KleothMetrics.spacingS) {
-            Button {
-                dismiss()
-                model.dictate(dictation)
-            } label: {
-                Label(MenuText.dictate, systemImage: "mic").frame(maxWidth: .infinity)
-            }
-            .disabled(!canDictate)
-            // Nobody knows while the settings can't be read, and the notice says that.
-            .help(!canDictate && Keychain.isAvailable ? MenuText.dictationOff : "")
-            .accessibilityHint(!canDictate && Keychain.isAvailable ? MenuText.dictationOff : "")
-            Button { screen.start(from: .popover) } label: {
+            if !controller.isRecording { dictate }
+            Button { model.start { screen.start(from: .popover) } } label: {
                 Label(screen.machineState == .saving ? MenuText.saving : MenuText.recordScreen, systemImage: "rectangle.dashed.badge.record")
                     .frame(maxWidth: .infinity)
             }
             .disabled(screen.machineState == .saving)
         }
         .controlSize(.large)
+    }
+
+    private var dictate: some View {
+        Button {
+            guard model.takesStart else { return }
+            dismiss()
+            model.dictate(dictation)
+        } label: {
+            Label(MenuText.dictate, systemImage: "mic").frame(maxWidth: .infinity)
+        }
+        .disabled(!canDictate)
+        // Nobody knows while the settings can't be read, and the notice says that.
+        .help(!canDictate && Keychain.isAvailable ? MenuText.dictationOff : "")
+        .accessibilityHint(!canDictate && Keychain.isAvailable ? MenuText.dictationOff : "")
     }
 }
 
