@@ -225,9 +225,20 @@ import SwiftUI
         switch key {
         case .up: change { $0.move(-1) }
         case .down: change { $0.move(1) }
-        case .enter, .shiftEnter: if let row = state.chosenRow { open(row) }
+        case .enter, .shiftEnter:
+            guard let row = state.chosenRow else { return }
+            enteredAt = ProcessInfo.processInfo.systemUptime
+            open(row)
         case .escape: close()
         }
+    }
+
+    private var enteredAt = -Double.infinity
+
+    /// Return is held, or pressed twice: the second one comes to the list, where it renames.
+    var isSameReturn: Bool {
+        let event = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0 : nil }
+        return event?.isARepeat == true || (event?.timestamp ?? ProcessInfo.processInfo.systemUptime) - enteredAt < 1
     }
 
     func open(_ row: FindPanelState.Row) {

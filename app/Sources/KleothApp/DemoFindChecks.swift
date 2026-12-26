@@ -134,6 +134,20 @@ extension DemoDirector {
         await window.press(.escape)
         await soon("Escape: the list has the keys") { listHasKeys() }
 
+        // Return pressed again before the page is there.
+        panel.toggle()
+        await hold(0.3)
+        type("ferry")
+        await answered()
+        for _ in 0..<4 { await window.press(.enter, wait: 0.2) }
+        check(!panel.isOpen && main.renaming == nil && field() == nil, "Return pressed twice opens it and renames nothing")
+        await soon("and the list has the keys") { listHasKeys() }
+        await hold(0.6)
+        await window.press(.enter)
+        check(main.renaming != nil, "Return later renames")
+        await window.press(.escape)
+        await hold(0.3)
+
         // A title that is being typed.
         main.rename(named("Call with Ines"))
         for _ in 0..<40 where field() == nil { await hold(0.05) }

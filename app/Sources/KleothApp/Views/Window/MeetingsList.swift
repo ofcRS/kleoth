@@ -70,7 +70,7 @@ struct MeetingsList: View, @MainActor Equatable {
             .scrollContentBackground(.hidden)
             // The set is what was clicked: all selected ones, or the row under the pointer when it isn't one of them.
             .contextMenu(forSelectionType: RecentMeeting.ID.self) { menu(for: $0) } primaryAction: { ids in
-                if ids.count == 1, let meeting = meetings(ids).first { MainWindow.shared.rename(meeting) }
+                if ids.count == 1, !FindPanel.shared.isSameReturn, let meeting = meetings(ids).first { MainWindow.shared.rename(meeting) }
             }
             .onDeleteCommand { controller.deleteMeetings(meetings(selected)) }
             // The bar on the page. What is selected and found stays.
