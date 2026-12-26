@@ -61,8 +61,9 @@ import Testing
             .init(speaker: "speaker_\($0 % 2)", start: Double($0), text: $1)
         })
         let index = fixture.index()
-        for query in ["launch", "бюджет", "\"бюджет запуска\"", "ёлка", "встреча", "сталь", "стать", "meeting", "mark", "из-за", "ci/cd", "e-mail", "cafe",
-                      "5.14", "depl*", "launch budget"] {
+        // Found only by another form of the word: a Mac without Russian word forms (GitHub's) finds nothing.
+        let russianForms = MeetingSearchTests.russianLemmas ? ["бюджет", "\"бюджет запуска\"", "сталь", "стать"] : []
+        for query in ["launch", "ёлка", "встреча", "meeting", "mark", "из-за", "ci/cd", "e-mail", "cafe", "5.14", "depl*", "launch budget"] + russianForms {
             let marks = SearchMarks(query)
             let hits = index.search(query, options: .init(hitsPerMeeting: 9, snippetLength: 9_999)).results.flatMap(\.hits)
             #expect(!hits.isEmpty, "\(query)")
