@@ -775,6 +775,12 @@ public final class RecordingController: ObservableObject {
         return await CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
     }
 
+    /// `finished`, else the events near `date` read now, for 3 s at most.
+    private static func calendarEvents(_ finished: CalendarEvents?, near date: Date, pinned: CalendarEventKey?,
+                                       isAuthorized: Bool) async -> CalendarEvents? {
+        await MeetingCalendar.atStop(finished) { isAuthorized ? await CalendarLookup.events(near: date, pinned: pinned) : nil }
+    }
+
     // MARK: - Check that (live-check design §3.2–§3.3)
 
     /// What "Check that" may read about the meeting that is recording: its
@@ -786,41 +792,49 @@ public final class RecordingController: ObservableObject {
         var tail: LiveTail?
         var context: MeetingContext
         var calendar: CalendarLookup.Info?
+        /// The event the call's page shows: the clicked one, however far ahead.
+        var pageEvent: CalendarLookup.Info?
+        /// The device the capture was started with; nil or empty: the system's input.
+        var inputDeviceId: String?
     }
 
-    /// The recording meeting's calendar event as last looked up
-    /// (`liveMeetingFactsLookingUpCalendar`), for that folder only.
-    private var activeRecordingCalendar: (directory: URL, info: CalendarLookup.Info?)?
+    /// The recording meeting's calendar, read once (`liveMeetingFactsLookingUpCalendar`).
+    private let liveCalendar = MeetingCalendar()
 
     /// nil when no meeting records. `tail` is nil when the meeting started
-    /// with the feature off. `calendar` is the event as last looked up for
-    /// this meeting (`liveMeetingFactsLookingUpCalendar`, at Check that's
-    /// setup and preparation); this call reads no calendar itself, so a press
-    /// never waits on EventKit on the main thread (review round item 12).
+    /// with the feature off. `calendar` is chosen from what was read for this
+    /// meeting (`liveMeetingFactsLookingUpCalendar`); this call reads no
+    /// calendar itself, so a press never waits on EventKit on the main thread
+    /// (review round item 12).
     func liveMeetingFacts() -> LiveMeetingFacts? {
         guard isRecording, #available(macOS 14.4, *),
               let recorder = recorderBox as? Recorder,
               let directory = activeRecordingDir, let startedAt = activeRecordingStartedAt
         else { return nil }
         let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
-        let calendar = activeRecordingCalendar.flatMap { $0.directory == directory ? $0.info : nil }
-        return LiveMeetingFacts(directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
-                                calendar: calendar)
+        let facts = LiveMeetingFacts(directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
+                                     inputDeviceId: recorder.inputDeviceId)
+        return Self.facts(facts, liveCalendar.finished(LiveCall.id(directory)), pinned: activeRecordingEvent)
     }
 
-    /// ``liveMeetingFacts()`` with the calendar event looked up now, off the
-    /// main actor, and kept for the presses that follow: Check that's setup
-    /// at a meeting's start and its preparation.
-    func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
-        guard var facts = liveMeetingFacts() else { return nil }
-        guard calendarAuthorized else { return facts }
-        facts.calendar = await calendarMeetingInfo(at: facts.startedAt, serviceHint: facts.context.service,
-                                                   pinned: activeRecordingEvent, recordingEnd: Date())
-        // Kept only while the same meeting still records.
-        if isRecording, activeRecordingDir == facts.directory {
-            activeRecordingCalendar = (facts.directory, facts.calendar)
-        }
+    /// The meeting's event and its page's, chosen from what was read, with the app known by now.
+    private static func facts(_ facts: LiveMeetingFacts, _ events: CalendarEvents?, pinned: CalendarEventKey?) -> LiveMeetingFacts {
+        var facts = facts
+        let now = Date(), service = facts.context.service
+        facts.calendar = events?.best(at: facts.startedAt, service: service, pinned: pinned, recordingEnd: now)
+        facts.pageEvent = events?.onPage(at: facts.startedAt, service: service, pinned: pinned, now: now)
         return facts
+    }
+
+    /// ``liveMeetingFacts()`` after the calendar was read, off the main actor
+    /// and once for the meeting: Check that's setup and preparation, and the
+    /// call's page. No read without access.
+    func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
+        guard let facts = liveMeetingFacts() else { return nil }
+        guard calendarAuthorized else { return facts }
+        let start = facts.startedAt, pinned = activeRecordingEvent
+        let events = await liveCalendar.events(for: LiveCall.id(facts.directory)) { await CalendarLookup.events(near: start, pinned: pinned) }
+        return Self.facts(facts, events, pinned: pinned)
     }
 
     /// Calendar naming for a meeting that has no stop-time naming: a folder
@@ -837,7 +851,9 @@ public final class RecordingController: ObservableObject {
         startedAt: Date
     ) async -> (title: String, participants: [String], otherAttendees: Int?, facts: CalendarLookup.Info?) {
         guard MeetingMetadata.isPlaceholderTitle(title),
-              let calendar = await calendarMeetingInfo(at: startedAt) else {
+              // A calendar that hangs must not hold up a transcription.
+              let calendar = await Self.calendarEvents(nil, near: startedAt, pinned: nil, isAuthorized: calendarAuthorized)?
+                .best(at: startedAt, service: nil, pinned: nil, recordingEnd: nil) else {
             return (title, [], nil, nil)
         }
         return (calendar.title, calendar.participants, calendar.otherAttendees, calendar)
@@ -1337,7 +1353,6 @@ public final class RecordingController: ObservableObject {
             activeRecordingStartedAt = since
             activeRecordingOrigin = origin
             activeRecordingEvent = event
-            activeRecordingCalendar = nil
             consentRefusedOrigin = nil
             consentRefusedEvent = nil
             recordingSince = since
@@ -1509,8 +1524,10 @@ public final class RecordingController: ObservableObject {
         // (personal-context design §2.1): local keys and what a summary with
         // personal context may quote. An Up next start pins its event while it
         // is near the recording.
-        let calendar = await calendarMeetingInfo(
-            at: startedAt, serviceHint: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt)
+        // What was read during the call, else one read that ends after 3 s
+        // (`MeetingCalendar.atStop`): "Saving…" never waits for a calendar.
+        let calendar = await Self.calendarEvents(ending.calendar, near: startedAt, pinned: pinnedEvent, isAuthorized: calendarAuthorized)?
+            .best(at: startedAt, service: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt)
         if let calendar { context.fill(from: calendar) }
         let title = calendar?.title ?? MeetingNaming.placeholderTitle(service: context.service, startedAt: startedAt)
         let participants = calendar?.participants ?? []
@@ -1600,6 +1617,8 @@ public final class RecordingController: ObservableObject {
         let stoppedAt: Date
         var context: MeetingContext
         let pinnedEvent: CalendarEventKey?
+        /// What was read during the call; nil: nothing, or not yet.
+        let calendar: CalendarEvents?
         let marker: UnfinishedMeetingMarker?
     }
 
@@ -1621,7 +1640,8 @@ public final class RecordingController: ObservableObject {
         context.startedFrom = activeRecordingOrigin.rawValue
         let pinnedEvent = activeRecordingEvent
         activeRecordingEvent = nil
-        activeRecordingCalendar = nil
+        let calendar = activeRecordingDir.flatMap { liveCalendar.finished(LiveCall.id($0)) }
+        if let dir = activeRecordingDir { liveCalendar.ended(LiveCall.id(dir)) }
         let marker = activeCaptureMarker
         activeCaptureMarker = nil
 
@@ -1642,7 +1662,7 @@ public final class RecordingController: ObservableObject {
         recordingSince = nil
         return EndingRecording(
             recorder: recorder, dir: dir, startedAt: startedAt, stoppedAt: stoppedAt,
-            context: context, pinnedEvent: pinnedEvent, marker: marker
+            context: context, pinnedEvent: pinnedEvent, calendar: calendar, marker: marker
         )
     }
 

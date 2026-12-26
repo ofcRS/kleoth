@@ -179,4 +179,19 @@ import Testing
         #expect(try ChannelAudio.envelope(of: mic, hopSeconds: 0.05).isEmpty)
         #expect(try !ChannelAudio.envelope(of: system, hopSeconds: 0.05).isEmpty)
     }
+
+    /// The call's page says "No sound from your microphone." from this meter; the file mixes every channel.
+    @Test(arguments: [(2, 1), (3, 2), (3, 0), (1, 0)], [false, true])
+    func theMeterHearsEveryChannel(_ microphone: (channels: Int, voiced: Int), interleaved: Bool) throws {
+        let format = try wideFormat(channels: UInt32(microphone.channels), interleaved: interleaved)
+        func level(_ voiced: Set<Int>) throws -> Float {
+            let buffer = try toneBuffer(format, frames: 4_410, voiced: voiced)
+            let word = LevelWord()
+            word.storeLoudestRMS(of: try #require(buffer.floatChannelData), channelCount: microphone.channels, stride: buffer.stride,
+                                 frames: Int(buffer.frameLength))
+            return word.value
+        }
+        #expect(abs(try level([microphone.voiced]) - 0.5 / sqrtf(2)) < 0.001)
+        #expect(try level([]) == 0)
+    }
 }

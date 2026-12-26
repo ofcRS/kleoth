@@ -15,12 +15,14 @@ enum CalendarLookup {
     /// The event a meeting belongs to (`CalendarEventFacts`).
     typealias Info = CalendarEventFacts
 
-    /// One row of the popover's Up next.
+    /// One row of the menu bar window's Next.
     struct Upcoming: Equatable, Identifiable, Sendable {
         var key: CalendarEventKey
         var title: String
         var start: Date
         var end: Date
+        /// The other people's names.
+        var people: [String] = []
         var id: String { "\(key.id)@\(key.start.timeIntervalSinceReferenceDate)" }
 
         /// In progress at `now`.
@@ -43,28 +45,25 @@ enum CalendarLookup {
         }
     }
 
+    /// The events near a recording's start, from 12 h before it, so one in
+    /// progress is always among them, to `CalendarEvents.fetchEnd`; nil
+    /// without full access.
+    static func events(near start: Date, pinned: CalendarEventKey?) async -> CalendarEvents? {
+        await CalendarStore.shared.read { store in
+            CalendarEvents(events(in: store, from: start, to: CalendarEvents.fetchEnd(at: start, pinned: pinned))
+                .map { .init(candidate: candidate($0), facts: info($0)) })
+        }
+    }
+
     /// The event `CalendarEventMatcher.best` picks for a recording that ran
     /// from `date` to `recordingEnd` (nil: only its start is known;
-    /// `serviceHint`: the detected service, e.g. "Zoom" — a link to it in the
+    /// `serviceHint`: the detected service, e.g. "Zoom", whose link in the
     /// event wins; `pinned`: the event an Up next row started it for, which
-    /// wins while it is near the recording), with a non-blank title; nil
-    /// without full access or without such an event. An event that is not
-    /// the user's (`belongsToUser`) keeps no people and no notes. Fetches
-    /// [date − 12 h, `CalendarEventMatcher.fetchEnd`], so an event in progress
-    /// is always among the candidates.
+    /// wins while it is near the recording); nil without full access or
+    /// without such an event.
     static func meetingInfo(at date: Date, serviceHint: String?, pinned: CalendarEventKey? = nil,
                             recordingEnd: Date? = nil) async -> Info? {
-        let found: Info?? = await CalendarStore.shared.read { store in
-            let end = CalendarEventMatcher.fetchEnd(at: date, pinned: pinned, recordingEnd: recordingEnd)
-            let pairs = events(in: store, from: date, to: end).map { (event: $0, candidate: candidate($0)) }
-            guard let best = CalendarEventMatcher.best(pairs.map(\.candidate), at: date, serviceId: serviceHint,
-                                                       pinned: pinned, recordingEnd: recordingEnd),
-                  let event = pairs.first(where: { $0.candidate == best })?.event
-            else { return nil }
-            let info = info(event)
-            return best.belongsToUser ? info : info?.withoutPeopleAndNotes()
-        }
-        return found ?? nil
+        await events(near: date, pinned: pinned)?.best(at: date, service: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
     }
 
     /// Today's next events for Up next (`UpcomingEvents.pick`): the user's
@@ -74,11 +73,12 @@ enum CalendarLookup {
         let calendar = Calendar.current
         guard let endOfDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return [] }
         let rows: [Upcoming]? = await CalendarStore.shared.read { store in
-            let candidates = events(in: store, from: now, to: endOfDay).map(candidate)
-            return UpcomingEvents.pick(candidates, now: now, until: endOfDay, limit: limit).compactMap { picked in
+            let pairs = events(in: store, from: now, to: endOfDay).map { (event: $0, candidate: candidate($0)) }
+            return UpcomingEvents.pick(pairs.map(\.candidate), now: now, until: endOfDay, limit: limit).compactMap { picked in
                 guard let key = picked.key else { return nil }
                 let title = picked.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                return Upcoming(key: key, title: title.isEmpty ? "Untitled event" : title, start: picked.start, end: picked.end)
+                let people = pairs.first { $0.candidate == picked }.flatMap { info($0.event)?.participants } ?? []
+                return Upcoming(key: key, title: title.isEmpty ? "Untitled event" : title, start: picked.start, end: picked.end, people: people)
             }
         }
         return rows ?? []

@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // every meeting, whoever started it (design §3.1.3). After both
         // controllers exist; never on a demo launch (which has no delegate).
         MainActor.assumeIsolated { MeetingPillBridge.install() }
+        // The running call, for the window and the menu bar.
+        MainActor.assumeIsolated { if let recording = RecordingController.shared { LiveCalls.shared.follow(recording) } }
         // Call detection (phase 2): the mic watcher while detection is on or a
         // meeting records, the offers and the stop suggestion, the context
         // every meeting gets. After the bridge (a prompt's answers go through

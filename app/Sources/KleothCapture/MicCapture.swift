@@ -121,7 +121,7 @@ public final class MicCapture {
 
     private static let tapBufferSize: AVAudioFrameCount = 4096
 
-    /// @Sendable real-time callback: one meter store (a single `vDSP_measqv`)
+    /// @Sendable real-time callback: one meter store (a `vDSP_measqv` a channel)
     /// and one (converted) file write, no allocation/await/locks. With "Check
     /// that" on, then one more conversion into the tail (a small per-buffer
     /// allocation when it resamples, as the file write's converter makes) and
@@ -143,7 +143,7 @@ public final class MicCapture {
                 // device seen; a non-float format leaves `floatChannelData`
                 // nil and the meter at its last value (reset on stop).
                 if let channels = buffer.floatChannelData, buffer.frameLength > 0 {
-                    level.storeRMS(of: channels[0], count: Int(buffer.frameLength))
+                    level.storeLoudestRMS(of: channels, channelCount: Int(buffer.format.channelCount), stride: buffer.stride, frames: Int(buffer.frameLength))
                 }
                 do {
                     frames.add(UInt64(try writer.write(buffer)))
