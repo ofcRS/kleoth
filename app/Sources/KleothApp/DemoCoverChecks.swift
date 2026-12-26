@@ -412,6 +412,8 @@ extension DemoDirector {
             guard let page = await open(day) else { return }
             let control = DemoGlassControl(colour, size: size, appearance: appearance)
             let isDark = appearance == .darkAqua
+            // Glass that never moves agrees with every other place by chance: a change counts only after both agreed before it.
+            var agreed = false
             for (offset, isOnCover, place) in [(page.rest, true, "opened"), (.greatestFiniteMagnitude, false, "scrolled down"), (page.rest, true, "and back")] {
                 let start = CACurrentMediaTime(), wants = isOnCover != isDark
                 var ours = false, others = false
@@ -435,7 +437,8 @@ extension DemoDirector {
                     others = false
                     await follow(within: 40)
                 }
-                if ours, others, place != "opened" { compared.insert(wants) }
+                if ours, others, agreed { compared.insert(wants) }
+                agreed = ours && others
                 let what = "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s, a bare window's \(others ? "too" : "doesn't"))"
                 let verdict = DemoGlassControl.verdict(ours: ours, control: others)
                 switch verdict {
