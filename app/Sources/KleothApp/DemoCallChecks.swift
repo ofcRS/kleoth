@@ -209,6 +209,26 @@ extension DemoDirector {
         _ = await stop(call, "Lamp budget")
         check(open()?.id == old.id && main.callOnPage == nil, "reading another meeting: it stays (\(open()?.title ?? "none"))")
 
+        // From one call's page to the next one's.
+        let saved = start("Harbour, the first")
+        answerIn(saved.folder)
+        await openCall("one with an answer")
+        _ = await window.click(on: "Checked during this call", all: true)
+        await hold(0.2)
+        check(words().contains("Eleven lamps"), "its answer is open")
+        live.handle(.finalizing(directory: saved.folder))
+        call = start("Harbour, the second")
+        answerIn(call.folder)
+        await openCall("a new one while it is saved")
+        await soon("the new one's answers are there") { words().contains("1 answer") && words().contains("Harbour, the second") }
+        check(!words().contains("Eleven lamps"), "and closed")
+        try? files.removeItem(at: saved.folder)
+        live.handle(.stopFailed(message: "", directory: saved.folder))
+        await hold(0.3)
+        check(main.callOnPage == LiveCall.id(call.folder), "the end of the first changes nothing on the second's page")
+        main.pick([old.id])
+        _ = await stop(call, "Harbour, the second")
+
         call = start("Ferry and lighthouse")
         await openCall("a third call")
         _ = await stop(call, "Ferry and lighthouse") {
