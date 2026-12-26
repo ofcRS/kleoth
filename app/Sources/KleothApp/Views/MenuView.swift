@@ -376,7 +376,7 @@ struct MenuView: View {
 
             // "Stopped: display disconnected" / "mic dropped for 1.2 s at 3:12"
             // — the honest tail of a session that did not end plainly.
-            if let detail = screenRecording.lastStopDetail {
+            if let detail = screenRecording.lastFailure {
                 Text(detail)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
