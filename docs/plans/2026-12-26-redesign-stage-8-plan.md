@@ -81,7 +81,7 @@ Reviewed 2026-12-26. Every point was checked against the code, and none was wron
 | Kleoth is | Shows |
 |---|---|
 | idle | consent if it isn't given, one notice, Record Meeting, a failed start, the download, Dictate and Record Screen, Next, Latest, the last line |
-| recording a meeting | title, "Since 15:30 · Zoom", the time, Stop; a waiting update; Latest; the last line |
+| recording a meeting | title, "Since 15:30 · Zoom", the time, Stop; a waiting update; Record Screen; Latest; the last line |
 | recording the screen | "Recording the screen", the time, Stop; Record Meeting; Latest; the last line |
 | recording both | both blocks, the meeting first; Latest; the last line |
 | saving a meeting | as idle; the meeting stands first in Latest with "Saving…" |
@@ -115,8 +115,11 @@ settings can't be read it is off without that sentence: nobody knows then, and t
 **A failed start** is red under the buttons until the next try, for a meeting (`startFailure`) and for the screen (today
 `lastStopDetail`, which also held notes about good recordings: these go to their file, below).
 
-**Next** comes from `upcomingEvents` (today, at most three, read when the window opens, only with calendar access). One row, Record,
-"2 more today", which opens the others in place and becomes "Show Less". `CalendarLookup.Upcoming` gets the people's names; an event that isn't the
+**After Stop** in the menu its starts do nothing for 1 s (`AfterStop`): Record Meeting comes to where Stop was. Only there; the shortcut, the pill and links
+start at once.
+
+**Next** comes from `upcomingEvents` (all of today's, read when the window opens, only with calendar access). One row, Record,
+"5 more today", which opens up to three in place and becomes "Show Less"; what isn't listed is still counted beside it ("3 more today"). `CalendarLookup.Upcoming` gets the people's names; an event that isn't the
 user's is no row today either. An event that has ended while the window is open goes. Nothing next: the section isn't there.
 
 **Latest** (`MenuLatest`):
@@ -132,11 +135,11 @@ user's is no row today either. An event that has ended while the window is open 
 
 **What goes from here, and where it is:** version and Check for Updates (Settings → General and the app menu have both already),
 the status line (states are on the rows; `statusMessage` itself stays for Shortcuts, consent and the page), five recent meetings (three), the
-badge "Cloud" (the meeting's info button), Record Screen while a meeting records (the pill has it).
+badge "Cloud" (the meeting's info button).
 
 **What the status line said and nothing else did** goes to the window's notices, with ✕: "Could not delete", "Could not remove transcription", "Could not
 rename speakers", "Skipped … still transcribing" and "… is still transcribing: rename its speakers when it finishes". One line, the newest, gone with the next try
-that works. The words stay.
+that works. The words stay. `kleoth://summarize-latest` that starts nothing brings the window and says why there; Shortcuts still gets the words in its dialog.
 
 **The height isn't animated.** No `withAnimation` around anything that changes it.
 
@@ -217,9 +220,10 @@ were near (`CalendarEvents`), so who asks later, with the app known, chooses aga
   matcher takes a pin only up to 15 minutes ahead, so "15:30, in 26 minutes" would have shown the block that runs now. The read reaches to that event. Check that
   is told what the matcher chooses, as today.
 - **Stop** (`MeetingCalendar.atStop`): the finished answer goes into `EndingRecording`, and the matcher chooses from it with the end known. An answer still on its way
-  isn't waited for. Then one read, for 3 s at most (`withDeadline`; `withTimeout` can't end a read that hangs), then the meeting is saved without it.
+  isn't waited for. Then one read, for 3 s at most (`withDeadline`; `withTimeout` can't end a read that hangs), then the meeting is saved without it. The same read when nothing in the finished answer fits: the
+  event can have been made during the call.
   "Saving…" stands meanwhile. Transcribe looks for a missing title again as today, now also for 3 s at most.
-- Quit as today.
+- Quit takes the finished answer in the same way. Its read ends after 3 s, within the 5 s a quit waits.
 - Without access, or in demo mode: no task, no `EKEventStore`, no question.
 
 ### After Stop
@@ -282,7 +286,7 @@ and drops it when it rewrites the file.
 | Stop is pressed twice (page, strip, menu, pill) | as today: the second does nothing |
 | A new meeting starts while one is saved | two calls, by folder; each page ends with its own |
 | The window is closed during the call | the page is gone, the pill's bar and the icon stay |
-| Quit during the call | as today; the page isn't asked |
+| Quit during the call | as today, with the calendar's answer from the call; the page isn't asked |
 | The settings can't be read | recording works as today; the title is there if calendar access is |
 | A start fails | the reason is in the window and in the menu |
 
@@ -348,7 +352,7 @@ Failed screen starts, red in the menu: "Quit and reopen Kleoth to record the scr
 | Part | File |
 |---|---|
 | Notice, Latest, Next | `Sources/KleothCore/MenuBar/MenuNotice.swift`, `MenuLatest.swift`, `MenuNext.swift` (new) |
-| Icon's state, the wait before Dictate | `MenuBar/MenuBarIcon.swift`, `EarlierApp.swift` (new) |
+| Icon's state, the wait before Dictate, the second click on Stop | `MenuBar/MenuBarIcon.swift`, `EarlierApp.swift`, `AfterStop.swift` (new) |
 | Texts | `Setup/MenuText.swift` (new), `Setup/MeetingText.swift` |
 | The call, Last time | `Page/LiveCall.swift`, `Page/LastTime.swift` (new) |
 | Levels, silence | `Page/CallLevels.swift` (new) |
@@ -364,8 +368,8 @@ Failed screen starts, red in the menu: "Quit and reopen Kleoth to record the scr
 
 ## What stays unchanged
 
-`start()`, `stop()` up to its calendar read, both captures, the lanes, quit and the launch pass; the pill, its bar, menu and faults; call
-detection; Check that's presses, card, preparation time and what they send; `meta.json`; `kleoth` and MCP; Shortcuts and `kleoth://`; the
+`start()`, `stop()` up to its calendar read, both captures, the lanes, quit up to its calendar read and the launch pass; the pill, its bar, menu and faults; call
+detection; Check that's presses, card, preparation time and what they send; `meta.json`; `kleoth` and MCP; Shortcuts and `kleoth://`, but for where `summarize-latest` says why it didn't start; the
 consent window; Settings, but for the version while the settings can't be read; the meeting page after a call.
 
 ## Known limits
@@ -611,13 +615,17 @@ The only list of departures. The builder keeps it true.
 | – | the last dictation without its words while something records | The screen may be shared. |
 | Last time with check boxes (mockup) | open tasks as text | The design says "shows"; they are ticked on that meeting's page. |
 | "Open Library" (mockup) | Open Kleoth | The design's own words. |
+| – | Record Screen while a meeting records | 0.15.0 had it, and the pill can be hidden. |
+| – | after Stop the menu starts nothing for 1 s | Record Meeting comes to where Stop was. |
+| "2 more today" opens the others | up to three are listed, and the number of the rest stands beside "Show Less" | The number was wrong on a full day. |
+| – | `kleoth://summarize-latest` brings the window when it can't start | A link has no dialog, and the menu has no status line now. |
 
 **Only the builder would**
 
 | Approved | Now | Why |
 |---|---|---|
 | The calendar is read once | once, and everyone chooses from that answer | Else Check that could prepare for the wrong one of two events, which it doesn't today. |
-| – | Stop takes the finished answer, else waits at most 3 s | It waited without an end. |
+| – | Stop and quit take the finished answer; without the event in it, one read of at most 3 s | They waited without an end; the event can be made during the call. |
 | Nothing in the capture changes | the microphone's meter takes the loudest channel | Else "No sound from your microphone." could be false. |
 | – | a level that stands still counts as none | The meter keeps the last one. |
 | Silent for 60 seconds | 60 seconds that the page has seen | Levels are read only then. |

@@ -15,6 +15,7 @@
 - Version and Check for Updates are in Settings → General.
 - What went wrong in a screen recording stays with it, on its page.
 - Stop waits at most 3 seconds for the calendar.
+- `kleoth://summarize-latest` opens the window and says why when it can't start.
 
 ### Fixed
 

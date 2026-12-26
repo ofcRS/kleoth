@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1916 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1919 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -75,7 +75,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
   meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingTaskStore` = `tasks.json`, `MeetingProblem` = where a failure is said),
   `Window/` (`WindowColumns` = which columns fit, `MeetingSelection`, `MeetingList` = days, filter, repeating, `MeetingListFacts` = what a
-  row says, `DictationListing`, `FindPanelState` = ⌘K's groups, choice and late answers, `FindPanelLists` = its search in dictations and recordings, `CallPlace` = where the call's page leads), `MenuBar/` (`MenuNotice` = the one that shows, `MenuLatest`, `MenuNext`, `MenuBarIcon`, `EarlierApp` = Dictate's wait), `Page/` (a call: `LiveCall`, `CallLevels`, `LastTime`; the meeting page without a view: content, `PageFind` = ⌘F's matches, `PageHold`, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
+  row says, `DictationListing`, `FindPanelState` = ⌘K's groups, choice and late answers, `FindPanelLists` = its search in dictations and recordings, `CallPlace` = where the call's page leads), `MenuBar/` (`MenuNotice` = the one that shows, `MenuLatest`, `MenuNext`, `MenuBarIcon`, `EarlierApp` = Dictate's wait, `AfterStop`), `Page/` (a call: `LiveCall`, `CallLevels`, `LastTime`; the meeting page without a view: content, `PageFind` = ⌘F's matches, `PageHold`, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -356,10 +356,11 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   ✕ belongs to that hide time and that version, until Kleoth quits); while recording only an update that waits. Latest = three meetings, an older failed one in
   the third place, the last dictation (its words not while something records: `MenuLatest.showsWords`), the last screen recording. The icon's dot counts
   every failure not dismissed (`MenuBarIcon.counts`); "records" is passed straight from the scene. Dictate closes the menu and waits for the earlier app.
+  For 1 s after Stop in the menu its own starts do nothing (`AfterStop`), never those from elsewhere.
   The call's page opens only by a click on the red strip. Levels are read 10 times a second only while the window can be seen; 60 s without sound is said, nothing
   is done. Answers and Last time are closed in every new call: the screen may be shared. The page's event is the one clicked in Next, Stop's is the
   matcher's. After Stop `CallPlace` leads to the meeting by path, then folder name; else the page says where it was saved. It never calls `MainWindow.show`. What a
-  click in the window couldn't do is `RecordingController.windowMessage`.
+  click in the window or `kleoth://summarize-latest` couldn't do is `RecordingController.windowMessage` (the menu has no status line).
 - **Find (2026-12-26, `feature/redesign-7-find`, stage 7 plan):** ⌘K = a panel over the whole window: a hosting view on the window's FRAME
   view (elsewhere the toolbar covers it), a child window if a click wouldn't find it there. Its state is `FindPanelState` (core). Return
   never starts or stops a recording by itself: a Do row is chosen only by hand, and one that goes leaves nothing chosen. An answer for older
@@ -558,12 +559,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Design: `docs/plans/2026-12-06-meetings-mcp.md`.
 - **Calendar deeper + personal context (2026-12-06, `feature/personal-context`, design
   `docs/plans/2026-12-06-personal-context.md`):** EventKit only. `calendar_event_id` = `calendarItemExternalIdentifier`
-  (else `calendarItemIdentifier`); one read per call (`MeetingCalendar`, 2 s after the start), Stop takes its answer or reads for 3 s at most; `calendar_series_key` = the same, only when the event recurs; the lookup fetches
+  (else `calendarItemIdentifier`); one read per call (`MeetingCalendar`, 2 s after the start), Stop and quit take its answer, or read for 3 s at most when it has no matching event; `calendar_series_key` = the same, only when the event recurs; the lookup fetches
   [start − 12 h, start + 5 min] from ONE long-lived `EKEventStore` on its own queue (`CalendarStore`, never main), events
   > 12 h are out like all-day ones, an Up next start pins its event (`CalendarEventKey` = id + occurrence start) only
   while it overlaps the recording or starts ≤ 15 min after it. An event not the user's (not attendee/organizer, calendar
   not modifiable = a colleague's shared calendar) loses to any own one, is no Up next row, and keeps no people/notes. Access is asked only on a click (Settings, the menu bar window's one-time card,
-  onboarding's optional row), never in demo mode. Up next: today, ≤ 3, meetings first; Record = `start(origin:
+  onboarding's optional row), never in demo mode. Up next: today, ≤ 3 listed and all counted, meetings first; Record = `start(origin:
   .calendar, event:)`, consent unchanged, never an auto-start. Personal context is OPT-IN (`personal_context` =
   `"true"`): ONE block (≤ 6,000 chars: profile 2,000 > event notes 1,200 > ≤ 10 people > ≤ 3 earlier meetings, the
   lowest shrinking first) in the USER message between the header and `Transcript:`; system prompt and schema
@@ -1020,7 +1021,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   release smoke test, the `window` and `find` scripts, every state as pictures. `page` on an unlocked screen: 245 of 247; the two are
   the toolbar buttons' glass staying light over dark, and a bare window without our code does it too. Not yet: real keys and a mouse in
   the running app, VoiceOver, full screen, macOS 14–15, a real library.
-- Not released (`feature/redesign-8-menu-bar`, 2026-12-26): redesign stage 8, the menu bar and the call page. Verified: core 1916 / CLI 25 /
+- Not released (`feature/redesign-8-menu-bar`, 2026-12-26): redesign stage 8, the menu bar and the call page. Verified: core 1919 / CLI 25 /
   capture 125, both builds, the release smoke test, the `page` script on an unlocked screen, `menu` and `call`, every state as pictures. Not yet: a real call
   and calendar, Dictate into another app, the icon and the levels by eye, VoiceOver, macOS 14–15, full screen; the README's popover picture is the old one.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
