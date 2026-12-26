@@ -112,6 +112,51 @@ struct ColumnDivider: View {
     }
 }
 
+/// Where the search field of a list would be: opens the find panel.
+struct WindowSearchButton: View {
+    var body: some View {
+        Button { FindPanel.shared.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                Text(WindowText.searchEverything)
+                Spacer(minLength: 0)
+                Text("⌘K").font(.system(size: 12)).accessibilityHidden(true)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, KleothMetrics.spacingS)
+            .frame(height: 28)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The list holds only what was found.
+struct FoundLine: View {
+    let words: String
+
+    var body: some View {
+        HStack(spacing: KleothMetrics.spacingXS) {
+            Text(WindowText.found(words))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            Button { MainWindow.shared.clearFound() } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show all meetings")
+            .accessibilityLabel("Show all meetings")
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(.leading, KleothMetrics.spacingXS)
+    }
+}
+
 /// Over a list. The system's own belongs to a column of the split view, and the list isn't one.
 struct WindowSearchField: View {
     let prompt: String

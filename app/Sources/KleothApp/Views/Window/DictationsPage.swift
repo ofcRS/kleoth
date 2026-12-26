@@ -84,6 +84,19 @@ private struct DictationsList: View, @MainActor Equatable {
     static func == (one: Self, other: Self) -> Bool { one.rows == other.rows && one.selected == other.selected }
 
     var body: some View {
+        ScrollViewReader { scroll in
+            list
+                .onAppear { DispatchQueue.main.async { show(scroll) } }
+                .onReceive(MainWindow.shared.keysWanted) { show(scroll) }
+        }
+    }
+
+    /// Brings the open one into sight.
+    private func show(_ scroll: ScrollViewProxy) {
+        if let id = MainWindow.shared.openDictation, rows.contains(where: { $0.id == id }) { scroll.scrollTo(id) }
+    }
+
+    private var list: some View {
         List(selection: Binding(get: { selected }, set: { MainWindow.shared.selectedDictations = $0 })) {
             ForEach(rows) { row in
                 DictationRow(content: row, retry: retry)

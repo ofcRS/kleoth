@@ -38,6 +38,14 @@ struct ScreenRecordingsPage: View {
     }
 
     private func list(_ shown: [ScreenRecordingItem]) -> some View {
+        ScrollViewReader { scroll in
+            rows(shown)
+                .onAppear { DispatchQueue.main.async { if let id = main.selectedRecording { scroll.scrollTo(id) } } }
+                .onReceive(main.keysWanted) { if let id = main.selectedRecording { scroll.scrollTo(id) } }
+        }
+    }
+
+    private func rows(_ shown: [ScreenRecordingItem]) -> some View {
         List(selection: $main.selectedRecording) {
             ForEach(groups(shown), id: \.label) { group in
                 Section(group.label) {
@@ -76,14 +84,8 @@ struct ScreenRecordingsPage: View {
         }
     }
 
-    /// Newest first already. In the title and in the transcript.
-    private var shown: [ScreenRecordingItem] {
-        guard !main.recordingSearch.isEmpty else { return screenRecording.recordings }
-        let query = main.recordingSearch.lowercased()
-        return screenRecording.recordings.filter {
-            $0.displayTitle.lowercased().contains(query) || ($0.record?.text.lowercased().contains(query) ?? false)
-        }
-    }
+    /// Newest first already.
+    private var shown: [ScreenRecordingItem] { ScreenRecordingListing.matching(screenRecording.recordings, main.recordingSearch) }
 
     private func groups(_ shown: [ScreenRecordingItem]) -> [(label: String, items: [ScreenRecordingItem])] {
         var result: [(label: String, items: [ScreenRecordingItem])] = []

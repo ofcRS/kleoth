@@ -34,7 +34,7 @@ extension DemoDirector {
             choose(day)
             await hold(0.6)
             await wholeTranscript(meetings[day]!.title)
-            guard let page = MeetingPageModel.demoShown, page.content.metadata?.title == meeting(day).title, window.scroll != nil else {
+            guard let page = MeetingPageModel.shown, page.content.metadata?.title == meeting(day).title, window.scroll != nil else {
                 failures.append("the page of \(meetings[day]!.title) did not open")
                 return nil
             }
@@ -66,6 +66,27 @@ extension DemoDirector {
         page.scroll.isFollowing = true
         await window.turnWheel()
         check(!page.scroll.isFollowing, "the wheel stops following")
+        // Quick ones are one start.
+        await window.turnWheel(wait: 0.03)
+        for notch in 2...4 {
+            page.scroll.isFollowing = true
+            await window.turnWheel(wait: 0.03)
+            check(!page.scroll.isFollowing, "notch \(notch) of a quick turn too")
+        }
+        await hold(0.4)
+        page.scroll.isFollowing = true
+        page.scroll.show(turn: 3, isAnimated: true)
+        await hold(0.6)
+        check(page.scroll.isFollowing, "our own way to a turn doesn't")
+        page.scroll.goToRest()
+        await hold(0.3)
+        await window.turnWheel(wait: 0.03)
+        let from = offset()
+        _ = page.scroll.scroll(by: .pageDown)
+        let hands = page.scroll.timesByHand
+        await window.turnWheel()
+        await hold(0.3)
+        check(page.scroll.timesByHand > hands && offset() < from + 400, "a notch ends the way a page further (\(offset() - from) pt)")
         await window.press(.space)
         await window.press(.home)
         let top = offset()
@@ -135,8 +156,10 @@ extension DemoDirector {
         choose(cover)
         await soon("and kept when the page is left") { recording.waitingTitles[harbourPath]?.title == "Harbour call four" }
         check(saved() == "Harbour call three" && engine.state == .running, "not written while the job runs")
+        // The summary's title.
+        _ = try? MeetingStore(baseDir: directory(harbour)).renameMeeting(in: directory(harbour), to: "By the job")
         engine.state = .stopped
-        await soon("and written when the job ends") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
+        await soon("and written when the job ends, over the title it gave") { !recording.isProcessingMeeting(directory(harbour)) && saved() == "Harbour call four" }
         recording.demoTranscriber = nil
         recording.showInDemo(providerStatus: codex)
 
@@ -150,7 +173,7 @@ extension DemoDirector {
             return keys
         }
         func shown() -> Set<String>? {
-            guard case .done(let keys)? = MeetingPageModel.demoShown?.ticks.ticks else { return nil }
+            guard case .done(let keys)? = MeetingPageModel.shown?.ticks.ticks else { return nil }
             return keys
         }
         guard let tasksPage = await open(harbour), let summary = tasksPage.content.summary.value, let old = ticked(harbour) else { return failures.append("no tasks") }
@@ -177,7 +200,7 @@ extension DemoDirector {
         var early: MeetingPageModel?
         for _ in 0..<600 where early == nil {
             await hold(0.01)
-            if let page = MeetingPageModel.demoShown, page.content.metadata?.title == meetings[hour]!.title, page.canPlay,
+            if let page = MeetingPageModel.shown, page.content.metadata?.title == meetings[hour]!.title, page.canPlay,
                page.transcript?.value != nil { early = page }
         }
         guard let early, let turns = early.transcript?.value?.utterances else { return failures.append("no hour to click in") }
@@ -187,7 +210,7 @@ extension DemoDirector {
         check(early.drawing.blocks < needed && offset() < 100, "before its turn is drawn (\(early.drawing.blocks) of \(needed) blocks)")
         // Silent, so that the turn after it doesn't bring the page there.
         early.togglePlaying()
-        await soon("the page goes there when it is", within: 40) { early.drawing.blocks >= needed && offset() > 1_000 }
+        await soon("the page goes there when it is, not after all that is above") { early.drawing.blocks < needed && offset() > 1_000 }
         await hold(0.5)
         let there = await window.shows("Point \(turn + 1):")
         check(there, "to the turn that was clicked")
@@ -222,7 +245,7 @@ extension DemoDirector {
             }
             await soon("\(gap) s: the sound left behind stops", within: 0.5) { !left.player.isPlaying && !left.player.isLoaded }
             await hold(1.5)
-            let last = MeetingPageModel.demoShown, words = window.lines().map(\.text).joined(separator: " ")
+            let last = MeetingPageModel.shown, words = window.lines().map(\.text).joined(separator: " ")
             check(last?.transcript?.value?.utterances.count == 7 && last?.content.metadata?.title == meeting(harbour).title, "\(gap) s: the last meeting is there")
             check(words.contains("Harbour call four") && !words.contains("Point") && !words.contains("Lighthouse relaunch"), "\(gap) s: and no other one on screen")
             check(offset() == 0, "\(gap) s: at its top")

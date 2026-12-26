@@ -31,9 +31,15 @@ import SwiftUI
         self.window = window
     }
 
+    /// A window that is there already.
+    init(over window: NSWindow) {
+        self.window = window
+        isMainWindow = true
+    }
+
     /// The window keeps its frame whatever its content asks for: only this changes it. Laid out before it returns.
     func resize(to size: CGSize) {
-        (window as? Window)?.pinned?.size = size
+        if let window = window as? Window { window.pinned?.size = size } else { window.setFrame(CGRect(origin: window.frame.origin, size: size), display: true) }
         CATransaction.flush()
     }
 
@@ -65,7 +71,7 @@ import SwiftUI
     /// The lines read off the window, with their place in it: the meeting page's, or all of them.
     func lines(all: Bool = false) -> [(text: String, frame: CGRect)] {
         guard let image = capture() else { return [] }
-        let size = window.frame.size, page = MeetingPageModel.demoShown?.scroll.width ?? size.width
+        let size = window.frame.size, page = MeetingPageModel.shown?.scroll.width ?? size.width
         return DemoDirector.recognizeLines(in: image)
             .filter { all || !isMainWindow || $0.1.minX * size.width > size.width - page - 4 }
             .map { ($0.0, CGRect(x: $0.1.minX * size.width, y: $0.1.minY * size.height,
@@ -202,9 +208,9 @@ import SwiftUI
     }
 
     /// Three lines of the wheel over the page.
-    func turnWheel() async {
+    func turnWheel(wait: Double = 0.4) async {
         send(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!)
-        try? await Task.sleep(for: .seconds(0.4))
+        try? await Task.sleep(for: .seconds(wait))
     }
 
     /// Two fingers on the trackpad, 12 pt a step, without a throw. Down the page when `distance` is more than 0.

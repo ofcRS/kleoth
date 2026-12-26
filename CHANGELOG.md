@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- ⌘K finds in meetings, dictations and screen recordings. A found word opens the page at that word.
+- ⌘F finds on a meeting's page, ⌘G goes to the next.
+
+### Changed
+
+- The list's search field opens ⌘K. Show All there filters the list as the field did.
+- macOS may ask once for the Keychain after this update: click Always Allow.
+
+### Fixed
+
+- A long meeting opens at a far turn at once.
+- A title that waited for a missing disk no longer replaces a newer one.
+- Transcribe on another selection was ignored while the AI's status loaded.
+
 ## [0.14.0] — 2026-12-25
 
 ### Added

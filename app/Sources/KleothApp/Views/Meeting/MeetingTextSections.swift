@@ -5,12 +5,16 @@ import SwiftUI
 /// The summary (TL;DR), the first text of the page.
 struct MeetingSummaryText: View {
     private let text: String
+    private let marks: PageMarks
 
-    init(_ text: String) { self.text = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    init(_ text: String, marks: PageMarks) {
+        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.marks = marks
+    }
 
     var body: some View {
         if !text.isEmpty {
-            Text(text)
+            MarkedText(text, .summary, marks)
                 .font(KleothFont.lead)
                 .lineSpacing(4)
                 .textSelection(.enabled)
@@ -23,22 +27,27 @@ struct MeetingSummaryText: View {
 struct MeetingOverviewSection: View {
     private let first: String
     private let rest: String?
-    @State private var isWhole = false
+    private let toggle: () -> Void
+    @ObservedObject private var marks: PageMarks
 
-    init(first: String, rest: String?) {
+    init(first: String, rest: String?, marks: PageMarks, toggle: @escaping () -> Void) {
+        self.toggle = toggle
         self.first = first
         self.rest = rest
+        self.marks = marks
     }
 
     var body: some View {
+        let isWhole = marks.showsWholeOverview, whole = MeetingPageFacts.whole((first, rest))
         MeetingSection("Overview") {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                Text(isWhole ? [first, rest].compactMap { $0 }.joined(separator: "\n\n") : first)
+                Text(isWhole ? marks.text(whole, at: .overview) : marks.first(first, of: whole))
+                    .background { marks.marker(at: .overview) }
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if rest != nil {
-                    Button(isWhole ? "Show Less" : "Show All") { isWhole.toggle() }
+                    Button(isWhole ? "Show Less" : "Show All") { toggle() }
                         .buttonStyle(.link)
                         .font(KleothFont.small)
                 }
@@ -52,13 +61,15 @@ struct MeetingSaidSection: View {
     private let people: [SpeakerHighlight]
     private let transcript: Transcript?
     private let isNarrow: Bool
+    private let marks: PageMarks
     private static let nameWidth: CGFloat = 110
     private static let dotSpacing: CGFloat = 6
 
-    init(highlights: [SpeakerHighlight], transcript: Transcript?, isNarrow: Bool) {
+    init(highlights: [SpeakerHighlight], transcript: Transcript?, isNarrow: Bool, marks: PageMarks) {
         people = MeetingPageFacts.said(highlights)
         self.transcript = transcript
         self.isNarrow = isNarrow
+        self.marks = marks
     }
 
     var body: some View {
@@ -66,15 +77,15 @@ struct MeetingSaidSection: View {
             let isStacked = isNarrow || !people.allSatisfy { fits(shownName($0.speaker)) }
             MeetingSection("What each person said") {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
-                    ForEach(Array(people.enumerated()), id: \.offset) { _, person in
+                    ForEach(Array(people.enumerated()), id: \.offset) { index, person in
                         let layout = isStacked
                             ? AnyLayout(VStackLayout(alignment: .leading, spacing: KleothMetrics.spacingXS))
                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: KleothMetrics.spacingM))
                         layout {
                             name(person.speaker, isStacked: isStacked)
                             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
-                                ForEach(Array(person.highlights.enumerated()), id: \.offset) { _, line in
-                                    Text(line)
+                                ForEach(Array(person.highlights.enumerated()), id: \.offset) { number, line in
+                                    MarkedText(line, .said(person: index, line: number), marks)
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -115,10 +126,12 @@ struct MeetingSaidSection: View {
 struct MeetingChecksSection: View {
     private let checks: [CheckedAnswer]
     private let canPlay: Bool
+    private let marks: PageMarks
     private let play: (Double) -> Void
 
-    init(_ checks: [CheckedAnswer], canPlay: Bool, play: @escaping (Double) -> Void) {
+    init(_ checks: [CheckedAnswer], canPlay: Bool, marks: PageMarks, play: @escaping (Double) -> Void) {
         self.checks = checks
+        self.marks = marks
         self.canPlay = canPlay
         self.play = play
     }
@@ -127,15 +140,15 @@ struct MeetingChecksSection: View {
         if !checks.isEmpty {
             MeetingSection("Checked during the call") {
                 VStack(alignment: .leading, spacing: KleothMetrics.spacingM) {
-                    ForEach(checks) { check in
+                    ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             MeetingTime(seconds: check.seconds, canPlay: canPlay) { play(check.seconds) }
                             VStack(alignment: .leading, spacing: KleothMetrics.spacingXS) {
                                 if let say = check.say {
-                                    Text(say).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
+                                    MarkedText(say, .say(index), marks).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
                                 }
                                 if !check.detail.isEmpty {
-                                    Text(check.detail).fixedSize(horizontal: false, vertical: true)
+                                    MarkedText(check.detail, .detail(index), marks).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             .textSelection(.enabled)

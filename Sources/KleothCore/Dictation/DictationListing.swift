@@ -40,10 +40,10 @@ public enum DictationListing {
     /// In the text, in what was heard and in the app's name.
     public static func matching(_ entries: [DictationLogEntry], _ text: String) -> [DictationLogEntry] {
         guard text.contains(where: { !$0.isWhitespace }) else { return entries }
-        return entries.filter { entry in
-            [entry.polishedText, entry.rawText, entry.appName ?? ""].contains { $0.range(of: text, options: .caseInsensitive) != nil }
-        }
+        return entries.filter { searched($0).contains { $0.range(of: text, options: .caseInsensitive) != nil } }
     }
+
+    static func searched(_ entry: DictationLogEntry) -> [String] { [entry.polishedText, entry.rawText, entry.appName ?? ""] }
 
     /// What was pasted.
     public static func text(_ entry: DictationLogEntry) -> String {

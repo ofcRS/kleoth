@@ -34,6 +34,8 @@ import SwiftUI
 
     /// The question about transcribing on its way.
     private var asking: Task<Void, Never>?
+    /// What it will be about: the newest click.
+    private var toTranscribe: [RecentMeeting] = []
 
     private init() {}
 
@@ -45,12 +47,15 @@ import SwiftUI
     /// Asks first, then one after another, and leaves alone what has a transcript by then.
     func transcribe(_ meetings: [RecentMeeting], controller: RecordingController) {
         let meetings = meetings.filter { !$0.isProcessed && !controller.isProcessingMeeting($0.directory) }
-        guard !meetings.isEmpty, asking == nil else { return }
+        guard !meetings.isEmpty, transcription == nil else { return }
+        toTranscribe = meetings
+        guard asking == nil else { return }
         asking = Task {
             // The question names the AI.
             if controller.providerStatus == nil { await loadStatus(controller) }
             guard !Task.isCancelled else { return }
             asking = nil
+            let meetings = toTranscribe
             let providers = controller.settings.effectiveProviderSettings, ai = controller.aiInUse(.summary)
             let obstacle = MeetingRetry.summarize.obstacle(
                 summary: controller.providerStatus?.summary, pick: providers.pick, hasCloudKey: controller.hasElevenLabsKey)

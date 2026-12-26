@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1797 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1859 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -54,6 +54,8 @@ bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages K
 KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the cover's place as pictures, light + dark, same data
 KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching, the cover's place at every size; run after every change to it
 bun app/branding-src/demo/make-pages-data.ts <dir> --window && KLEOTH_DEMO_SCRIPT=window KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the window: sidebar and widths, links, selection, titles, filter, Transcribe All, dictations, then pictures at 760–1,600 pt (~6 min); run after every change to it
+KLEOTH_DEMO_SCRIPT=find KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Find on the same `--window` data: the panel, Show All against the old field, opening at a word, ⌘F, then the pictures (~5 min)
+bun app/branding-src/demo/make-search-library.ts <new dir> [1000] && KLEOTH_SEARCH_LIBRARY=<new dir> swift test -c release --filter MeetingSearchSpeedTests   # search under 0.3 s
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
@@ -72,7 +74,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   SpeakerMapping, `Storage/MeetingStore` (+ `UnfinishedMeeting` = the `.recording` marker and its verdict), `Status/` (`MeetingCondition` = a
   meeting's one state + notes + Try Again from facts, `MeetingStatusStore` = `status.json`, `MeetingTaskStore` = `tasks.json`, `MeetingProblem` = where a failure is said),
   `Window/` (`WindowColumns` = which columns fit, `MeetingSelection`, `MeetingList` = days, filter, repeating, `MeetingListFacts` = what a
-  row says, `DictationListing`), `Page/` (the meeting page without a view: content, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
+  row says, `DictationListing`, `FindPanelState` = ⌘K's groups, choice and late answers, `FindPanelLists` = its search in dictations and recordings), `Page/` (the meeting page without a view: content, `PageFind` = ⌘F's matches, `PageHold`, facts, cards, commands, copied text, ticks, transcript blocks and timeline), `Config/` (Settings, Credentials, Keychain,
   `SettingsAccess` = the settings item's read outcome, write gate, retry, first run, withheld settings; `SettingsStore` = the
   item's state machine over a `SettingsKeychain` protocol (fake in tests); `SettingsFolders` = the fallback folder + moving a
   meeting home; `SettingsFormValues`), `Pipeline/`,
@@ -93,7 +95,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
   `LiveCheckPreparation` = when and how much to prepare), `Library/` (`MeetingLibrary` = list/resolve meeting folders,
   tolerant; `MeetingFiles` = no-link reads + audio lengths; `MeetingReading`, `LibraryJSON` = the shapes `--json` and MCP
   share, `JSONValue`; `Search/` = `SearchText` + `Lemmatizer`, `SearchQuery`, `SearchEntry` cache files,
-  `MeetingSearchIndex` + `MeetingSearch`), `MCP/` (`MCPServer` = JSON-RPC, both eras; `RawJSONIDs`; `MeetingsMCP` = the
+  `MeetingSearchIndex` + `MeetingSearch`, `SearchMarks`), `MCP/` (`MCPServer` = JSON-RPC, both eras; `RawJSONIDs`; `MeetingsMCP` = the
   five tools; `MCPStdio`), `AfterMeeting/` (`AfterMeetingSettings`, `AfterMeetingRecord` + `AfterMeetingStore` =
   `actions.json`, `AfterMeetingRetry` + `AfterMeetingPlan` = the pure decisions, `AfterMeetingCommand`,
   `AfterMeetingReminders` behind `RemindersBackend`, `AfterMeetingNote`, `AfterMeetingWebhook`, `AfterMeetingEngine` =
@@ -125,14 +127,14 @@ KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, Whisper
   in front of the pill: dictation, screen recording, meetings), `Meetings/` (`MeetingCaptureTypes`,
   `MeetingPillBridge` = the meeting side's face in front of the pill, `MeetingDetectionController`,
   `CalendarLookup`), `LiveHelp/` (`LiveCheckController` = hotkey + card + Settings Test, `LiveCheckCard`,
-  `SettingsLiveCheckSection`), `Views/HistoryFullTextSearch`, `Connect/` (`AIAppsController`, `SettingsAIAppsSection`),
+  `SettingsLiveCheckSection`), `Connect/` (`AIAppsController`, `SettingsAIAppsSection`),
   `Views/SettingsRouting` (page + anchor, and the one sheet), `BundledTool` (the helper's path, quarantine), `AppConfig` (Settings + Keychain overlay),
   `Keychain` (the `SecItem*` adapter under `SettingsStore`, writes on a serial queue), `SettingsAccess` (the item's read off
   main, installed in `finish`, retries, `whenAvailable`) + `SettingsReload` (the one reload path), `Covers/CoverController`,
   `AfterMeeting/` (`AfterMeetingController` = the serial worker + 30 s retry clock, `ReminderStore` = EventKit, the
   `CalendarStore` idiom, `AfterMeetingActionsView` = the meeting page's rows), `Updates/UpdaterController`
   (the only Sparkle code), `Views/` (MenuView, `Window/` = the one window:
-  `MainWindow` (what it shows; every link is `show(_:)`), `WindowLayout`, `WindowQuestions`, sidebar, lists, `DictationsPage`; `MeetingCoverTile`/`MeetingCoverMenu`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
+  `MainWindow` (what it shows; every link is `show(_:)`), `WindowLayout`, `WindowQuestions`, sidebar, lists, `DictationsPage`, `FindPanel` + `FindField`, `MeetingFinder` = the search's worker; `MeetingCoverTile`/`MeetingCoverMenu`, `MeetingDetailView` = the meeting page and its `MeetingPageModel`,
   `Meeting/` = its cover, slim bar, header, tasks, texts, transcript, cards, player, toolbar and scrolling, SettingsView = flat `HStack` sidebar and
   every field's state, `Settings/` = a file per page, their rows and the sheets, Onboarding, recordings viewer), App Intents, `kleoth://` URL scheme.
   No test target (`KleothCaptureTests` covers `KleothCapture` only).
@@ -348,13 +350,25 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   Every button that leads to a new summary says what goes to whom and which automations then run (`NewSummaryLines`).
   Add to Reminders works with the automation off, asks for access on that click, and writes no entry to `actions.json` where
   there is none (an entry would stop the automatic round); a task's own button makes a deleted reminder again.
+- **Find (2026-12-26, `feature/redesign-7-find`, stage 7 plan):** ⌘K = a panel over the whole window: a hosting view on the window's FRAME
+  view (elsewhere the toolbar covers it), a child window if a click wouldn't find it there. Its state is `FindPanelState` (core). Return
+  never starts or stops a recording by itself: a Do row is chosen only by hand, and one that goes leaves nothing chosen. An answer for older
+  words is dropped. Esc never gets past the panel. Words typed are never logged or stored (`find` script). `SearchMarks` = the one rule for
+  marks: a word in any form as the index has it, or one that begins with what was typed (≥ 2 letters). ⌘F = `MeetingFind` (the page doesn't
+  watch it) with `PageFind` (core), marks a few blocks at a time. A far turn: its block is drawn first, the others get places as high as
+  their text will be (`TextHeight`), and `PageHold` keeps the turn where it is, each shift told to `CoverPageOffset`. The page
+  goes to a match by the marker behind its text, not by SwiftUI's `scrollTo`: that looks for a turn that isn't laid out yet, and sets its
+  own place once more when the page then goes on to the word. Opening a hit pauses, never plays. Dictations and screen recordings are
+  looked through in `FindPanelLists` (an actor), never on main: 5,000 took 1 s a letter (`KLEOTH_FIND_SPEED=1 swift test -c release
+  -Xswiftc -enable-testing --filter FindPanelSpeedTests`). Return pressed twice opens and doesn't rename (`FindPanel.isSameReturn`).
 - **The window (2026-12-24, `feature/redesign-6-window`, design `docs/plans/2026-12-23-redesign.md` §4.1, §4.6, stage 6 plan):** one
   window: sidebar, list, page; dictations have the whole width. The sidebar shows from 1,000 pt; opening it in a narrower window
   widens that to 1,000. The first opening after the update makes the window 1,180 wide, once. Section, selection, search and
-  filter live in `MainWindow`, not in a view. A dictation opens by the click itself (the table's action), never by its selection.
+  filter live in `MainWindow`, not in a view. The search is set by Show All and stays from list to list ("Found: …", ✕). A dictation opens by the click itself (the table's action), never by its selection.
   Transcribe All and Transcribe for several take the meetings at the click, ask, name what is sent, and leave alone what has a
   transcript; they are marked together (with a read of the folder for each, 50 of 600 stopped the app for 11 s). "Tasks for you" = `MeetingPageFacts.owner`
-  `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`. Questions are asked by
+  `.you`, a month back. A title that can't be saved waits in `RecordingController.waitingTitles`
+  (`TypedTitle` = what it may replace; a quit writes it, and those still in a field: `MainWindow.saveTitlesAtQuit`). Questions are asked by
   `WindowQuestions`, each on a view of its own.
 - **States and failures (2026-12-23, `feature/redesign-2-words`):** list, page, popover and VoiceOver show one
   `MeetingCondition`; a failure goes through `RecordingController.report` (`MeetingProblem` decides: disk, this launch or the
@@ -523,7 +537,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   demand rejected: cold = 4.7 s / 200, 14 s / 1,000 generated one-hour meetings; warm 0.14–0.26 s per process at 1,000.
   The tool ships at `Kleoth.app/Contents/Helpers/kleoth` (not MacOS/: case clash), signed `dev.kleoth.cli`;
   make-app refuses a bundle whose tool doesn't answer `server/discover`. The window's list keeps `loadRecentMeetings` (not
-  swapped to `MeetingLibrary`: app state); its search adds full text (every word, any form) 250 ms after typing.
+  swapped to `MeetingLibrary`: app state); Find asks for all groups in one call, 250 ms after typing (`MeetingSearchIndex.search(_:groups:)`).
   Review round (design §10): never through a link (`MeetingFiles`: `lstat`, `O_NOFOLLOW`); a 2026-07-28 request needs
   `clientCapabilities`; null id = -32600; numeric ids spliced back verbatim (`RawJSONIDs`); batches only in
   2025-03-26/2024-11-05 sessions; one text block, no `structuredContent`; the cap counts escapes; lines ≤ 8 MB;
@@ -631,6 +645,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   AppKit's (`MeetingTitleField`). A new list's `NSTableView` comes a few turns later and can be replaced: `ListMarker` keeps looking.
 - A demo window is never a `.nonactivatingPanel`: as soon as a script clicked in it, it had the keyboard, and what the user typed in
   another app came to the demo's fields (0.12.0 to 0.13.0). A run now ends when a key comes from macOS (`leaveTheUsersKeys`).
+- `NSString.range(of:)` is ten times as fast as `String.range(of:)` but not the same: it misses some combining marks and ß, and finds "Å" in
+  "aЯ". `PreparedText` uses it only among plain letters, and only to rule texts out.
+- Quick notches of an ordinary mouse wheel (under about 0.15 s apart) send one `willStartLiveScroll`, then only `didLiveScroll`: listen to
+  both. A bare `NSScrollView` sends no start at all for them. A demo's check has to turn it as quickly.
+- `@FocusState` doesn't reach a field in the toolbar or in a view added by AppKit: `FindField` is an `NSTextField` that takes the keys itself.
+- A demo script with the app's `Window` scene (`window`): the closed scene's page goes on working beside a `DemoPage`.
 - Text that wraps freely (`.fixedSize(vertical: true)`) in a split view's column is measured at zero width, one letter a
   line: give its container a `minHeight` or the window's minimum height becomes ~1,000 pt (`ContentUnavailableCompat`).
 - Self-signed = no Team ID: the legacy keychain binds the settings item's ACL/partition to the build's cdhash, so the
@@ -980,5 +1000,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   the release smoke test, the `window`, `settings` and `pages` scripts, `page` 232 of 236 (screen locked), every state as pictures. Not yet:
   `page` in full on an unlocked screen, a real mouse and trackpad, the running app by eye, VoiceOver,
   macOS 14–15, full screen, a real calendar's series.
+- Unreleased (`feature/redesign-7-find`, 2026-12-26): redesign stage 7, Find. Verified: core 1859 / CLI 25 / capture 124,
+  both builds, the release smoke test, every demo script (`page` in full, 236 checks, screen on), every state as pictures, risky fixes undone
+  once. After the review's 8 fixes: tests, release, `find`, `window`, `page` 243 of 247 (screen locked). Not yet: `page` in full again, real keys and a mouse in the running app, VoiceOver, full screen, macOS 14–15, a real library.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

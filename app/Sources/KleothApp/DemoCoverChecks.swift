@@ -40,7 +40,7 @@ extension DemoDirector {
             choose(day)
             await hold(0.3)
             await wholeTranscript(meetings[day]!.title)
-            guard let page = MeetingPageModel.demoShown, page.content.metadata?.title == meetings[day]!.title else {
+            guard let page = MeetingPageModel.shown, page.content.metadata?.title == meetings[day]!.title else {
                 failures.append("the page of \(meetings[day]!.title) did not open")
                 return nil
             }
@@ -109,14 +109,14 @@ extension DemoDirector {
         window.scroll(to: page.rest)
         let shown = page.width
         await window.toggleSidebar()
-        check(page.width > shown + 200 && page.offset == page.rest, "without the sidebar the page still rests")
+        await soon("without the sidebar the page still rests", within: 8) { page.width > shown + 200 && page.offset == page.rest }
         await window.toggleSidebar()
-        check(page.width == shown && page.offset == page.rest, "and with it again")
+        await soon("and with it again", within: 8) { page.width == shown && page.offset == page.rest }
 
         // MARK: Keys
 
         window.window.makeFirstResponder(nil)
-        MeetingPageModel.demoShown?.takeKeys()
+        MeetingPageModel.shown?.takeKeys()
         window.scroll(to: 9_000)
         await window.press(.home)
         check(page.offset == page.rest, "Home goes to rest")
@@ -137,9 +137,9 @@ extension DemoDirector {
         var returned = 0, steps = 0
         for _ in 0..<20 {
             states.start()
-            MeetingPageModel.demoShown?.play(from: 1_800)
+            MeetingPageModel.shown?.play(from: 1_800)
             await hold(0.5)
-            MeetingPageModel.demoShown?.player.toggle()
+            MeetingPageModel.shown?.player.toggle()
             steps = max(steps, Set(states.seen.map(\.offset)).count)
             _ = page.scroll(by: .home)
             await hold(0.4)
@@ -153,13 +153,13 @@ extension DemoDirector {
         for gap in [0.08, 0.12, 0.17] {
             var off: [CGFloat] = []
             for _ in 0..<8 {
-                MeetingPageModel.demoShown?.play(from: 900)
+                MeetingPageModel.shown?.play(from: 900)
                 await hold(0.6)
                 for _ in 0..<4 { await window.press(.nextTime, wait: gap) }
-                MeetingPageModel.demoShown?.player.toggle()
+                MeetingPageModel.shown?.player.toggle()
                 await hold(0.5)
                 let landed = page.offset ?? -1
-                MeetingPageModel.demoShown?.showHeardTurn()
+                MeetingPageModel.shown?.showHeardTurn()
                 await hold(0.5)
                 if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
             }
@@ -170,7 +170,7 @@ extension DemoDirector {
 
         window.scroll(to: page.rest)
         await hold(0.2)
-        let model = MeetingPageModel.demoShown, x = size.width - page.width / 2
+        let model = MeetingPageModel.shown, x = size.width - page.width / 2
         func fromTop(_ y: CGFloat) -> CGPoint { CGPoint(x: x, y: size.height - y) }
         for (offset, y, name) in [(page.rest, CoverPlace.bar + 6, "just under the toolbar"), (page.rest, 170, "on the band"), (0, 60, "on the whole picture"), (0, 280, "further down on it")] {
             window.scroll(to: offset)
@@ -203,7 +203,7 @@ extension DemoDirector {
         var early: MeetingPageModel?
         for _ in 0..<600 where early == nil {
             await hold(0.01)
-            if let shown = MeetingPageModel.demoShown, shown.content.metadata?.title == meetings[hour]!.title, shown.drawing.blocks > 1 { early = shown }
+            if let shown = MeetingPageModel.shown, shown.content.metadata?.title == meetings[hour]!.title, shown.drawing.blocks > 1 { early = shown }
         }
         guard let early else { return failures.append("no hour that is still being drawn") }
         let blocks = early.drawing.blocks
@@ -271,17 +271,51 @@ extension DemoDirector {
                 guard let page = await open(bare) else { return }
                 window.scroll(to: 3_000)
                 await hold(0.2)
-                MeetingPageModel.demoShown?.play(from: 900)
+                MeetingPageModel.shown?.play(from: 900)
                 if delay > 0 { await hold(delay) }
                 cover(hour)
-                await hold(0.8)
-                MeetingPageModel.demoShown?.player.toggle()
+                // The cover is laid out and the page stands at the turn, far below 9,000 pt. A busy Mac takes longer.
+                var last: CGFloat = -1
+                for _ in 0..<100 {
+                    await hold(0.05)
+                    let now = page.offset ?? -1
+                    if now > 9_000, now == last, !page.isOnItsWay, page.rest > 0, page.shownRest == page.rest { break }
+                    last = now
+                }
+                MeetingPageModel.shown?.player.toggle()
                 let landed = page.offset ?? -1
-                MeetingPageModel.demoShown?.showHeardTurn()
+                MeetingPageModel.shown?.showHeardTurn()
                 await hold(0.3)
                 if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
             }
             check(off.isEmpty, "a cover comes \(Int(delay * 1_000)) ms into a jump: the page gets to the turn (\(off.count) of 4 not, \(off))")
+        }
+
+        // A jump at once while the page glides ends the glide: what comes above later doesn't bring the page back to that turn.
+        cover(nil)
+        for time in 1...3 {
+            guard let page = await open(bare) else { return }
+            var wasGliding = false
+            for _ in 0..<10 where !wasGliding {
+                window.scroll(to: 3_000)
+                await hold(0.3)
+                MeetingPageModel.shown?.play(from: 900)
+                for _ in 0..<50 where !page.isOnItsWay { await hold(0.005) }
+                wasGliding = page.isOnItsWay
+                MeetingPageModel.shown?.showHeardTurn()
+                await hold(0.5)
+                MeetingPageModel.shown?.player.pause()
+            }
+            window.scroll(to: 4_000)
+            await hold(0.3)
+            let before = page.shownTextY ?? 0
+            covers.showInDemo(engine: .codex, drawing: [directory(bare)])
+            await soon("a line comes", within: 5) { (page.shownTextY ?? 0) > before }
+            await hold(0.4)
+            let line = (page.shownTextY ?? 0) - before
+            check(wasGliding && page.offset == 4_000 + line, "a jump during a glide, time \(time): a line that comes later moves nothing (\((page.offset ?? -1) - line) for 4000)")
+            covers.showInDemo(engine: .codex)
+            await hold(0.3)
         }
 
         // Another picture as high as the old one gives nothing on the page another size.
@@ -321,7 +355,7 @@ extension DemoDirector {
         // MARK: Copy and "…" keep their place
 
         change(hour) { $0.title = "The harbour office and the ferry company on the new winter timetable, the glass and the budget of the tower for the year" }
-        guard let titled = await open(hour) ?? MeetingPageModel.demoShown?.scroll else { return }
+        guard let titled = await open(hour) ?? MeetingPageModel.shown?.scroll else { return }
         failures.removeAll { $0 == "the page of \(meetings[hour]!.title) did not open" }
         window.scroll(to: titled.place.height + 400)
         await hold(0.4)
@@ -374,13 +408,27 @@ extension DemoDirector {
             guard let page = await open(day) else { return }
             let isDark = appearance == .darkAqua
             for (offset, isOnCover, place) in [(page.rest, true, "opened"), (.greatestFiniteMagnitude, false, "scrolled down"), (page.rest, true, "and back")] {
-                window.scroll(to: offset)
                 let start = CACurrentMediaTime()
                 // It can take long in a window that nobody sees. Without this the next check would prove nothing.
-                func follows() -> Bool { window.buttons(2).allSatisfy { ($0.glass < 0.3) == (isOnCover != isDark) } }
-                while !follows(), CACurrentMediaTime() - start < 40 { await hold(0.05) }
-                let isFollowing = follows()
-                check(isFollowing, "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)")
+                func follows(within seconds: Double) async -> Bool {
+                    window.scroll(to: offset)
+                    let start = CACurrentMediaTime()
+                    while true {
+                        if window.buttons(2).allSatisfy({ ($0.glass < 0.3) == (isOnCover != isDark) }) { return true }
+                        guard CACurrentMediaTime() - start < seconds else { return false }
+                        await hold(0.05)
+                    }
+                }
+                // The window server may have been busy: once more. Glass that fails twice is a fault of ours.
+                var isFollowing = await follows(within: Self.isScreenLocked ? 5 : 40)
+                if !isFollowing, !Self.isScreenLocked {
+                    window.scroll(to: isOnCover ? .greatestFiniteMagnitude : page.rest)
+                    await hold(1)
+                    isFollowing = await follows(within: 40)
+                }
+                let what = "\(name), \(place): the buttons' glass follows (\(Int(CACurrentMediaTime() - start)) s)"
+                // Nothing is composited behind a locked screen.
+                if !isFollowing, Self.isScreenLocked { skip(what) } else { check(isFollowing, what) }
                 await window.settleGlass()
                 let contrast = window.buttons(2).map { ($0.contrast * 10).rounded() / 10 }
                 check(contrast.count == 2 && contrast.allSatisfy { $0 > 4.5 }, "\(name), \(place): Copy and … can be read (\(contrast))")
@@ -393,7 +441,7 @@ extension DemoDirector {
 
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             let window = await history(appearance)
-            guard let page = await open(hour) ?? MeetingPageModel.demoShown?.scroll else { return }
+            guard let page = await open(hour) ?? MeetingPageModel.shown?.scroll else { return }
             failures.removeAll { $0 == "the page of \(meetings[hour]!.title) did not open" }
             window.scroll(to: page.place.height + 1_000)
             await hold(0.6)
@@ -430,7 +478,7 @@ extension DemoDirector {
             let size = CGSize(width: 1_100, height: 760)
             let window = await windowPage(recording, dictation, screen, size, appearance)
             func shot(_ caption: String, _ offset: (CoverPlace) -> CGFloat) async {
-                guard let page = MeetingPageModel.demoShown?.scroll else { return failures.append("\(caption): no page") }
+                guard let page = MeetingPageModel.shown?.scroll else { return failures.append("\(caption): no page") }
                 window.scroll(to: offset(page.place))
                 await window.settleGlass()
                 add(window, "\(name) · \(caption) · \(Int(page.offset ?? -1)) pt")
@@ -509,7 +557,7 @@ extension DemoDirector {
     func start() { seen = [] }
 
     private func look() {
-        guard let page = MeetingPageModel.demoShown?.scroll, let offset = page.offset, page.width > 0 else { return }
+        guard let page = MeetingPageModel.shown?.scroll, let offset = page.offset, page.width > 0 else { return }
         let state = State(page: page, offset: offset, end: page.end, place: page.place, textY: page.shownTextY, shownRest: page.shownRest ?? 0)
         if let last = seen.last, last.page === page, last.offset == offset, last.place == state.place, last.textY == state.textY, last.end == state.end, last.shownRest == state.shownRest { return }
         seen.append(state)

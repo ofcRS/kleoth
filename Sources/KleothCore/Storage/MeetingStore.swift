@@ -295,6 +295,16 @@ public struct MeetingStore {
             && FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().path)
     }
 
+    /// Compares and writes under one lock. `keepTheOther`: the meeting has another title by now, and it stays.
+    @discardableResult
+    public func renameMeeting(in dir: URL, to title: TypedTitle) throws -> TypedTitle.Verdict {
+        try locked(dir) {
+            let verdict = title.verdict(file: try loadMetadata(in: dir).title, summary: ((try? loadSummary(in: dir)) ?? nil)?.title)
+            if verdict == .write { try retitle(dir, to: title.title) }
+            return verdict
+        }
+    }
+
     /// Renames a meeting in place: rewrites `meta.json` with the new title and,
     /// when the meeting has a transcript, re-renders the Markdown artifacts
     /// (whose headers carry the title) so the user-owned files match. Every
@@ -302,37 +312,41 @@ public struct MeetingStore {
     /// The title is the caller's responsibility to validate (trim / non-empty).
     @discardableResult
     public func renameMeeting(in dir: URL, to title: String) throws -> MeetingMetadata {
-        try locked(dir) {
-            var metadata = try loadMetadata(in: dir)
-            metadata.title = title
+        try locked(dir) { try retitle(dir, to: title) }
+    }
 
-            if let transcript = try? loadTranscript(in: dir) {
-                let summary = (try? loadSummary(in: dir)) ?? nil
-                let markdown = MarkdownRenderer.render(
-                    summary: summary,
-                    transcript: transcript,
-                    metadata: metadata,
-                    includeTranscript: true
-                )
-                try write(
-                    in: dir,
-                    raw: nil,
-                    transcript: transcript,
-                    summary: nil,
-                    // Mirror the pipeline guard: never write a summary.md for a
-                    // transcript-only meeting (summarization failed / no key), or
-                    // other readers would treat the empty file as a real summary.
-                    summaryMarkdown: summary == nil ? nil : markdown,
-                    speakerMap: nil,
-                    metadata: metadata
-                )
-            } else {
-                // No transcript yet (e.g. processing failed): persist just the title.
-                let data = try Self.makeEncoder().encode(metadata)
-                try put(data, at: dir.appendingPathComponent("meta.json"))
-            }
-            return metadata
+    /// For a caller that holds the lock.
+    @discardableResult
+    private func retitle(_ dir: URL, to title: String) throws -> MeetingMetadata {
+        var metadata = try loadMetadata(in: dir)
+        metadata.title = title
+
+        if let transcript = try? loadTranscript(in: dir) {
+            let summary = (try? loadSummary(in: dir)) ?? nil
+            let markdown = MarkdownRenderer.render(
+                summary: summary,
+                transcript: transcript,
+                metadata: metadata,
+                includeTranscript: true
+            )
+            try write(
+                in: dir,
+                raw: nil,
+                transcript: transcript,
+                summary: nil,
+                // Mirror the pipeline guard: never write a summary.md for a
+                // transcript-only meeting (summarization failed / no key), or
+                // other readers would treat the empty file as a real summary.
+                summaryMarkdown: summary == nil ? nil : markdown,
+                speakerMap: nil,
+                metadata: metadata
+            )
+        } else {
+            // No transcript yet (e.g. processing failed): persist just the title.
+            let data = try Self.makeEncoder().encode(metadata)
+            try put(data, at: dir.appendingPathComponent("meta.json"))
         }
+        return metadata
     }
 
     // MARK: - Transcript variants

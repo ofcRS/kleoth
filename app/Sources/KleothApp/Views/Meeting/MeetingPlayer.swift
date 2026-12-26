@@ -130,6 +130,14 @@ final class MeetingPlayer: ObservableObject {
         start()
     }
 
+    func pause() { if isPlaying { toggle() } }
+
+    /// Goes there and is silent.
+    func ready(at seconds: Double) {
+        pause()
+        if isLoaded, seconds < duration { seek(to: seconds) }
+    }
+
     /// Kept just short of the end so there is always a (possibly tiny) segment
     /// left to schedule: seeking never ends playback, that is the timer's job.
     func seek(to seconds: Double) {

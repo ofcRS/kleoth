@@ -13,8 +13,8 @@ import SwiftUI
     /// There is sound that can be played.
     @Published private(set) var canPlay = false
 
-    /// The page opened last, for a demo's pictures and checks.
-    static weak var demoShown: MeetingPageModel?
+    /// The page opened last.
+    static weak var shown: MeetingPageModel?
     /// macOS doesn't let a view's Reduce Motion be set.
     static var demoReducesMotion = false
     /// Covers a demo's click would have opened in Quick Look.
@@ -27,11 +27,10 @@ import SwiftUI
     let scroll = MeetingPageScroll()
     let clipboard = MeetingPageClipboard()
     let title = MeetingTitleEditor()
+    let find = MeetingFind()
 
     private let directory: URL
     private var readings = 0
-    /// The turn to scroll to once its block is drawn.
-    private var wanted: (turn: Int, blocks: Int)?
     private var watching: Set<AnyCancellable> = []
 
     init(directory: URL) {
@@ -45,10 +44,11 @@ import SwiftUI
             }
         }
         .store(in: &watching)
-        drawing.$blocks.sink { [weak self] blocks in
-            MainActor.assumeIsolated { self?.showWanted(drawn: blocks) }
-        }
-        .store(in: &watching)
+        find.page = self
+        drawing.isOnItsWay = { [weak scroll] in scroll?.isWaitingForTurn ?? false }
+        drawing.onWhole = { [weak scroll] in scroll?.finishHold() }
+        // The first one is taken when the page opens.
+        MainWindow.shared.finding.dropFirst().sink { [weak self] _ in MainActor.assumeIsolated { self?.takeFinding() } }.store(in: &watching)
         // Also gone when the sound can't go on after headphones came or went.
         player.$isLoaded.removeDuplicates().sink { [weak self] isLoaded in
             MainActor.assumeIsolated { self?.canPlay = isLoaded }
@@ -56,12 +56,20 @@ import SwiftUI
         .store(in: &watching)
     }
 
+    /// Show All and Show Less. What the reader looks at now is the overview.
+    func toggleOverview() {
+        scroll.endHold()
+        find.marks.showsWholeOverview.toggle()
+    }
+
     // MARK: - Reading
 
     /// `sound`: nil while it is saved, or without any.
     func open(sound: URL?) {
-        if DemoMode.isOn { Self.demoShown = self }
+        Self.shown = self
         player.load(sound)
+        PageCommands.shared.update()
+        takeFinding()
         readTranscript()
     }
 
@@ -71,12 +79,17 @@ import SwiftUI
         ticks.reload()
         player.reloadIfReplaced()
         player.load(sound)
+        find.contentChanged()
         readTranscript()
     }
 
+    /// The next page opens before this one closes.
     func close() {
         readings += 1
         player.stop()
+        find.close()
+        if Self.shown === self { Self.shown = nil }
+        PageCommands.shared.update()
     }
 
     /// One equal to the shown one changes nothing, and a reading that another one has overtaken is dropped.
@@ -85,6 +98,7 @@ import SwiftUI
         guard content.hasTranscriptFile else {
             transcript = .missing
             player.timeline = nil
+            find.contentChanged()
             return
         }
         if case .missing? = transcript { transcript = nil }
@@ -96,8 +110,12 @@ import SwiftUI
                 return (read, read.value.map(TranscriptTimeline.init))
             }.value
             guard let self, self.readings == reading, let (read, timeline) = new else { return }
+            let waits = self.scroll.isWaitingForTurn
+            self.drawing.forgetPlaces()
+            self.scroll.endHold()
             self.transcript = read
             self.player.timeline = timeline
+            self.find.contentChanged(goes: waits)
         }
     }
 
@@ -158,7 +176,65 @@ import SwiftUI
             default: break
             }
         }
+        if key == .escape, modifiers.isEmpty, find.isOn {
+            closeFind()
+            return true
+        }
         return modifiers.isEmpty && scroll.scroll(by: key)
+    }
+
+    // MARK: - Finding
+
+    var turns: Int { transcript?.value?.utterances.count ?? 0 }
+    /// Of the page's column. Set as the page is drawn.
+    var columnWidth: CGFloat = 0 { didSet { drawing.textWidth = max(0, MeetingTranscriptSection.textWidth(columnWidth)) } }
+
+    /// The first turn on the screen; nil above the transcript.
+    var topTurn: Int? {
+        scroll.transcriptAbove.flatMap { above in transcript?.value.flatMap { PageFind.turn(at: above, of: $0.utterances) } }
+    }
+
+    /// The bar's field had the keys: they go to the page.
+    func closeFind() {
+        let window = keyView?.window, hadKeys = (window?.firstResponder as? NSTextView)?.delegate is FindField.Field
+        find.close()
+        if hadKeys { takeKeys() }
+    }
+
+    func findChanged() { if Self.shown === self { PageCommands.shared.update() } }
+
+    /// A row of the find panel was opened: at its words, the player there and silent.
+    private func takeFinding() {
+        // SwiftUI can keep the model of a page that is gone, and it would take what is meant for the next one.
+        guard Self.shown === self, let finding = MainWindow.shared.finding.value, finding.meeting == directory.path else { return }
+        MainWindow.shared.finding.value = nil
+        find.open(finding.hit, words: finding.words)
+        if let start = finding.hit.start { player.ready(at: start) } else { player.pause() }
+    }
+
+    func go(to place: PageFind.Place, _ range: Range<Int>?, isAnimated: Bool) {
+        scroll.isFollowing = false
+        let offset = range?.upperBound ?? 0
+        switch place {
+        case .title:
+            scroll.goToRest()
+        case .turn(let turn):
+            guard let turns = transcript?.value?.utterances, turns.indices.contains(turn) else { return }
+            hold(turn, down: MeetingTranscriptSection.above(offset, in: turns[turn].text, width: drawing.textWidth), isAnimated: isAnimated)
+        case .overview:
+            guard let overview = MeetingPageFacts.overview(content.summary.value?.overview) else { return }
+            if let range, range.upperBound > overview.first.utf16.count, !find.marks.showsWholeOverview { find.marks.showsWholeOverview = true }
+            scroll.show(held: MeetingFind.id(place), down: TextHeight.above(
+                offset, in: MeetingPageFacts.whole(overview), lineSpacing: 3, width: columnWidth), isAnimated: isAnimated, holds: false)
+        default:
+            scroll.show(held: MeetingFind.id(place), down: 0, isAnimated: isAnimated, holds: false)
+        }
+    }
+
+    /// For VoiceOver.
+    func line(at place: PageFind.Place) -> String? {
+        PageFind.parts(title: find.title, summary: content.summary.value, checks: content.checks, transcript: transcript?.value, userNames: find.userNames)
+            .first { $0.place == place }.map { String($0.text.prefix(200)) }
     }
 
     // MARK: -
@@ -166,17 +242,16 @@ import SwiftUI
     /// A turn that isn't drawn yet waits for its block: drawing everything up to it at once would stop the window for
     /// seconds. Another turn takes its place.
     private func show(_ turn: Int?) {
-        wanted = nil
-        guard let turn, let turns = transcript?.value?.utterances.count else { return }
-        let needed = TranscriptBlocks(turns: turns).needed(toShow: turn)
-        if drawing.blocks >= needed { scroll.show(turn: turn, isAnimated: true) } else { wanted = (turn, needed) }
+        guard let turn, let turns = transcript?.value?.utterances, turns.indices.contains(turn) else { return }
+        if drawing.isWhole(turns.count) { scroll.show(turn: turn, isAnimated: true) } else { hold(turn, down: 0, isAnimated: false) }
     }
 
-    private func showWanted(drawn blocks: Int) {
-        guard let wanted, blocks >= wanted.blocks else { return }
-        self.wanted = nil
-        // Scrolled by hand meanwhile.
-        if scroll.isFollowing { scroll.show(turn: wanted.turn, isAnimated: false) }
+    /// Also while the transcript is drawn: then it stays there until all is.
+    private func hold(_ turn: Int, down: CGFloat, isAnimated: Bool) {
+        guard let turns = transcript?.value?.utterances else { return }
+        let isWhole = drawing.isWhole(turns.count)
+        scroll.show(held: MeetingTranscriptSection.turnID(turn), down: down, isAnimated: isAnimated && isWhole, holds: !isWhole)
+        drawing.want(turn, of: turns)
     }
 }
 
@@ -202,9 +277,13 @@ struct MeetingDetailView: View {
         let cover = covers.showsCovers ? meeting.coverImageURL.map { MeetingCover($0, modifiedAt: meeting.coverModifiedAt) } : nil
         let head = cover?.head ?? .none
         let _ = page.scroll.head = head
+        let _ = page.find.title = controller.waitingTitle(of: meeting)?.title ?? meeting.title
+        let _ = page.find.userNames = userNames
         // Also keeps the split view from asking for the page's ideal size, which lays out the whole transcript.
         GeometryReader { pane in
             let isNarrow = pane.size.width < MeetingPageMetrics.narrow
+            let sides = 2 * (isNarrow ? MeetingPageMetrics.narrowSidePadding : MeetingPageMetrics.sidePadding)
+            let _ = page.columnWidth = min(MeetingPageMetrics.column, pane.size.width - sides)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -255,7 +334,7 @@ struct MeetingDetailView: View {
         .onKeyPress(phases: [.down, .repeat], action: page.press)
         .frame(minWidth: 440, minHeight: 320)
         .toolbar {
-            MeetingBarItem(scroll: page.scroll, title: meeting.title, cover: cover, modifiedAt: meeting.coverModifiedAt)
+            MeetingBarItem(scroll: page.scroll, find: page.find, title: meeting.title, cover: cover, modifiedAt: meeting.coverModifiedAt)
             ToolbarItem {
                 MeetingCopyMenu(
                     meeting: meeting, clipboard: page.clipboard, summary: summaryMarkdown,
@@ -286,7 +365,7 @@ struct MeetingDetailView: View {
     private func parts(_ commands: MeetingPageCommands, isNarrow: Bool, isWide: Bool) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
             VStack(alignment: .leading, spacing: KleothMetrics.spacingXL) {
-                MeetingPageHeader(meeting: meeting, content: page.content, editor: page.title, scroll: page.scroll, userNames: userNames)
+                MeetingPageHeader(meeting: meeting, content: page.content, editor: page.title, scroll: page.scroll, marks: page.find.marks, userNames: userNames)
                 cards(.underFacts)
             }
             .padding(.top, MeetingPageScroll.titleTop(page.scroll.head))
@@ -305,19 +384,19 @@ struct MeetingDetailView: View {
             case .unreadable(let savedText):
                 MeetingPartNotice(MeetingText.summaryUnreadable, savedText: savedText, file: file("summary.json"))
             case .value(let summary):
-                MeetingSummaryText(summary.tldr)
-                MeetingTasksSection(meeting: meeting, summary: summary, ticks: page.ticks, userNames: userNames, isNarrow: isNarrow)
+                MeetingSummaryText(summary.tldr, marks: page.find.marks)
+                MeetingTasksSection(meeting: meeting, summary: summary, ticks: page.ticks, userNames: userNames, isNarrow: isNarrow, marks: page.find.marks)
             }
             if covers.showsCovers, meeting.coverImageURL != nil {
                 MeetingRating(meeting: meeting, isWide: isWide)
                     .id(MeetingPageScroll.ratingID)
             }
-            MeetingChecksSection(page.content.checks, canPlay: page.canPlay) { play(from: $0) }
+            MeetingChecksSection(page.content.checks, canPlay: page.canPlay, marks: page.find.marks) { play(from: $0) }
             if let summary {
                 if let overview = MeetingPageFacts.overview(summary.overview) {
-                    MeetingOverviewSection(first: overview.first, rest: overview.rest)
+                    MeetingOverviewSection(first: overview.first, rest: overview.rest, marks: page.find.marks, toggle: page.toggleOverview)
                 }
-                MeetingSaidSection(highlights: summary.perSpeakerHighlights, transcript: transcript, isNarrow: isNarrow)
+                MeetingSaidSection(highlights: summary.perSpeakerHighlights, transcript: transcript, isNarrow: isNarrow, marks: page.find.marks)
             }
             cards(.aboveTranscript)
             transcriptSection(canRename: commands.items.contains { $0.command == .renameSpeakers && $0.isEnabled }, isNarrow: isNarrow)
@@ -342,7 +421,7 @@ struct MeetingDetailView: View {
             MeetingPartNotice(MeetingText.noWords)
         case .unread, .readable:
             MeetingTranscriptSection(
-                transcript: transcript, drawing: page.drawing, playing: page.player.playing,
+                transcript: transcript, drawing: page.drawing, playing: page.player.playing, marks: page.find.marks, scroll: page.scroll,
                 tier: page.content.metadata?.transcriptTier ?? page.content.versions.first,
                 canPlay: page.canPlay, canRename: canRename, isNarrow: isNarrow,
                 play: { turn in transcript?.utterances[turn].start.map { play(from: $0) } },

@@ -135,7 +135,8 @@ private struct MeetingsPage: View {
 
     @ViewBuilder private func above(_ rows: [ListedMeeting]) -> some View {
         VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-            WindowSearchField(prompt: "Search meetings", text: $main.search)
+            WindowSearchButton()
+            if !main.search.isEmpty { FoundLine(words: main.search) }
             WindowNotices()
             if main.section == .notTranscribed {
                 let waiting = MeetingList.toTranscribe(rows)
@@ -166,7 +167,7 @@ private struct MeetingsPage: View {
                 meetings[listed.id].map { meeting in
                     MeetingRowContent(
                         meeting: meeting, day: day.title, time: meeting.startedAt.map(time.string), facts: listed.facts ?? MeetingListFact(),
-                        condition: controller.condition(of: meeting), waiting: controller.waitingTitle(of: meeting),
+                        condition: controller.condition(of: meeting), waiting: controller.waitingTitle(of: meeting), unused: controller.unusedTitle(of: meeting),
                         showsCover: covers.showsCovers && (meeting.coverImageURL != nil || covers.isBusy(meeting.directory)),
                         failedActions: after.failedActions(at: meeting.directory), hit: hits[listed.folder])
                 }

@@ -13,17 +13,19 @@ extension DemoDirector {
         recording.showInDemo(providerStatus: codex)
         await sidebarChecks()
         guard failures.isEmpty else { return }
+        await panelOverTheWindow()
+        guard failures.isEmpty else { return }
         await windowChecks(recording, dictation, screen, codex)
         await windowPictures(recording, dictation, screen, codex)
     }
 
-    private func check(_ isTrue: Bool, _ what: String) {
+    func check(_ isTrue: Bool, _ what: String) {
         Self.report("\(isTrue ? "ok " : "BAD") \(what)")
         if !isTrue { failures.append(what) }
     }
 
     /// Up to `seconds` for something that takes a moment.
-    private func soon(_ what: String, within seconds: Double = 3, _ isTrue: () -> Bool) async {
+    func soon(_ what: String, within seconds: Double = 3, _ isTrue: () -> Bool) async {
         for _ in 0..<Int(seconds / 0.05) where !isTrue() { await hold(0.05) }
         check(isTrue(), what)
     }
@@ -126,7 +128,7 @@ extension DemoDirector {
         // MARK: Opening
 
         let newest = all()[0], count = all().count
-        check(main.section == .meetings && main.selection.ids == [newest.id] && MeetingPageModel.demoShown?.content.metadata?.title == newest.title,
+        check(main.section == .meetings && main.selection.ids == [newest.id] && MeetingPageModel.shown?.content.metadata?.title == newest.title,
               "it opens on the newest meeting (\(newest.title))")
         check(main.rows.count == count && window.table?.numberOfRows == count + MeetingList.days(main.all).count, "with every meeting in the list")
         add(window, "opened")
@@ -138,7 +140,7 @@ extension DemoDirector {
             main.pick([named(title).id])
             await hold(0.4)
             await wholeTranscript(title)
-            guard let page = MeetingPageModel.demoShown?.scroll else { return failures.append("no page") }
+            guard let page = MeetingPageModel.shown?.scroll else { return failures.append("no page") }
             if isDown { window.scroll(to: page.place.height + 400) }
             var wrong: [String] = []
             let widths = stride(from: 1_440.0, through: 760, by: -20) + [1_440, 760, 1_180]
@@ -180,7 +182,7 @@ extension DemoDirector {
                                    ("Screen recordings", .screenRecordings), ("a recording", .screenRecording(film?.id ?? "")), ("the same meeting", .meeting(harbour.id))] {
                 let how = isOpen ? "with a search on Dictations" : "with the window closed"
                 main.enter(.meetings)
-                main.search = "nothing has these words"
+                main.showFound("nothing has these words", [])
                 main.setOnlyForYou(true)
                 if isOpen { main.enter(.dictations) } else { window.close(); await hold(0.4) }
                 let requests = main.requests
@@ -193,7 +195,7 @@ extension DemoDirector {
                 case .meeting:
                     await soon("\(name), \(how): the list has the keys") { window.table != nil && window.window.firstResponder === window.table }
                     check(main.section == .meetings && main.selection.ids == [harbour.id] && main.search.isEmpty && !main.isOnlyForYou
-                            && MeetingPageModel.demoShown?.content.metadata?.title == harbour.title, "\(name), \(how): its row and its page")
+                            && MeetingPageModel.shown?.content.metadata?.title == harbour.title, "\(name), \(how): its row and its page")
                     let row = window.table?.selectedRow ?? -1
                     check(row > 0 && window.table!.visibleRect.intersects(window.table!.rect(ofRow: row)), "\(name), \(how): the row is in sight")
                 case .meetings: check(main.section == .meetings, "\(name), \(how)")
@@ -223,25 +225,6 @@ extension DemoDirector {
         await window.press(.down)
         check(main.selection.ids == [main.rows[9].id], "and an arrow key goes on from there (\(main.rows.firstIndex { main.selection.ids.contains($0.id) } ?? -1), row \(window.table?.selectedRow ?? -1))")
         main.show(.meeting(harbour.id))
-
-        // MARK: Typing in the search field
-
-        main.show(.meetings)
-        await soon("the list has the keys") { window.table != nil && window.window.firstResponder === window.table }
-        func search(_ words: String) { field()?.insertText(words, replacementRange: NSRange(location: 0, length: (field()!.string as NSString).length)) }
-        func searchField(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(searchField).first }
-        window.window.makeFirstResponder(window.window.contentView.flatMap(searchField))
-        search("nothing has these words")
-        await soon("a search without a hit has no list") { main.search == "nothing has these words" && window.table == nil }
-        main.show(.meetings)
-        await hold(0.3)
-        for typed in ["w", "wi", "winter"] { search(typed); await hold(0.4) }
-        await soon("the search finds some") { main.search == "winter" && window.table?.numberOfRows ?? 0 > 0 }
-        await hold(1)
-        check(field()?.string == "winter", "and the keys stay in the field (\(String(describing: window.window.firstResponder)))")
-        search("")
-        main.show(.meetings)
-        await soon("asked again, the list has them") { window.table != nil && window.window.firstResponder === window.table }
 
         // MARK: Selection
 
@@ -381,13 +364,16 @@ extension DemoDirector {
         await soon("a task done on the page takes its meeting out of the list", within: 5) { ticked && main.rows.count == 2 }
         check(selected() == ["Harbour weekly"] && main.selection.ids == [newest.id], "and its page stays")
         MeetingTicksModel.savesInDemo = false
-        main.search = "маяк"
+        main.showFound("маяк", ["none"])
+        main.setOnlyForYou(true)
         await hold(0.5)
-        check(main.rows.map(\.title) == ["Смета на второй маяк"], "search and filter work together")
-        main.search = "nothing has these words"
+        check(main.rows.map(\.title) == ["Смета на второй маяк"], "what was found and the filter work together")
+        main.showFound("nothing has these words", [])
         await soon("nothing found is said", within: 6) { words().contains("No meeting has") }
+        main.setOnlyForYou(true)
         main.enter(.notTranscribed)
-        check(main.search.isEmpty && !main.isOnlyForYou, "Not transcribed clears both")
+        check(!main.search.isEmpty && !main.isOnlyForYou, "Not transcribed keeps what was found and clears the filter")
+        main.clearFound()
         await hold(0.4)
 
         // MARK: Not transcribed and repeating
@@ -416,16 +402,17 @@ extension DemoDirector {
             return true
         }
         func working() -> [String] { all().filter { recording.isProcessingMeeting($0.directory) }.map(\.id) }
+        main.showFound("winter", [])
         main.enter(.notTranscribed)
-        main.search = "winter"
         await hold(0.5)
         let shown = main.rows.map(\.id)
-        check(shown.count > 1 && shown.count < waiting.count, "a search leaves some (\(shown.count))")
+        check(shown.count > 1 && shown.count < waiting.count, "what was found leaves some (\(shown.count))")
         guard await window.click(on: "Transcribe All", all: true) else { return failures.append("no Transcribe All to click") }
         await soon("it asks first") { questions.transcription?.meetings.map(\.id) == shown }
         check(questions.transcription?.message.contains("Codex") == true, "and names who gets the transcripts")
         guard await answer("Cancel") else { return }
         check(working().isEmpty && questions.transcription == nil, "Cancel starts nothing")
+        main.clearFound()
         // Several selected, one of them with a transcript.
         main.enter(.meetings)
         let done = named("Rope and buoys"), chosen = all().filter { shown.contains($0.id) } + [done]
@@ -483,14 +470,23 @@ extension DemoDirector {
         check(asked == 1, "two clicks ask once (\(asked))")
         guard await answer("Cancel") else { return }
         isAnswered = false
+        let another = all().filter { $0.id == shown[1] }
+        questions.transcribe(one, controller: recording)
+        questions.transcribe(another, controller: recording)
+        await hold(0.1)
+        isAnswered = true
+        await soon("the question comes") { asked == 2 }
+        check(questions.transcription?.meetings == another, "clicked on another selection meanwhile, it is about that one")
+        guard await answer("Cancel") else { return }
+        isAnswered = false
         questions.transcribe(one, controller: recording)
         await hold(0.1)
         questions.windowClosed()
         isAnswered = true
         await hold(0.3)
-        check(asked == 1 && questions.transcription == nil, "closing the window takes it back")
+        check(asked == 2 && questions.transcription == nil, "closing the window takes it back")
         questions.transcribe(one, controller: recording)
-        await soon("a click asks again") { asked == 2 }
+        await soon("a click asks again") { asked == 3 }
         guard await answer("Cancel") else { return }
         count2.cancel()
         questions.loadStatus = { await $0.refreshProviderStatus() }
@@ -513,7 +509,7 @@ extension DemoDirector {
         } catch { failures.append("the folder was not moved: \(error)") }
         recording.loadRecentMeetings()
         await hold(0.6)
-        check(main.selection.ids == [harbour.id] && MeetingPageModel.demoShown?.content.metadata?.title == harbour.title, "and back: the same meeting is open")
+        check(main.selection.ids == [harbour.id] && MeetingPageModel.shown?.content.metadata?.title == harbour.title, "and back: the same meeting is open")
         // The disk goes while a title is typed.
         guard await type("On a missing disk", in: call) else { return }
         do {
@@ -524,7 +520,23 @@ extension DemoDirector {
             try files.moveItem(at: elsewhere, to: folder)
             recording.writeWaitingTitles()
             check(saved(call) == "On a missing disk" && recording.waitingTitles.isEmpty, "and written when the folder is back")
+            // Renamed on another Mac meanwhile.
+            guard await type("Typed here", in: call) else { return }
+            try files.moveItem(at: folder, to: elsewhere)
+            main.title.leave()
+            let moved = elsewhere.appendingPathComponent(call.directory.lastPathComponent)
+            try MeetingStore(baseDir: elsewhere).renameMeeting(in: moved, to: "Named elsewhere")
+            try files.moveItem(at: elsewhere, to: folder)
+            recording.writeWaitingTitles()
+            check(saved(call) == "Named elsewhere" && recording.waitingTitles.isEmpty, "a title given elsewhere meanwhile stays")
+            main.show(.meeting(call.id))
+            await soon("and the page says which title wasn't used") {
+                recording.unusedTitles[path] == "Typed here" && words().contains("wasn't used")
+            }
+            add(window, "a title that wasn't used")
+            recording.dismissUnusedTitle(at: call.directory)
             try MeetingStore(baseDir: folder).renameMeeting(in: call.directory, to: "Call with Ines")
+            recording.loadRecentMeetings()
         } catch { failures.append("the folder was not moved: \(error)") }
         window.close()
     }
@@ -652,11 +664,11 @@ extension DemoDirector {
             await shot("several selected")
             main.pick([])
             await shot("nothing selected")
-            main.search = "generator"
+            main.showFound("generator", [])
             main.pick([named("Generator check")])
             await hold(3)
-            await shot("a search")
-            main.search = ""
+            await shot("found")
+            main.clearFound()
             recording.showInDemo(startFailure: "Could not start recording: the microphone is in use.", providerStatus: codex)
             await shot("a failed start")
             recording.showInDemo(providerStatus: codex)
@@ -678,7 +690,7 @@ extension DemoDirector {
     }
 }
 
-/// The app's window as a scene, for the `window` script alone. Below the desktop picture from its first moment.
+/// The app's window as a scene, for the `window` and `find` scripts alone. Below the desktop picture from its first moment.
 struct DemoWindowApp: App {
     @NSApplicationDelegateAdaptor(DemoAppDelegate.self) private var delegate
 
@@ -723,7 +735,7 @@ struct DemoWindowApp: App {
     }
 }
 
-private struct DemoWindowRoot: View {
+struct DemoWindowRoot: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {

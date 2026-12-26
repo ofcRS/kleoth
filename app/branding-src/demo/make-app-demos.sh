@@ -102,7 +102,7 @@ film() { # <script> <out dir>
   sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
     "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages, settings and window: 600 s)
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages, settings, window and find: 600 s)
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
   done
@@ -138,7 +138,7 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
-  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window)$ ]]; then    # they tick, rename and change files
+  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window|find)$ ]]; then    # they tick, rename and change files
     cp -Rp "$DATA" "$WORK/page-data"
     DATA="$WORK/page-data"
   fi

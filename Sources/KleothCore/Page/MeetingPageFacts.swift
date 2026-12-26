@@ -112,10 +112,18 @@ public enum MeetingPageFacts {
         items.filter { !AfterMeetingText.line($0.task).isEmpty }
     }
 
+    /// The words beside its box.
+    public static func task(_ item: ActionItem) -> String { item.task.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     /// How many aren't ticked; nil when the ticks can't be read.
     public static func open(_ tasks: [ActionItem], ticks: MeetingTicks) -> Int? {
         guard case .done = ticks else { return nil }
         return tasks.filter { ticks.isDone($0) != true }.count
+    }
+
+    /// `overview` after Show All.
+    public static func whole(_ overview: (first: String, rest: String?)) -> String {
+        [overview.first, overview.rest].compactMap { $0 }.joined(separator: "\n\n")
     }
 
     /// Those who said something, without empty lines.

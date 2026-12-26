@@ -12,6 +12,8 @@ struct MeetingRowContent: Equatable, Identifiable {
     var condition: MeetingCondition
     /// A typed title that isn't saved yet.
     var waiting: RecordingController.WaitingTitle?
+    /// A typed title that wasn't used.
+    var unused: String?
     var showsCover: Bool
     var failedActions: [AfterMeetingAction]
     /// Where the search found its words.
@@ -23,7 +25,7 @@ struct MeetingRowContent: Equatable, Identifiable {
     var spoken: String {
         MeetingRowText.spoken(.init(
             title: title, state: condition.spoken, day: day, time: time, seconds: meeting.durationSecs, people: facts.people,
-            tasks: facts.openTasksForYou, failedActions: failedActions.map(\.title), found: hit.map { "\(HistorySearchSnippet(hit: $0).place): \($0.snippet)" }))
+            tasks: facts.openTasksForYou, failedActions: failedActions.map(\.title), found: hit.map { "\(WindowText.place(of: $0)): \($0.snippet)" }))
     }
 }
 
@@ -68,9 +70,11 @@ struct MeetingsList: View, @MainActor Equatable {
             .scrollContentBackground(.hidden)
             // The set is what was clicked: all selected ones, or the row under the pointer when it isn't one of them.
             .contextMenu(forSelectionType: RecentMeeting.ID.self) { menu(for: $0) } primaryAction: { ids in
-                if ids.count == 1, let meeting = meetings(ids).first { MainWindow.shared.rename(meeting) }
+                if ids.count == 1, !FindPanel.shared.isSameReturn, let meeting = meetings(ids).first { MainWindow.shared.rename(meeting) }
             }
             .onDeleteCommand { controller.deleteMeetings(meetings(selected)) }
+            // The bar on the page. What is selected and found stays.
+            .onExitCommand { MeetingPageModel.shown?.closeFind() }
             // Built anew, it stands at its top.
             .onAppear { DispatchQueue.main.async { show(scroll) } }
             .onReceive(MainWindow.shared.keysWanted) { show(scroll) }
@@ -220,6 +224,8 @@ final class KeyTaker: NSView {
             found(now)
         }
         guard MainWindow.shared.wantsKeys else { return }
+        // The panel over the window has them, and gives them back itself.
+        guard !FindPanel.shared.isOpen else { return MainWindow.shared.wantsKeys = false }
         if window.firstResponder === now { held += 1 } else { window.makeFirstResponder(now) }
         if held > 2 { MainWindow.shared.wantsKeys = false }
     }
@@ -256,8 +262,8 @@ struct MeetingRow: View, @MainActor Equatable {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if !isRenaming, let reason = content.waiting?.reason { problem(reason) }
-                if let hit = content.hit, hit.kind != .title { HistorySearchSnippet(hit: hit) }
+                if !isRenaming, let reason = content.waiting?.reason ?? content.unused.map(MeetingText.titleNotUsed) { problem(reason) }
+                if let hit = content.hit, hit.kind != .title { FoundSnippet(hit: hit) }
                 state
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,6 +314,32 @@ struct MeetingRow: View, @MainActor Equatable {
     }
 
     private func problem(_ text: String, symbol: String = "exclamationmark.triangle.fill") -> some View { MeetingRowProblem(text: text, symbol: symbol) }
+}
+
+/// Under a found row: where its words are, and the text around them, the words in bold.
+private struct FoundSnippet: View {
+    let hit: MeetingSearchHit
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .truncationMode(.tail)
+    }
+
+    private var text: AttributedString {
+        var place = AttributedString("\(WindowText.place(of: hit))  ")
+        place.font = .caption.weight(.medium)
+        let found = FoundText(hit)
+        var words = AttributedString(found.text)
+        for mark in found.marks {
+            guard let range = Range(NSRange(mark), in: words) else { continue }
+            words[range].font = .caption.bold()
+            words[range].foregroundColor = .primary
+        }
+        return place + words
+    }
 }
 
 /// Red words in a row, white on the selected one.

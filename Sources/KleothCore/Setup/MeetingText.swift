@@ -93,6 +93,14 @@ public enum MeetingText {
 
     public static let you = "You"
     public static let noOwner = "No owner"
+
+    public static func owner(_ owner: MeetingPageFacts.Owner) -> String {
+        switch owner {
+        case .you: you
+        case .nobody: noOwner
+        case .named(let name): name
+        }
+    }
     public static let ticksUnreadable = "Ticks can't be read."
 
     public static func openTasks(_ count: Int) -> String { count == 0 ? "All done" : "\(count) open" }
@@ -129,6 +137,15 @@ public enum MeetingText {
 
     /// The slim bar's button.
     public static let backToTitle = "Back to the title"
+
+    // MARK: - Find
+
+    public static let findOnPage = "Find in this meeting", notFound = "Not found"
+    public static let nextMatch = "Next", previousMatch = "Previous", closeFind = "Close"
+    public static func match(_ number: Int, of count: Int) -> String { "\(number) of \(count)" }
+
+    /// A title that waited to be saved, while the meeting got another one.
+    public static func titleNotUsed(_ title: String) -> String { "Your title “\(title)” wasn't used. The meeting was renamed elsewhere." }
 
     // MARK: - More
 

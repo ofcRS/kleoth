@@ -72,6 +72,11 @@ public struct CoverPageOffset: Sendable, Equatable {
         return abs(target - offset) > 0.01 ? target : nil
     }
 
+    /// A held turn (`PageHold`) moved the page by what was drawn above it: this is where the reader is now.
+    public mutating func shifted(to offset: CGFloat) {
+        if let shape { note(offset, shape, text) }
+    }
+
     private mutating func note(_ offset: CGFloat, _ shape: Shape, _ text: CGFloat?) {
         place = CoverPlace(width: shape.width, head: shape.head).place(at: offset)
         wanted = offset
