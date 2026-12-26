@@ -1002,6 +1002,6 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   macOS 14–15, full screen, a real calendar's series.
 - Unreleased (`feature/redesign-7-find`, 2026-12-26): redesign stage 7, Find. Verified: core 1859 / CLI 25 / capture 124,
   both builds, the release smoke test, every demo script (`page` in full, 236 checks, screen on), every state as pictures, risky fixes undone
-  once. After the review's 8 fixes: tests, release, `find`, `window`, `page` 237 of 241 (screen locked). Not yet: `page` in full again, real keys and a mouse in the running app, VoiceOver, full screen, macOS 14–15, a real library.
+  once. After the review's 8 fixes: tests, release, `find`, `window`, `page` 243 of 247 (screen locked). Not yet: `page` in full again, real keys and a mouse in the running app, VoiceOver, full screen, macOS 14–15, a real library.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
