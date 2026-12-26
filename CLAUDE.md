@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1853 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1859 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -1000,7 +1000,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   the release smoke test, the `window`, `settings` and `pages` scripts, `page` 232 of 236 (screen locked), every state as pictures. Not yet:
   `page` in full on an unlocked screen, a real mouse and trackpad, the running app by eye, VoiceOver,
   macOS 14–15, full screen, a real calendar's series.
-- Unreleased (`feature/redesign-7-find`, 2026-12-26): redesign stage 7, Find. Verified: core 1853 / CLI 25 / capture 124,
+- Unreleased (`feature/redesign-7-find`, 2026-12-26): redesign stage 7, Find. Verified: core 1859 / CLI 25 / capture 124,
   both builds, the release smoke test, every demo script (`page` in full, 236 checks, screen on), every state as pictures, risky fixes undone
   once. Not yet: real keys and a mouse in the running app, VoiceOver, full screen, macOS 14–15, a real library.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
