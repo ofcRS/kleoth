@@ -66,6 +66,24 @@ extension DemoDirector {
         page.scroll.isFollowing = true
         await window.turnWheel()
         check(!page.scroll.isFollowing, "the wheel stops following")
+        // Only the first notch is a start for AppKit.
+        for notch in 2...4 {
+            page.scroll.isFollowing = true
+            await window.turnWheel()
+            check(!page.scroll.isFollowing, "notch \(notch) of the wheel too")
+        }
+        page.scroll.isFollowing = true
+        page.scroll.show(turn: 3, isAnimated: true)
+        await hold(0.6)
+        check(page.scroll.isFollowing, "our own way to a turn doesn't")
+        page.scroll.goToRest()
+        await hold(0.3)
+        let from = offset()
+        _ = page.scroll.scroll(by: .pageDown)
+        let hands = page.scroll.timesByHand
+        await window.turnWheel()
+        await hold(0.3)
+        check(page.scroll.timesByHand > hands && offset() < from + 400, "a notch ends the way a page further (\(offset() - from) pt)")
         await window.press(.space)
         await window.press(.home)
         let top = offset()

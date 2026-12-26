@@ -356,6 +356,12 @@ import SwiftUI
         stop()
     }
 
+    /// Not a throw that still runs: what the reader did after it counts.
+    private func goesOnByHand() {
+        guard !isPlacing, NSApp.currentEvent.map({ $0.type != .scrollWheel || $0.momentumPhase.isEmpty }) ?? true else { return }
+        startedByHand()
+    }
+
     private func stop() {
         if destination != nil, let clip = view?.contentView { scroll(to: clip.bounds.minY, isAnimated: false) }
     }
@@ -383,6 +389,8 @@ import SwiftUI
         }
         watching = []
         on(NSScrollView.willStartLiveScrollNotification, of: view) { $0.startedByHand() }
+        // An ordinary wheel starts once and never ends: each further notch only tells this.
+        on(NSScrollView.didLiveScrollNotification, of: view) { $0.goesOnByHand() }
         on(NSView.boundsDidChangeNotification, of: view.contentView) { $0.moved() }
         // A lower window changes no marker.
         on(NSView.frameDidChangeNotification, of: view.contentView) { $0.settle() }
