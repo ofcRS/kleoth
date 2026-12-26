@@ -9,6 +9,8 @@ public enum MenuText {
     // MARK: - Recording
 
     public static let recordingScreen = "Recording the screen", saving = "Saving…"
+    /// For VoiceOver.
+    public static let stopScreen = "Stop recording the screen"
 
     // MARK: - Next
 

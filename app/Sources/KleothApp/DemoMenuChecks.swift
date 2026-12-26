@@ -1,0 +1,266 @@
+import AppKit
+import KleothCore
+import QuartzCore
+import SwiftUI
+
+/// The `menu` script: the menu bar window in a real `MenuBarExtra`, below the desktop picture and never with the keys; then the call page
+/// in the app's window with a made-up recorder.
+extension DemoDirector {
+    func menuScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
+        guard let board = ownClipboard() else { return }
+        defer { board.releaseGlobally() }
+        recording.userName = "Wren"
+        let codex = SettingsState.status(summary: .success(.init(provider: .codex, model: "", fellThroughFrom: nil)), dictation: .failure(.noProvider))
+        recording.showInDemo(providerStatus: codex)
+        await menuWindowChecks(recording, dictation, screen, codex)
+    }
+
+    /// Everything the menu can show, one after the other, as the pictures and the checks use it.
+    enum MenuState: String, CaseIterable {
+        case idle, more, longest, empty, consent, unreadable, broken, notSaved = "not saved", elsewhere, accessibility, hidden, calendar, update
+        case failedStart = "failed start", failedScreen = "failed screen", download, running = "an event that runs", everything
+        case recording, recordingWaits = "recording, an update waits", screen, both, saving
+    }
+
+    private func upcoming(_ now: Date, from minutes: Double) -> [CalendarLookup.Upcoming] {
+        let events: [(String, Double, [String])] = [
+            ("Harbour timetable review", minutes, ["Ines", "Osric", "Pell"]), ("Lamp budget", 95, ["Pell"]), ("Ferry and lighthouse", 180, []),
+        ]
+        return events.map { title, minutes, people in
+            // As in a calendar, on the minute.
+            let start = Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60 + minutes * 60)
+            return .init(key: .init(id: title, start: start), title: title, start: start, end: start.addingTimeInterval(2_700), people: people)
+        }
+    }
+
+    /// Puts the menu into this state. The dictation's words are gone while something records.
+    func show(_ state: MenuState, _ recording: RecordingController, _ screen: ScreenRecordingController, _ provider: ProviderStatus) {
+        let now = Date()
+        var source = MenuNotices.Source()
+        source.canDictate = true
+        var failure: String?, events = upcoming(now, from: 26), since: Date?, work: [String: MeetingWork] = [:]
+        var screenState = ScreenRecordingSessionMachine.State.idle, screenFailure: String?
+        recording.consentAcknowledged = true
+        recording.modelDownloadProgress = nil
+        switch state {
+        case .idle: break
+        case .more: source.showsAll = true
+        case .longest:
+            events[0].title = "Harbour timetable review with the ferry company, the lamp room and everyone who carries the lens up the stairs"
+            events[0].people = ["Wilhelmina-Alexandrina", "Bartholomew-Constantine", "Pell"]
+            source.facts.availableUpdate = "10.17.12"
+        case .empty: events = []
+        case .consent: recording.consentAcknowledged = false
+        case .unreadable: source.settings = .unavailable(status: SettingsKeychainStatus.userCanceled)
+        case .broken: source.settings = .unavailable(status: SettingsKeychainStatus.decode)
+        case .notSaved: source.writeFailure = -25308
+        case .elsewhere:
+            source.elsewhere = .init(path: "/Volumes/Harbour/Calls/meeting-2026-01-08-100000", reason: "The disk Harbour can't be reached. It is moved when the disk is back.")
+        case .accessibility: source.facts.needsAccessibility = true
+        case .hidden: source.facts.pillHiddenUntil = now.addingTimeInterval(3_000)
+        case .calendar: source.facts.suggestsCalendar = true
+        case .update: source.facts.availableUpdate = "0.17.0"
+        case .failedStart: failure = "Could not start recording: the microphone is in use."
+        case .failedScreen: screenFailure = ScreenRecordingNote.failure(.permissionStale)
+        case .download: recording.modelDownloadProgress = 0.42
+        case .running: events = upcoming(now, from: -12)
+        case .everything:
+            recording.consentAcknowledged = false
+            source.facts.needsAccessibility = true
+            failure = "Could not start recording: the microphone is in use."
+            screenFailure = ScreenRecordingNote.failure(.permissionStale)
+            recording.modelDownloadProgress = 0.42
+        case .recording: since = now.addingTimeInterval(-1_105)
+        case .recordingWaits:
+            since = now.addingTimeInterval(-1_105)
+            source.facts.waitingUpdate = "0.17.0"
+            source.facts.needsAccessibility = true
+            source.updateWaitsFor = "the meeting recording"
+        case .screen: screenState = .recording(since: now.addingTimeInterval(-134))
+        case .both:
+            since = now.addingTimeInterval(-1_105)
+            screenState = .recording(since: now.addingTimeInterval(-134))
+        case .saving:
+            if let first = recording.recentMeetings.first { work[LiveCall.id(first.directory)] = .saving }
+        }
+        LiveCalls.shared.showInDemo(since.map { [demoCall(since: $0)] } ?? [])
+        recording.showInDemo(work: work, startFailure: failure, recordingSince: since, upcoming: events, providerStatus: provider)
+        screen.showInDemo(screenState, failure: screenFailure)
+        MenuModel.shared.showInDemo(source)
+    }
+
+    /// As high as its window would make it.
+    func menuHeight() -> CGFloat { NSHostingView(rootView: Self.inApp(MenuView())).fittingSize.height }
+
+    /// Nobody's, in a folder that isn't there.
+    func demoCall(since: Date, title: String? = "Harbour timetable review", people: [String] = ["Ines", "Osric", "Pell"], app: String? = "Zoom") -> LiveCall {
+        var call = LiveCall(folder: DemoMode.outputDir.appendingPathComponent("meeting-2026-01-20-153000", isDirectory: true), since: since)
+        call.app = app
+        if let title { call.event = CalendarEventFacts(title: title, participants: people, start: since, end: since.addingTimeInterval(2_700)) }
+        return call
+    }
+
+    private func menuWindowChecks(
+        _ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController, _ provider: ProviderStatus
+    ) async {
+        func item(_ view: NSView?) -> NSStatusBarButton? { view.flatMap { $0 as? NSStatusBarButton ?? $0.subviews.lazy.compactMap(item).first } }
+        for _ in 0..<60 where !NSApp.windows.contains(where: { item($0.contentView) != nil }) { await hold(0.05) }
+        guard let button = NSApp.windows.lazy.compactMap({ item($0.contentView) }).first else { return failures.append("no menu bar item") }
+        var window: NSWindow? { NSApp.windows.first(where: DemoMenuApp.isMenu) }
+        func click() async {
+            button.performClick(nil)
+            await hold(0.5)
+        }
+        screen.reloadRecordings()
+        await soon("the recordings are read") { !screen.recordings.isEmpty }
+        show(.idle, recording, screen, provider)
+        await click()
+        guard let menu = window, menu.isVisible else { return failures.append("the menu didn't open") }
+        check(menu.level.rawValue < Int(CGWindowLevelForKey(.desktopWindow)) && !menu.isKeyWindow, "below the desktop picture, without the keys")
+        check(menu.frame.width == 340, "340 wide (\(menu.frame.width))")
+        await soon("the last dictation is read") { MenuModel.shared.dictation != nil }
+        let page = DemoPage(over: menu)
+
+        // Each change is one change of the frame, from the top edge down, and the last line is in it.
+        func change(to state: MenuState) async {
+            let top = menu.frame.maxY, before = menu.frame.height, start = CACurrentMediaTime()
+            var frames = [menu.frame]
+            show(state, recording, screen, provider)
+            while CACurrentMediaTime() - start < 0.5 {
+                if frames.last != menu.frame { frames.append(menu.frame) }
+                try? await Task.sleep(for: .milliseconds(4))
+            }
+            let words = page.lines(all: true).map(\.text)
+            check(frames.count <= 2 && frames.allSatisfy { abs($0.maxY - top) < 1 } && words.contains { $0.contains("Quit") },
+                  "\(state.rawValue): \(Int(before)) to \(Int(menu.frame.height)) in \(frames.count - 1) step, top \(Int(top)), Quit is seen (\(words.last ?? "nothing"))")
+            add(page, state.rawValue)
+            func says(_ expected: String...) {
+                for one in expected { check(words.contains { $0.contains(one) }, "\(state.rawValue): says “\(one)”") }
+            }
+            func silent(_ expected: String...) {
+                for one in expected { check(!words.contains { $0.contains(one) }, "\(state.rawValue): doesn't say “\(one)”") }
+            }
+            switch state {
+            case .idle: says("Record Meeting", "Dictate", "Record Screen", "in 26 minutes", "2 more today", "Latest", "Copy")
+            case .recording: says("18:", "Stop", "Harbour timetable review", "Zoom"); silent("Record Meeting", "Dictate ", "more today")
+            case .recordingWaits: says("0.17.0", "then reopens"); silent("Accessibility")
+            case .screen: says("Recording the screen", "2:1", "Record Meeting"); silent("Record Screen", "more today")
+            case .both: says("Harbour timetable review", "Recording the screen"); silent("Record Meeting")
+            case .saving: says("Saving", "Record Meeting")
+            case .consent: says("consents")
+            case .everything: says("Accessibility", "Quit and reopen", "42%")
+            case .running: says("Now, since")
+            case .update: says("0.17.0 is available", "Update")
+            default: break
+            }
+        }
+        for state in MenuState.allCases where state != .more && state != .longest {
+            await change(to: state)
+            if state != .idle { show(.idle, recording, screen, provider); await hold(0.2) }
+        }
+        let dictation = MenuModel.shared.dictation.map(DictationListing.preview) ?? "", start = String(dictation.prefix(12))
+        check(!start.isEmpty && page.lines(all: true).contains { $0.text.contains(start) }, "the last dictation's words show")
+        for state in [MenuState.recording, .screen] {
+            await change(to: state)
+            check(!page.lines(all: true).contains { $0.text.contains(start) }, "\(state.rawValue): not its words")
+        }
+        await change(to: .idle)
+
+        // Used.
+        let height = menu.frame.height
+        check(await page.click(on: "2 more today", all: true), "2 more today is there")
+        check(menu.frame.height > height && page.lines(all: true).contains { $0.text.contains("Lamp budget") }, "and opens the others")
+        check(await page.click(on: "Show Less", all: true), "Show Less is there")
+        check(abs(menu.frame.height - height) < 1, "and closes them")
+        await change(to: .update)
+        let shown = MenuModel.shared.closed
+        check(shown.isEmpty, "nothing was put away")
+        MenuModel.shared.close(.update(version: "0.17.0", waits: false))
+        await hold(0.3)
+        check(!page.lines(all: true).contains { $0.text.contains("is available") }, "✕ takes the update away")
+
+        // A closed one counts nothing.
+        await change(to: .recording)
+        await click()
+        check(!menu.isVisible, "a click on the item closes it")
+        let ticks = ElapsedClock.ticks
+        await hold(3)
+        check(ElapsedClock.ticks == ticks, "closed, its clock stands (\(ElapsedClock.ticks - ticks))")
+        show(.idle, recording, screen, provider)
+        await hold(0.3)
+        await click()
+        await hold(0.3)
+        check(menu.isVisible && page.lines(all: true).contains { $0.text.contains("Record Meeting") }, "opened again in another state")
+
+        // Dictate waits until the menu is gone.
+        let starts = MenuModel.shared.demoStarts.count
+        let dictate = page.lines(all: true).first { $0.text.contains("Dictate") && !$0.text.contains("Dictated") }
+        if let dictate { await page.click(CGPoint(x: dictate.frame.minX + 14, y: dictate.frame.midY)) }
+        check(dictate != nil, "Dictate is there")
+        await soon("Dictate starts") { MenuModel.shared.demoStarts.count > starts }
+        check(!menu.isVisible && MenuModel.shared.demoStarts.last == false, "after the menu was gone")
+        await click()
+        if !menu.isVisible { await click() }
+        check(menu.isVisible, "and one click opens it again")
+        await click()
+    }
+}
+
+/// The app's window and its menu bar item, for the `menu` script.
+struct DemoMenuApp: App {
+    @NSApplicationDelegateAdaptor(DemoAppDelegate.self) private var delegate
+
+    @MainActor static func isMenu(_ window: NSWindow) -> Bool { String(describing: type(of: window)).contains("MenuBarExtra") }
+
+    /// Before the app runs. The menu's window is a panel that takes the keys of whoever uses the Mac, so it never becomes key.
+    @MainActor static func prepare() {
+        let below = Int(CGWindowLevelForKey(.desktopWindow)) - 1
+        func swap(_ name: String, _ make: (IMP) -> Any) {
+            guard let method = class_getInstanceMethod(NSWindow.self, Selector((name))) else { return }
+            method_setImplementation(method, imp_implementationWithBlock(make(method_getImplementation(method))))
+        }
+        typealias Sent = @convention(c) (NSWindow, Selector, AnyObject?) -> Void
+        typealias Plain = @convention(c) (NSWindow, Selector) -> Void
+        typealias Level = @convention(c) (NSWindow, Selector, Int) -> Void
+        for name in ["makeKeyAndOrderFront:", "orderFront:"] {
+            swap(name) { system in
+                let block: @convention(block) (NSWindow, AnyObject?) -> Void = { window, sender in
+                    MainActor.assumeIsolated {
+                        guard isMenu(window) else { return unsafeBitCast(system, to: Sent.self)(window, Selector((name)), sender) }
+                        window.orderBack(nil)
+                    }
+                }
+                return block
+            }
+        }
+        for name in ["orderFrontRegardless", "makeKeyWindow"] {
+            swap(name) { system in
+                let block: @convention(block) (NSWindow) -> Void = { window in
+                    MainActor.assumeIsolated {
+                        guard isMenu(window) else { return unsafeBitCast(system, to: Plain.self)(window, Selector((name))) }
+                        if name != "makeKeyWindow" { window.orderBack(nil) }
+                    }
+                }
+                return block
+            }
+        }
+        swap("setLevel:") { system in
+            let block: @convention(block) (NSWindow, Int) -> Void = { window, level in
+                MainActor.assumeIsolated { unsafeBitCast(system, to: Level.self)(window, Selector(("setLevel:")), isMenu(window) ? below : level) }
+            }
+            return block
+        }
+    }
+
+    var body: some Scene {
+        Window(WindowText.title, id: MainWindow.id) { DemoWindowRoot() }
+            .defaultSize(WindowColumns.first)
+            .commands { WindowCommands() }
+        MenuBarExtra {
+            DemoDirector.inApp(MenuView())
+        } label: {
+            Image(systemName: "circle.dotted")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}

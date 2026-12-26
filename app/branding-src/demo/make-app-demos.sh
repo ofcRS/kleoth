@@ -138,7 +138,7 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
-  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window|find)$ ]]; then    # they tick, rename and change files
+  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window|find|menu)$ ]]; then    # they tick, rename and change files
     cp -Rp "$DATA" "$WORK/page-data"
     DATA="$WORK/page-data"
   fi

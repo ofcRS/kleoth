@@ -453,6 +453,13 @@ final class DictationController: ObservableObject {
         return await Task.detached(priority: .userInitiated) { store.loadAll(limit: .max) }.value
     }
 
+    /// The newest one; only its day's file is read.
+    func readLastDictation() async -> DictationLogEntry? {
+        syncLogStore()
+        let store = logStore
+        return await Task.detached(priority: .userInitiated) { store.loadAll(limit: 1).first }.value
+    }
+
     /// Hops to the store actor; bumps logRevision — even on failure, since
     /// `delete` walks day files one at a time and a throw partway leaves
     /// earlier days already rewritten (the list must reload to what is on disk).
@@ -1389,7 +1396,7 @@ final class DictationController: ObservableObject {
     /// `.toggledOff`, exactly like one started with a double-tap, and Esc /
     /// the pill ✕ abort it through the paths that already exist. The pill goes
     /// straight to `.listening` — there is no tap to acknowledge first.
-    private func startHandsFreeFromPill() {
+    func startHandsFreeFromPill() {
         switch phase {
         case .idle:
             break

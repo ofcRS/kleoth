@@ -2303,11 +2303,12 @@ public final class RecordingController: ObservableObject {
     /// The states of a demo film's meetings (`work` and `messages` by standardized path).
     func showInDemo(
         work: [String: MeetingWork] = [:], messages: [String: String] = [:], uploaded: Double? = nil,
-        startFailure: String? = nil, recordingSince since: Date? = nil, providerStatus: ProviderStatus?
+        startFailure: String? = nil, recordingSince since: Date? = nil, upcoming: [CalendarLookup.Upcoming] = [], providerStatus: ProviderStatus?
     ) {
         guard DemoMode.isOn else { return }
         recordingSince = since
         isRecording = since != nil
+        upcomingEvents = upcoming
         meetingErrors = messages
         transcriptionProgress = uploaded
         meetingWork = work

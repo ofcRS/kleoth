@@ -24,9 +24,6 @@ enum CalendarLookup {
         /// The other people's names.
         var people: [String] = []
         var id: String { "\(key.id)@\(key.start.timeIntervalSinceReferenceDate)" }
-
-        /// In progress at `now`.
-        func isRunning(at now: Date) -> Bool { start <= now && end > now }
     }
 
     /// Full access to events already given. A class-level status read: no

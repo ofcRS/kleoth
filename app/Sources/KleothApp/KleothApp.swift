@@ -45,7 +45,6 @@ struct KleothApp: App {
                 .environmentObject(controller)
                 .environmentObject(dictation)
                 .environmentObject(screenRecording)
-                .environmentObject(covers)
                 .environmentObject(updates)
         } label: {
             // The menu-bar label is the only view mounted at launch, so it's the

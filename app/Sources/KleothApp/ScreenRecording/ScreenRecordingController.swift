@@ -165,13 +165,6 @@ final class ScreenRecordingController: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    func copyLastPath() {
-        guard let url = lastSummary?.url else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(url.path, forType: .string)
-    }
-
     /// 1 Hz while the Settings pane is open, and on `didBecomeActive`.
     func refreshPermission() {
         guard !DemoMode.isOn else { return }    // what `showInDemo` set
@@ -209,6 +202,13 @@ final class ScreenRecordingController: ObservableObject {
             self.reloadTask = nil
             if self.recordings != items { self.recordings = items }
         }
+    }
+
+    /// Only for a demo's pictures.
+    func showInDemo(_ state: ScreenRecordingSessionMachine.State, failure: String? = nil) {
+        guard DemoMode.isOn else { return }
+        if machineState != state { machineState = state }
+        lastFailure = failure
     }
 
     /// True while a transcription for this recording is queued or running.
