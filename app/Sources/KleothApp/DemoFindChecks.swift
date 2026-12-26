@@ -77,7 +77,7 @@ extension DemoDirector {
         func field() -> NSTextView? { (window.window.firstResponder as? NSTextView).flatMap { $0.isEditable ? $0 : nil } }
         func type(_ words: String) { field()?.insertText(words, replacementRange: NSRange(location: 0, length: (field()!.string as NSString).length)) }
         func words() -> String { window.lines(all: true).map(\.text).joined(separator: " | ") }
-        func answered() async { for _ in 0..<200 where panel.state.isWaiting { await hold(0.05) } }
+        func answered() async { for _ in 0..<200 where panel.state.isWaiting || panel.state.wantsLists { await hold(0.05) } }
         func listHasKeys() -> Bool { window.table != nil && window.window.firstResponder === window.table }
         await soon("the facts of the rows are read", within: 10) { main.facts.count == all().count && main.dictations != nil }
 
@@ -501,7 +501,7 @@ extension DemoDirector {
             }
             func find(_ words: String, _ name: String) async {
                 panel.type(words)
-                for _ in 0..<200 where panel.state.isWaiting { await hold(0.05) }
+                for _ in 0..<200 where panel.state.isWaiting || panel.state.wantsLists { await hold(0.05) }
                 await shot(name)
             }
             main.show(.meeting(meetings[115]!.id))

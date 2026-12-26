@@ -60,6 +60,16 @@ import Testing
         ],
         written: [(5, hit(.overview, "The harbour is new.", "harbour")), (4, hit(.people, "Mara Harbour", "Harbour"))], everywhere: [2, 6])
 
+    /// With what the other lists have for it.
+    private func type(_ text: String, _ panel: inout FindPanelState, in facts: FindPanelState.Facts = facts) async {
+        _ = panel.type(text, now: Self.now)
+        await list(&panel, facts)
+    }
+    private func list(_ panel: inout FindPanelState, _ facts: FindPanelState.Facts = facts) async {
+        guard panel.wantsLists, let found = await FindPanelLists().find(panel.words, in: facts.dictations, facts.recordings) else { return }
+        panel.listed(found, for: panel.words, now: Self.now)
+    }
+
     private func groups(_ panel: FindPanelState) -> [FindPanelState.Group] { panel.sections.map(\.id) }
     private func ids(_ panel: FindPanelState, _ group: FindPanelState.Group) -> [String] { panel.sections.first { $0.id == group }?.rows.map(\.id) ?? [] }
 
@@ -75,10 +85,12 @@ import Testing
         #expect(self.panel(.init()).chosen == nil && groups(self.panel(.init())) == [.actions])
     }
 
-    @Test func onEveryLetterAndAfterTheIndex() {
+    @Test func onEveryLetterAndAfterTheIndex() async {
         var panel = panel()
         let asks = panel.type("Harbour", now: Self.now)
-        #expect(asks)
+        // Thousands of dictations aren't looked through here.
+        #expect(asks && panel.wantsLists && groups(panel) == [.meetings, .actions])
+        await list(&panel)
         #expect(groups(panel) == [.meetings, .dictations, .recordings, .actions])
         #expect(ids(panel, .meetings) == ["meeting|id0", "meeting|id2", "meeting|id6"])
         #expect(ids(panel, .dictations) == ["dictation|d0", "dictation|d2"] && ids(panel, .recordings) == ["recording|/r/0.mp4"])
@@ -93,11 +105,11 @@ import Testing
         #expect(!panel.isWaiting && Set(panel.rows.map(\.id)).count == panel.rows.count)
     }
 
-    @Test func atMost() {
+    @Test func atMost() async {
         var facts = Self.facts
         facts.meetings = (0..<9).map { Self.meeting($0, "Harbour \($0)") }
         var panel = panel(facts)
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         let two = [1.0, 2].map { Self.hit(.transcript, "a harbour", "harbour", start: $0) }
         panel.answered(Self.answer(titles: [(7, "Harbour 7")], said: (0..<4).map { ($0, two) }), for: "harbour", now: Self.now)
         #expect(ids(panel, .meetings).count == 4 && ids(panel, .said).count == 4)
@@ -106,9 +118,9 @@ import Testing
         #expect(FindPanelState.asks.reduce(Set()) { $0.union($1.kinds) } == Set(SearchRowKind.allCases))
     }
 
-    @Test func rowsSayWhereAndWhen() {
+    @Test func rowsSayWhereAndWhen() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         let said = panel.sections[1].rows[0]
         #expect(said.time == "12:43" && said.text.text == "Speaker 2: …of the harbour, today" && said.line?.text == "Yard, 18 December")
@@ -125,27 +137,27 @@ import Testing
         #expect(panel.spoken == "Said in meetings, Speaker 2: …of the harbour, today, Yard, 18 December, 12:43")
     }
 
-    @Test func aLongDictationShowsItsWords() {
+    @Test func aLongDictationShowsItsWords() async {
         var facts = Self.facts
         facts.dictations = [Self.dictation(0, String(repeating: "so and so ", count: 40) + "then the harbour " + String(repeating: "and on ", count: 40), app: nil)]
         var panel = panel(facts)
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel, in: facts)
         let row = panel.sections.first { $0.id == .dictations }!.rows[0]
         #expect(row.text.text.hasPrefix("…") && row.text.text.hasSuffix("…") && row.text.text.count <= 142)
         #expect(row.text.marks.map { (row.text.text as NSString).substring(with: NSRange($0)) } == ["harbour"])
         #expect(row.line?.text == "Today")
     }
 
-    @Test func showAllCountsWhatTheListThenShows() {
+    @Test func showAllCountsWhatTheListThenShows() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         // One button for the three groups of meetings.
         #expect(panel.sections.map(\.showAll) == [.meetings(7), nil, nil, .dictations(3), .recordings(2), nil])
         let list = MeetingList.matching(MeetingList.shown(Self.meetings, in: .meetings, onlyForYou: false), panel.words, found: panel.withEveryWord)
         #expect(list.count == 7)
         // Without a found title it is over what was said.
-        _ = panel.type("zeppelin", now: Self.now)
+        await type("zeppelin", &panel)
         panel.answered(Self.answer(said: [(1, [Self.hit(.transcript, "zeppelin", "zeppelin")]), (2, [Self.hit(.transcript, "zeppelin", "zeppelin")])]),
                        for: "zeppelin", now: Self.now)
         #expect(panel.sections.first?.id == .said && panel.sections.first?.showAll == .meetings(2))
@@ -166,56 +178,124 @@ import Testing
 
     // MARK: Late answers
 
-    @Test func anAnswerForOtherWordsIsDropped() {
+    @Test func anAnswerForOtherWordsIsDropped() async {
         var panel = panel()
-        _ = panel.type("harb", now: Self.now)
-        _ = panel.type("harbour", now: Self.now)
+        await type("harb", &panel)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harb", now: Self.now)
         #expect(panel.isWaiting && ids(panel, .said).isEmpty)
-        _ = panel.type("", now: Self.now)
+        await type("", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         #expect(groups(panel) == [.latest, .actions])
     }
 
-    @Test func olderRowsStayButAreNotChosen() {
+    @Test func olderRowsStayButAreNotChosen() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
-        _ = panel.type("harbours o", now: Self.now)
+        await type("harbours o", &panel)
         #expect(ids(panel, .said).count == 3 && panel.sections.first { $0.id == .said }!.rows.allSatisfy(\.isOlder))
         // Nothing for the new words yet, so Return does nothing.
         #expect(panel.chosen == nil && panel.sections.allSatisfy { $0.showAll == nil } && panel.withEveryWord.isEmpty)
         panel.move(1)
         #expect(panel.chosenRow?.isOlder == true)
         // An empty field takes them away.
-        _ = panel.type("", now: Self.now)
+        await type("", &panel)
         #expect(groups(panel) == [.latest, .actions] && panel.chosen == "meeting|id0")
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         #expect(ids(panel, .said).isEmpty)
+    }
+
+    /// The dictations and recordings of older words, or of an older list, stay but aren't chosen.
+    @Test func aLateListIsDroppedAndAnOlderOneStays() async {
+        var panel = panel()
+        await type("harb", &panel)
+        let late = await FindPanelLists().find("harb", in: Self.facts.dictations, Self.facts.recordings)!
+        _ = panel.type("again", now: Self.now)
+        #expect(ids(panel, .dictations) == ["dictation|d0", "dictation|d2"] && panel.chosen == nil)
+        panel.listed(late, for: "harb", now: Self.now)
+        #expect(panel.wantsLists && panel.chosen == nil)
+        // The index is first: nothing is said to be missing yet.
+        panel.answered(Self.answer(), for: "again", now: Self.now)
+        #expect(panel.note == nil && panel.chosen == nil)
+        await list(&panel)
+        #expect(ids(panel, .dictations) == ["dictation|d2"] && ids(panel, .recordings).isEmpty && panel.chosen == "dictation|d2")
+        // One more, and the found one gone.
+        var facts = Self.facts
+        facts.dictations.remove(at: 2)
+        facts.dictations.insert(Self.dictation(9, "again and again"), at: 0)
+        panel.update(facts, now: Self.now)
+        #expect(panel.wantsLists && ids(panel, .dictations).isEmpty)
+        await list(&panel, facts)
+        #expect(!panel.wantsLists && ids(panel, .dictations) == ["dictation|d9"])
+        _ = panel.type("", now: Self.now)
+        #expect(!panel.wantsLists && groups(panel) == [.latest, .actions])
+    }
+
+    @Test func aCancelledSearchHasNoAnswer() async {
+        let search = Task { () -> FindPanelLists.Found? in
+            while !Task.isCancelled { await Task.yield() }
+            return await FindPanelLists().find("harbour", in: Self.facts.dictations, Self.facts.recordings)
+        }
+        search.cancel()
+        #expect(await search.value == nil)
+    }
+
+    /// The fast search finds what the pages' filters find, also in odd texts.
+    @Test func theListsFindWhatTheirPagesFind() async {
+        let bits = ["e", "é", "e\u{301}", "É", "ß", "ss", "SS", "ẞ", "İ", "i", "ı", "ﬁ", "fi", "й", "и\u{306}", "Й", "ё", "Е", "🚢", "👨‍👩‍👧", "\u{200d}", " ", "\n", "\r\n", "ς", "Σ", "\u{301}",
+                    "K", "k", "Å", "å", "\u{ad}", "…", "“", "µ", "ÿ", "Ÿ", "Я", "я", "ѐ", "a", "A", "7", "×", "÷"]
+        var number: UInt64 = 7
+        func some(_ count: Int) -> String {
+            (0..<count).map { _ in
+                number = number &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return bits[Int((number >> 33) % UInt64(bits.count))]
+            }.joined()
+        }
+        let entries = (0..<400).map { DictationLogEntry(id: "\($0)", timestamp: "2026-12-22T10:52:00Z", appName: some(2), rawText: some(9), polishedText: some(5)) }
+        let items = (0..<100).map { Self.recording($0, some(4), some(6)) }
+        let meetings = (0..<300).map { ListedMeeting(id: "\($0)", folder: "\($0)", title: some(7), started: nil, day: "2026-01-07", isTranscribed: true, isWorking: false, facts: nil) }
+        var panel = FindPanelState()
+        panel.update(.init(meetings: meetings), now: Self.now)
+        let lists = FindPanelLists()
+        var hits = 0, titles = 0
+        for word in bits + (0..<200).map({ _ in some(2) }) where word.contains(where: { !$0.isWhitespace }) {
+            let found = await lists.find(word, in: entries, items)!
+            let all = DictationListing.matching(entries, word), recordings = ScreenRecordingListing.matching(items, word)
+            #expect(found == .init(dictations: Array(all.prefix(2)), recordings: Array(recordings.prefix(1)), dictationCount: all.count, recordingCount: recordings.count), "\(word.debugDescription)")
+            hits += all.count
+            guard panel.type(word, now: Self.now) else { continue }
+            panel.answered(MeetingSearchGroups(groups: [], withEveryTerm: []), for: panel.words, now: Self.now)
+            let titled = MeetingList.matching(meetings, panel.words, found: [])
+            #expect(panel.sections.first { $0.id == .meetings }?.rows.map(\.id) ?? [] == titled.prefix(4).map { "meeting|\($0.id)" }, "\(word.debugDescription)")
+            #expect(panel.sections.first?.showAll == (titled.count > 1 ? .meetings(titled.count) : nil), "\(word.debugDescription)")
+            titles += titled.count
+        }
+        #expect(hits > 1_000 && titles > 1_000)
     }
 
     // MARK: The choice
 
-    @Test func theFirstUntilTheUserMoves() {
+    @Test func theFirstUntilTheUserMoves() async {
         var panel = panel()
-        _ = panel.type("yard", now: Self.now)
+        await type("yard", &panel)
         #expect(panel.chosen == "meeting|id4")
-        _ = panel.type("again", now: Self.now)
+        await type("again", &panel)
         #expect(panel.chosen == "dictation|d2")
         // Rows come above it: still the first.
         panel.answered(Self.answer(said: [(1, [Self.hit(.transcript, "again", "again", start: 6)])]), for: "again", now: Self.now)
         #expect(panel.chosenRow?.group == .said)
     }
 
-    @Test func aChosenRowStaysChosen() {
+    @Test func aChosenRowStaysChosen() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         for _ in 0..<3 { panel.move(1) }
         #expect(panel.chosen == "dictation|d0")
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         #expect(panel.chosen == "dictation|d0")
         // Other words: the first again.
-        _ = panel.type("harbou", now: Self.now)
+        await type("harbou", &panel)
         #expect(panel.chosen == "meeting|id0")
     }
 
@@ -227,9 +307,9 @@ import Testing
         #expect(panel.chosen == "record")
     }
 
-    @Test func returnNeverRecordsByItself() {
+    @Test func returnNeverRecordsByItself() async {
         var panel = panel()
-        _ = panel.type("zeppelin", now: Self.now)
+        await type("zeppelin", &panel)
         #expect(groups(panel) == [.actions] && panel.chosen == nil && panel.note == nil)
         panel.answered(Self.answer(), for: "zeppelin", now: Self.now)
         #expect(panel.chosen == nil && panel.note == .nothingFound("zeppelin"))
@@ -259,9 +339,9 @@ import Testing
 
     // MARK: What changes meanwhile
 
-    @Test func aMeetingThatIsGoneTakesItsRows() {
+    @Test func aMeetingThatIsGoneTakesItsRows() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         let first = panel.sections[1].rows[1]
         panel.choose(first.id)
@@ -276,9 +356,9 @@ import Testing
         #expect(groups(panel) == [.actions] && panel.chosen == nil)
     }
 
-    @Test func aRenamedMeetingHasItsNewTitle() {
+    @Test func aRenamedMeetingHasItsNewTitle() async {
         var panel = panel()
-        _ = panel.type("harbour", now: Self.now)
+        await type("harbour", &panel)
         panel.answered(Self.harbour, for: "harbour", now: Self.now)
         var facts = Self.facts
         facts.meetings[3].title = "Pier"
@@ -309,7 +389,7 @@ import Testing
         #expect(found("…relights the lighthouse on Friday at sunset. The new lens arrives.", "lens").text.filter { $0 == "…" }.count == 1)
     }
 
-    @Test func aFolderThatCannotBeRead() {
+    @Test func aFolderThatCannotBeRead() async {
         var facts = Self.facts
         facts.meetings = []
         facts.unreadable = "/Volumes/Example"
@@ -317,6 +397,7 @@ import Testing
         #expect(panel.note == .unreadable("/Volumes/Example"))
         // The index isn't asked, and nothing waits for it.
         let asks = panel.type("harbour", now: Self.now)
+        await list(&panel)
         #expect(!asks && !panel.isWaiting && groups(panel) == [.dictations, .recordings, .actions])
     }
 

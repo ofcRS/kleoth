@@ -71,8 +71,16 @@ public struct FindPanelState: Sendable {
     public private(set) var chosen: Row.ID?
     private var hasMoved = false
     private var facts = Facts()
+    /// Of `facts.meetings`: by their folders, and what `MeetingList.matching` looks in.
+    private var known: [String: ListedMeeting] = [:], titles: [[PreparedText]] = []
+    /// The meetings with `words` in title or day. Looked for once, not with every answer.
+    private var titled: [ListedMeeting] = []
     private var answer: (words: String, found: MeetingSearchGroups)?
+    /// Of the other two lists. `isCurrent`: they haven't changed since.
+    private var listed: (words: String, isCurrent: Bool, found: FindPanelLists.Found)?
     private let calendar: Calendar, locale: Locale
+    /// Of today. Making the formatters takes longer than all rows.
+    private var dates: Dates?
 
     public init(calendar: Calendar = .current, locale: Locale = .current) {
         self.calendar = calendar
@@ -88,7 +96,11 @@ public struct FindPanelState: Sendable {
         guard text != words else { return false }
         words = text
         hasMoved = false
-        if words.isEmpty { answer = nil }
+        if words.isEmpty {
+            answer = nil
+            listed = nil
+        }
+        findTitles()
         build(now)
         return !words.isEmpty && facts.unreadable == nil
     }
@@ -100,10 +112,33 @@ public struct FindPanelState: Sendable {
         build(now)
     }
 
+    /// The same for dictations and screen recordings, which `FindPanelLists` finds.
+    public mutating func listed(_ found: FindPanelLists.Found, for words: String, now: Date = Date()) {
+        guard words == self.words, !words.isEmpty else { return }
+        listed = (words, true, found)
+        build(now)
+    }
+
     /// Meetings that are new, gone or renamed, a recording that began or ended.
     public mutating func update(_ facts: Facts, now: Date = Date()) {
+        if facts.dictations != self.facts.dictations || facts.recordings != self.facts.recordings {
+            listed?.isCurrent = false
+            // One that is gone doesn't wait for the new answer.
+            listed?.found.dictations.removeAll { row in !facts.dictations.contains { $0.id == row.id } }
+            listed?.found.recordings.removeAll { row in !facts.recordings.contains { $0.id == row.id } }
+        }
+        if facts.meetings != self.facts.meetings {
+            known = Dictionary(facts.meetings.map { ($0.folder, $0) }, uniquingKeysWith: { first, _ in first })
+            titles = facts.meetings.map { [PreparedText($0.title.lowercased()), PreparedText($0.day)] }
+        }
         self.facts = facts
+        findTitles()
         build(now)
+    }
+
+    private mutating func findTitles() {
+        let text = PreparedText(words.lowercased())
+        titled = words.isEmpty ? [] : zip(titles, facts.meetings).filter { $0.0.contains { $0.containsExactly(text) } }.map(\.1)
     }
 
     /// The ends don't go around.
@@ -128,9 +163,12 @@ public struct FindPanelState: Sendable {
     /// The index hasn't answered for `words` yet.
     public var isWaiting: Bool { !words.isEmpty && facts.unreadable == nil && answer?.words != words }
 
+    /// Dictations and screen recordings are to be looked through for `words`.
+    public var wantsLists: Bool { !words.isEmpty && !(listed.map { $0.words == words && $0.isCurrent } ?? false) }
+
     public var note: Note? {
         if let folder = facts.unreadable { return .unreadable(folder) }
-        return !words.isEmpty && !isWaiting && sections.allSatisfy { $0.id == .actions } ? .nothingFound(words) : nil
+        return !words.isEmpty && !isWaiting && !wantsLists && sections.allSatisfy { $0.id == .actions } ? .nothingFound(words) : nil
     }
 
     /// The meetings Show All lists, as the list finds them: with these folders' words.
@@ -147,16 +185,27 @@ public struct FindPanelState: Sendable {
 
     private mutating func build(_ now: Date) {
         let before = rows
-        let dates = Dates(now: now, calendar: calendar, locale: locale)
+        let dates = dates.flatMap { calendar.isDate($0.now, inSameDayAs: now) ? $0 : nil } ?? Dates(now: now, calendar: calendar, locale: locale)
+        self.dates = dates
         sections = []
         if words.isEmpty {
             add(.latest, facts.meetings.prefix(5).map { row($0, .latest, dates) })
         } else {
             addMeetings(dates)
-            let dictations = DictationListing.matching(facts.dictations, words)
-            add(.dictations, dictations.prefix(2).map { row($0, dates) }, dictations.count > 2 ? .dictations(dictations.count) : nil)
-            let recordings = ScreenRecordingListing.matching(facts.recordings, words)
-            add(.recordings, recordings.prefix(1).map { row($0, dates) }, recordings.count > 1 ? .recordings(recordings.count) : nil)
+            if let found = listed?.found {
+                let isOlder = wantsLists
+                func rows(_ rows: [Row]) -> [Row] {
+                    rows.map { row in
+                        var row = row
+                        row.isOlder = isOlder
+                        return row
+                    }
+                }
+                add(.dictations, rows(found.dictations.map { self.row($0, dates) }),
+                    found.dictationCount > 2 ? .dictations(found.dictationCount) : nil)
+                add(.recordings, rows(found.recordings.map { self.row($0, dates) }),
+                    found.recordingCount > 1 ? .recordings(found.recordingCount) : nil)
+            }
         }
         switch facts.action {
         case .record: add(.actions, [Row(id: "record", group: .actions, target: .record, text: FoundText(WindowText.recordMeeting))])
@@ -172,13 +221,12 @@ public struct FindPanelState: Sendable {
 
     private mutating func addMeetings(_ dates: Dates) {
         let isOlder = isWaiting
-        let known = Dictionary(facts.meetings.map { ($0.folder, $0) }, uniquingKeysWith: { first, _ in first })
         let found = answer?.found.groups ?? []
         func results(_ index: Int) -> [(meeting: ListedMeeting, hits: [MeetingSearchHit])] {
             found.indices.contains(index) ? found[index].results.compactMap { result in known[result.id].map { ($0, result.hits) } } : []
         }
 
-        let byPart = MeetingList.matching(facts.meetings, words, found: []).prefix(4)
+        let byPart = titled.prefix(4)
         var titles = byPart.map { row($0, .meetings, dates) }
         for (meeting, hits) in results(0) where titles.count < 4 && !byPart.contains(where: { $0.id == meeting.id }) {
             var row = row(meeting, .meetings, dates)
@@ -217,7 +265,7 @@ public struct FindPanelState: Sendable {
         }
 
         // What the list then shows. Not known before the index answered.
-        let count = isOlder ? 0 : MeetingList.matching(facts.meetings, words, found: withEveryWord).count
+        let count = isOlder ? 0 : withEveryWord.union(titled.map(\.folder)).count { known[$0] != nil }
         var showAll: ShowAll? = count > 1 ? .meetings(count) : nil
         for (group, rows) in [(Group.meetings, titles), (.said, Array(said.prefix(4))), (.written, written)] where !rows.isEmpty {
             add(group, rows, showAll)
@@ -318,9 +366,11 @@ private struct Dates {
         var inSentence: String
     }
 
+    let now: Date
     private let days: DayTitle, hours = DateFormatter()
 
     init(now: Date, calendar: Calendar, locale: Locale) {
+        self.now = now
         days = DayTitle(now: now, calendar: calendar, locale: locale, weekday: "")
         hours.calendar = calendar
         hours.timeZone = calendar.timeZone

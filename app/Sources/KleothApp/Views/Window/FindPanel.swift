@@ -23,6 +23,8 @@ import SwiftUI
     private weak var control: NSView?
     private var opensWithWindow = false
     private var asking: Task<Void, Never>?
+    private var lists = FindPanelLists()
+    private var listing: Task<Void, Never>?
     private var watches: [AnyCancellable] = []
     private var isRefreshing = false
     private var facts = FindPanelState.Facts()
@@ -57,6 +59,7 @@ import SwiftUI
         close(givesKeysBack: false)
         text = ""
         state = FindPanelState()
+        lists = FindPanelLists()
         opensWithWindow = false
     }
 
@@ -112,6 +115,7 @@ import SwiftUI
         // First: whoever gets the keys isn't taken for somebody who takes them away.
         isOpen = false
         asking?.cancel()
+        listing?.cancel()
         watches = []
         let window = WindowLayout.shared.window
         layer?.removeFromSuperview()
@@ -171,6 +175,7 @@ import SwiftUI
         let areOthers = isNew || names(new) != names(facts)
         facts = new
         change { $0.update(new) }
+        list()
         if areOthers, !state.words.isEmpty { ask() }
     }
 
@@ -188,6 +193,19 @@ import SwiftUI
         let before = state.words
         change { asks = $0.type(text) }
         if asks { ask() } else if state.words != before { asking?.cancel() }
+        list()
+    }
+
+    /// Looks through the dictations and screen recordings, beside the main thread. With nothing typed it only reads them.
+    private func list() {
+        let words = state.words, facts = facts, lists = lists
+        guard words.isEmpty || state.wantsLists else { return }
+        listing?.cancel()
+        listing = Task {
+            guard !words.isEmpty else { return await lists.prepare(facts.dictations, facts.recordings) }
+            guard let found = await lists.find(words, in: facts.dictations, facts.recordings), !Task.isCancelled else { return }
+            change { $0.listed(found, for: words) }
+        }
     }
 
     private func ask() {
