@@ -82,6 +82,7 @@ private func event(_ title: String, at minutes: Double, length: Double = 60, peo
     }
 
     private let one = CalendarEvents([event("One", at: 0)]), two = CalendarEvents([event("Two", at: 0)])
+    private nonisolated static func first(_ events: CalendarEvents) -> CalendarEventFacts? { events.best(at: start, service: nil, pinned: nil, recordingEnd: nil) }
 
     @Test func twoAskersOneRead() async {
         let calendar = MeetingCalendar(), store = Store()
@@ -122,20 +123,30 @@ private func event(_ title: String, at minutes: Double, length: Double = 60, peo
 
     @Test func stopTakesTheFinishedAnswerWithoutARead() async {
         let store = Store()
-        let finished = await MeetingCalendar.atStop(one) { await store.read() }, read = await MeetingCalendar.atStop(nil) { [two] in two }
-        #expect(finished == one && read == two)
+        let finished = await MeetingCalendar.atStop(one, read: { await store.read() }, pick: Self.first)
+        let read = await MeetingCalendar.atStop(nil, read: { [two] in two }, pick: Self.first)
+        #expect(finished?.title == "One" && read?.title == "Two")
         #expect(await store.reads == 0)
+    }
+
+    /// The event was made during the call.
+    @Test func anAnswerWithoutTheEventIsReadOnceMore() async {
+        let found = await MeetingCalendar.atStop(CalendarEvents([]), read: { [two] in two }, pick: Self.first)
+        let none = await MeetingCalendar.atStop(CalendarEvents([]), read: { nil }, pick: Self.first)
+        #expect(found?.title == "Two" && none == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func stopLeavesAReadThatHangs() async {
         let began = Date()
-        let answer = await MeetingCalendar.atStop(nil, seconds: 0.2) {
-            // Not cancellable, like a call into EventKit.
-            await withCheckedContinuation { (hung: CheckedContinuation<CalendarEvents?, Never>) in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5) { hung.resume(returning: nil) }
-            }
+        for finished in [nil, CalendarEvents([])] {
+            let answer = await MeetingCalendar.atStop(finished, seconds: 0.2, read: {
+                // Not cancellable, like a call into EventKit.
+                await withCheckedContinuation { (hung: CheckedContinuation<CalendarEvents?, Never>) in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { hung.resume(returning: nil) }
+                }
+            }, pick: Self.first)
+            #expect(answer == nil)
         }
-        #expect(answer == nil)
         #expect(Date().timeIntervalSince(began) < 3)
         #expect(MeetingCalendar.longest == 3)
     }

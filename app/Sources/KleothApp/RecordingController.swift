@@ -766,22 +766,21 @@ public final class RecordingController: ObservableObject {
     }
 
     /// The calendar event a recording that ran from `date` to `recordingEnd`
-    /// belongs to (`CalendarEventMatcher` through `CalendarLookup`;
-    /// `serviceHint` = the detected service, whose link in an event wins;
-    /// `pinned` = the event an Up next row started it for, which wins while
-    /// it is near the recording) — only with calendar access already granted:
-    /// no EventKit call at all otherwise, and never a request. Read off the
-    /// main actor, from the app's one store (review round item 12).
-    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil, pinned: CalendarEventKey? = nil,
-                                     recordingEnd: Date? = nil) async -> CalendarLookup.Info? {
-        guard calendarAuthorized else { return nil }
-        return await CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
-    }
-
-    /// `finished`, else the events near `date` read now, for 3 s at most.
-    private static func calendarEvents(_ finished: CalendarEvents?, near date: Date, pinned: CalendarEventKey?,
-                                       isAuthorized: Bool) async -> CalendarEvents? {
-        await MeetingCalendar.atStop(finished) { isAuthorized ? await CalendarLookup.events(near: date, pinned: pinned) : nil }
+    /// (nil: only its start is known) belongs to: in `finished`, what was read
+    /// during the call, else in one read that ends after 3 s
+    /// (`MeetingCalendar.atStop`). `service` = the detected one, whose link in
+    /// an event wins; `pinned` = the event a Record in Next started it for,
+    /// which wins while it is near the recording. Only with calendar access
+    /// already granted: no EventKit call at all otherwise, and never a
+    /// request. Read off the main actor, from the app's one store.
+    private func calendarMeetingInfo(_ finished: CalendarEvents? = nil, at date: Date, service: String? = nil,
+                                     pinned: CalendarEventKey? = nil, recordingEnd: Date? = nil) async -> CalendarLookup.Info? {
+        let isAuthorized = calendarAuthorized
+        return await MeetingCalendar.atStop(finished) {
+            isAuthorized ? await CalendarLookup.events(near: date, pinned: pinned) : nil
+        } pick: {
+            $0.best(at: date, service: service, pinned: pinned, recordingEnd: recordingEnd)
+        }
     }
 
     // MARK: - Check that (live-check design §3.2–§3.3)
@@ -855,8 +854,7 @@ public final class RecordingController: ObservableObject {
     ) async -> (title: String, participants: [String], otherAttendees: Int?, facts: CalendarLookup.Info?) {
         guard MeetingMetadata.isPlaceholderTitle(title),
               // A calendar that hangs must not hold up a transcription.
-              let calendar = await Self.calendarEvents(nil, near: startedAt, pinned: nil, isAuthorized: calendarAuthorized)?
-                .best(at: startedAt, service: nil, pinned: nil, recordingEnd: nil) else {
+              let calendar = await calendarMeetingInfo(at: startedAt) else {
             return (title, [], nil, nil)
         }
         return (calendar.title, calendar.participants, calendar.otherAttendees, calendar)
@@ -1527,10 +1525,9 @@ public final class RecordingController: ObservableObject {
         // (personal-context design §2.1): local keys and what a summary with
         // personal context may quote. An Up next start pins its event while it
         // is near the recording.
-        // What was read during the call, else one read that ends after 3 s
-        // (`MeetingCalendar.atStop`): "Saving…" never waits for a calendar.
-        let calendar = await Self.calendarEvents(ending.calendar, near: startedAt, pinned: pinnedEvent, isAuthorized: calendarAuthorized)?
-            .best(at: startedAt, service: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt)
+        let calendar = await calendarMeetingInfo(
+            ending.calendar, at: startedAt, service: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt
+        )
         if let calendar { context.fill(from: calendar) }
         let title = calendar?.title ?? MeetingNaming.placeholderTitle(service: context.service, startedAt: startedAt)
         let participants = calendar?.participants ?? []
@@ -1777,7 +1774,7 @@ public final class RecordingController: ObservableObject {
             } : nil
             if let self {
                 let calendar = await self.calendarMeetingInfo(
-                    at: ending.startedAt, serviceHint: ending.context.service,
+                    ending.calendar, at: ending.startedAt, service: ending.context.service,
                     pinned: ending.pinnedEvent, recordingEnd: ending.stoppedAt
                 )
                 if let calendar {

@@ -38,11 +38,14 @@ import Foundation
     /// How long Stop waits for the calendar.
     public nonisolated static let longest: TimeInterval = 3
 
-    /// What a stopped meeting is named from: the answer from during the call, else one read that Stop doesn't wait for longer than
-    /// this. A read that hangs keeps the calendar's queue, so the next one hangs too: only a deadline ends the wait.
-    public nonisolated static func atStop(_ finished: CalendarEvents?, seconds: TimeInterval = longest,
-                                          read: @escaping @Sendable () async -> CalendarEvents?) async -> CalendarEvents? {
-        if let finished { return finished }
-        return (try? await withDeadline(seconds: seconds, operation: read)) ?? nil
+    /// The event a stopped meeting is named from: `pick` in the answer from during the call, else in one read that Stop doesn't wait for
+    /// longer than this (the event can have been added meanwhile). A read that hangs keeps the calendar's queue, so the next one hangs
+    /// too: only a deadline ends the wait.
+    public nonisolated static func atStop(
+        _ finished: CalendarEvents?, seconds: TimeInterval = longest, read: @escaping @Sendable () async -> CalendarEvents?,
+        pick: @Sendable (CalendarEvents) -> CalendarEventFacts?
+    ) async -> CalendarEventFacts? {
+        if let found = finished.flatMap(pick) { return found }
+        return ((try? await withDeadline(seconds: seconds, operation: read)) ?? nil).flatMap(pick)
     }
 }
