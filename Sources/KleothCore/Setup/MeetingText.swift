@@ -147,6 +147,29 @@ public enum MeetingText {
     /// A title that waited to be saved, while the meeting got another one.
     public static func titleNotUsed(_ title: String) -> String { "Your title “\(title)” wasn't used. The meeting was renamed elsewhere." }
 
+    // MARK: - A running call
+
+    public static func callTitle(_ time: String) -> String { "Meeting at \(time)" }
+    public static func callLine(since time: String, app: String?, people: [String]) -> String {
+        ["Since \(time)", app, people.isEmpty ? nil : people.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
+    }
+    public static let them = "Them", macSound = "This Mac's sound", saving = "Saving…"
+    public static let noMicrophoneSound = "No sound from your microphone."
+    /// For VoiceOver: a side, its device or app, and the last second.
+    public static func level(_ name: String, device: String?, hasSound: Bool) -> String {
+        [name, device, hasSound ? "sound" : "no sound"].compactMap { $0 }.joined(separator: ", ")
+    }
+    public static let checkedDuringCall = "Checked during this call"
+    public static func answers(_ count: Int) -> String { "\(count) \(count == 1 ? "answer" : "answers")" }
+    public static func pressToCheck(_ keys: String) -> String { "Press \(keys) to check something" }
+    public static func lastTime(_ date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let days = DayTitle(now: now, calendar: calendar, locale: locale)
+        return "Last time: \(days.relative(date)?.lowercased() ?? days.date(date))"
+    }
+    public static let noOpenTasks = "No open tasks."
+    public static func savedIn(_ folder: String) -> String { "Saved in “\(folder)”, not in your meetings folder." }
+    public static let openCall = "Open the call", stopRecording = "Stop recording"
+
     // MARK: - More
 
     /// `meta.json`'s `summary_provider` (none: OpenRouter) and `model`; nil

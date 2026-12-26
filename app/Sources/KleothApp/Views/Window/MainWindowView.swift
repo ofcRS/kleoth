@@ -109,7 +109,7 @@ private struct MeetingsPage: View {
                 if rows.isEmpty {
                     empty(all)
                 } else {
-                    MeetingsList(days: days(rows), selected: main.selection.ids, renaming: main.renaming, controller: controller, covers: covers)
+                    MeetingsList(days: days(rows), selected: main.callOnPage == nil ? main.selection.ids : [], renaming: main.renaming, controller: controller, covers: covers)
                         .equatable()
                         .id(main.section)
                 }
@@ -205,7 +205,9 @@ private struct MeetingsPage: View {
 
     @ViewBuilder private var page: some View {
         let selected = controller.recentMeetings.filter { main.selection.ids.contains($0.id) }
-        if selected.count > 1 {
+        if let call = main.callOnPage {
+            CallPage(id: call, isElsewhere: main.place.isElsewhere) { Task { await controller.stop() } }
+        } else if selected.count > 1 {
             SeveralMeetings(meetings: selected)
         } else if let meeting = selected.first {
             MeetingDetailView(meeting: meeting)

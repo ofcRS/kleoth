@@ -118,6 +118,12 @@ struct RecordingDetailView: View {
                     KleothPill("No transcript", systemImage: "text.bubble", tint: KleothPalette.pendingTint)
                 }
             }
+            if let note = item.record?.note {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .kleothCard()
     }

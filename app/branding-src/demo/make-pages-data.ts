@@ -434,7 +434,7 @@ mkdirSync(recordings, { recursive: true });
 const film = join(recordings, `screen-${day(14)}-110000`);
 await $`ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart ${film + ".mp4"}`.quiet();
 json(`${film}.json`, {
-  schema_version: 1, title: "How the harbour map works", duration_secs: 20, language_code: "en", transcript_tier: "local-whisper",
+  schema_version: 1, title: "How the harbour map works", duration_secs: 20, language_code: "en", transcript_tier: "local-whisper", note: "The microphone was gone for 1.2 s at 0:12.",
   words: "This is the harbour map. The lighthouse is in the corner and the pier is right below it. Click the pier to see which boats come in today and when the tide turns."
     .split(" ").map((text, i) => ({ text, start: +(0.5 + i * 0.55).toFixed(2), end: +(0.95 + i * 0.55).toFixed(2) })),
 });

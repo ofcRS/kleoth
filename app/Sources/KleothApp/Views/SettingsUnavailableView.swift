@@ -8,9 +8,21 @@ import KleothCore
 /// could be saved (design `docs/plans/2026-12-09-settings-unavailable.md`).
 struct SettingsUnavailableView: View {
     @ObservedObject var access: SettingsAccess
+    @EnvironmentObject private var updates: UpdaterController
 
     var body: some View {
         SettingsUnavailableContent(availability: access.availability, isReading: access.isReading, retry: access.retry)
+            // An update may be the way out.
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: KleothMetrics.spacingM) {
+                    Text("Kleoth \(updates.currentVersionLabel)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Button("Check for Updates…") { updates.checkForUpdates() }
+                        .disabled(!updates.canCheckNow)
+                }
+                .padding(KleothMetrics.spacingL)
+            }
     }
 }
 
@@ -161,24 +173,32 @@ struct SettingsWriteFailureNotice: View {
     @ObservedObject var access: SettingsAccess
 
     var body: some View {
-        if let status = access.writeFailure {
-            VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
-                KleothStatusLabel(SettingsKeychainStatus.writeFailureMessage(status), systemImage: "exclamationmark.triangle", tone: .pending)
-                    .font(.callout.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(SettingsText.changeNotSaved)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer(minLength: 0)
-                    Button("Try Again") { access.retryWrite() }
-                        .help("Save your settings to the Keychain again")
-                }
-                .controlSize(.small)
+        if let status = access.writeFailure { SettingsWriteFailureCard(status: status) { access.retryWrite() } }
+    }
+}
+
+/// `SettingsWriteFailureNotice` from plain values.
+struct SettingsWriteFailureCard: View {
+    let status: Int32
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KleothMetrics.spacingS) {
+            KleothStatusLabel(SettingsKeychainStatus.writeFailureMessage(status), systemImage: "exclamationmark.triangle", tone: .pending)
+                .font(.callout.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(SettingsText.changeNotSaved)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer(minLength: 0)
+                Button("Try Again", action: retry)
+                    .help("Save your settings to the Keychain again")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .kleothCard(padding: KleothMetrics.spacingM)
+            .controlSize(.small)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kleothCard(padding: KleothMetrics.spacingM)
     }
 }

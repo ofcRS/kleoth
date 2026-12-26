@@ -24,9 +24,9 @@ final class ScreenRecordingController: ObservableObject {
     /// surface reads.
     @Published private(set) var machineState: ScreenRecordingSessionMachine.State = .idle
     @Published private(set) var lastSummary: ScreenRecordingSummary?
-    /// "Stopped: the display disconnected" / "mic dropped for 1.2 s at 3:12" /
-    /// "Recovered a screen recording" — one line for the popover.
-    @Published private(set) var lastStopDetail: String?
+    /// Why the last start or stop failed, for the menu bar window, until the
+    /// next try. What was odd about a good recording is its `note`.
+    @Published private(set) var lastFailure: String?
     @Published private(set) var permissionState: ScreenRecordingPermission.State = .notDetermined
 
     // MARK: - Recordings library state
@@ -71,7 +71,6 @@ final class ScreenRecordingController: ObservableObject {
     /// file, not a sticky fault, but the machine still has to leave `.saving`.
     private var faultOverride: DictationPillState?
     private var micDenied = false
-    private var micGapStart: TimeInterval?
     /// Offset of a `micLost` event: §7 row 16 ends such a session with a
     /// warning rather than the plain `.saved` confirmation.
     private var micLostAt: TimeInterval?
@@ -143,6 +142,7 @@ final class ScreenRecordingController: ObservableObject {
             refuseAlreadyActive()
             return
         }
+        lastFailure = nil
         log.notice("screen recording start from \(String(describing: origin), privacy: .public)")
         // The previous session's confirmation or sticky fault is still on the
         // pill, and `setBackdrop` only takes over a RESTING-family phase — so
@@ -163,13 +163,6 @@ final class ScreenRecordingController: ObservableObject {
     func revealLast() {
         guard let url = lastSummary?.url else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    func copyLastPath() {
-        guard let url = lastSummary?.url else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(url.path, forType: .string)
     }
 
     /// 1 Hz while the Settings pane is open, and on `didBecomeActive`.
@@ -211,6 +204,13 @@ final class ScreenRecordingController: ObservableObject {
         }
     }
 
+    /// Only for a demo's pictures.
+    func showInDemo(_ state: ScreenRecordingSessionMachine.State, failure: String? = nil) {
+        guard DemoMode.isOn else { return }
+        if machineState != state { machineState = state }
+        lastFailure = failure
+    }
+
     /// True while a transcription for this recording is queued or running.
     func isTranscribing(_ item: ScreenRecordingItem) -> Bool {
         transcribingPaths.contains(item.id)
@@ -244,7 +244,6 @@ final class ScreenRecordingController: ObservableObject {
         // the Trash.
         if lastSummary?.url.standardizedFileURL == item.url.standardizedFileURL {
             lastSummary = nil
-            lastStopDetail = nil
         }
         recordings.removeAll { $0.id == item.id }
         reloadRecordings()
@@ -443,9 +442,9 @@ final class ScreenRecordingController: ObservableObject {
     /// transcription fails), list it, and start the on-device pass
     /// automatically. Recovered files and older untranscribed ones are left
     /// alone — the viewer's button is how those get transcribed.
-    private func handleFreshRecording(_ summary: ScreenRecordingSummary) {
+    private func handleFreshRecording(_ summary: ScreenRecordingSummary, note: String?) {
         let stored = ScreenRecordingStore.loadRecord(for: summary.url)
-        let record = stored ?? ScreenRecordingRecord(durationSecs: summary.duration)
+        let record = stored ?? ScreenRecordingRecord(durationSecs: summary.duration, note: note)
         if stored == nil {
             do {
                 try ScreenRecordingStore.saveRecord(record, for: summary.url)
@@ -644,7 +643,6 @@ final class ScreenRecordingController: ObservableObject {
 
         let captureMicrophone = resolveMicrophonePermission()
         micDenied = !captureMicrophone
-        micGapStart = nil
         micLostAt = nil
         writerFailureMessage = nil
         startFailure = nil
@@ -777,7 +775,7 @@ final class ScreenRecordingController: ObservableObject {
                     // §7 row 24: the file exists and the launch sweep will
                     // close it out; a sticky red fault would be a lie.
                     self.faultOverride = .warning("Saved with a delay")
-                    self.lastStopDetail = "Saving took too long — the file is checked at the next launch"
+                    self.lastFailure = ScreenRecordingNote.savingTooLong
                 }
                 self.perform(self.apply(.finalizeFailed(Self.failure(for: error))))
             }
@@ -787,7 +785,7 @@ final class ScreenRecordingController: ObservableObject {
     private func showSaved() {
         guard case .saved(let summary) = machine.state else { return }
         lastSummary = summary
-        lastStopDetail = Self.detail(for: summary, micDenied: micDenied)
+        let note = ScreenRecordingNote.text(summary, microphoneDenied: micDenied, microphoneLostAt: micLostAt)
         // ORDER MATTERS (§6.1), the other way round: drop the backdrop FIRST.
         // `setBackdrop` only takes over a resting-family phase, and `.recording`
         // is one — so with the recording backdrop still on screen (a dictation
@@ -808,21 +806,21 @@ final class ScreenRecordingController: ObservableObject {
         }
         cleanUpSession()
         finishTermination()
-        handleFreshRecording(summary)
+        handleFreshRecording(summary, note: note)
     }
 
     private func showFailed() {
         guard case .failed(let failure) = machine.state else { return }
         coordinator.setRecordingBackdrop(since: nil)
         // §7 row 22: a fault raised while a dictation phase is live is dropped
-        // from the pill by the coordinator — `lastStopDetail` carries it either
+        // from the pill by the coordinator — `lastFailure` carries it either
         // way, which is why it is set before the pill is asked.
         if let override = faultOverride {
             // The override's own detail line was set where it was raised.
             faultOverride = nil
             coordinator.showRecordingPhase(override)
         } else {
-            lastStopDetail = Self.detail(for: failure)
+            lastFailure = ScreenRecordingNote.failure(failure)
             coordinator.showRecordingPhase(Self.pillState(for: failure))
         }
         cleanUpSession()
@@ -850,25 +848,13 @@ final class ScreenRecordingController: ObservableObject {
 
     private func handle(_ event: ScreenRecorderEvent) {
         switch event {
-        case .firstFrame, .micStarted:
+        // The summary has every gap (`ScreenRecordingNote`).
+        case .firstFrame, .micStarted, .micGapBegan, .micGapEnded:
             break
-        case .micGapBegan(let at):
-            micGapStart = at
-        case .micGapEnded(let at):
-            defer { micGapStart = nil }
-            guard let start = micGapStart else { return }
-            let duration = at - start
-            guard duration >= ScreenRecordingDefaults.micGapReportThreshold else { return }
-            lastStopDetail = String(
-                format: "mic dropped for %.1f s at %@",
-                duration,
-                ElapsedFormatter.string(seconds: Int(start))
-            )
         case .micLost(let message):
             log.error("screen recording lost the microphone: \(message, privacy: .public)")
             let at = machine.since.map { Date().timeIntervalSince($0) } ?? 0
             micLostAt = at
-            lastStopDetail = "The microphone dropped out at \(ElapsedFormatter.string(seconds: Int(at)))"
         case .streamStopped(let reason, let systemInitiated):
             log.notice("screen recording stream stopped (\(reason, privacy: .public), system: \(systemInitiated))")
             guard systemInitiated else { return }
@@ -945,7 +931,6 @@ final class ScreenRecordingController: ObservableObject {
         pendingStopReason = nil
         writerFailureMessage = nil
         startFailure = nil
-        micGapStart = nil
         micLostAt = nil
     }
 
@@ -1005,6 +990,9 @@ final class ScreenRecordingController: ObservableObject {
                 micGaps: [],
                 stopReason: .writerFailed
             )
+            if ScreenRecordingStore.loadRecord(for: target) == nil {
+                try? ScreenRecordingStore.saveRecord(ScreenRecordingRecord(durationSecs: seconds, note: ScreenRecordingNote.recovered), for: target)
+            }
             log.notice("recovered an interrupted recording: \(target.lastPathComponent, privacy: .public)")
         }
 
@@ -1014,7 +1002,6 @@ final class ScreenRecordingController: ObservableObject {
         // guard keeps the popover row honest if that ever changes).
         if lastSummary == nil {
             lastSummary = recovered
-            lastStopDetail = "Recovered a screen recording"
         }
     }
 
@@ -1115,39 +1102,5 @@ final class ScreenRecordingController: ObservableObject {
         case .writerFailed(let message): return .failed(.message("Recording failed: \(message)"))
         case .nothingCaptured: return .failed(.message("Nothing was recorded."))
         }
-    }
-
-    private static func detail(for failure: ScreenRecordingFailure) -> String? {
-        switch failure {
-        case .permissionStale: return "Screen Recording needs a relaunch"
-        case .permissionNeeded: return "Screen Recording is not allowed"
-        case .diskFull: return "Not enough free disk space"
-        case .nothingCaptured: return "Nothing was recorded"
-        case .noDisplay, .alreadyActive, .outputUnwritable, .captureFailed, .writerFailed:
-            return nil
-        }
-    }
-
-    /// The popover's one-line "what was odd about that recording" (§2.5).
-    private static func detail(for summary: ScreenRecordingSummary, micDenied: Bool) -> String? {
-        switch summary.stopReason {
-        case .systemStoppedStream, .displayLost:
-            return "Stopped: the display disconnected"
-        case .user, .quit, .writerFailed:
-            break
-        }
-        if micDenied || !summary.micCaptured {
-            return micDenied ? "No microphone (permission denied)" : "No microphone"
-        }
-        if let gap = summary.micGaps
-            .filter({ $0.duration >= ScreenRecordingDefaults.micGapReportThreshold })
-            .max(by: { $0.duration < $1.duration }) {
-            return String(
-                format: "mic dropped for %.1f s at %@",
-                gap.duration,
-                ElapsedFormatter.string(seconds: Int(gap.at))
-            )
-        }
-        return nil
     }
 }

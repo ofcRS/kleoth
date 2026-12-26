@@ -35,7 +35,7 @@ final class DemoDirector {
         /// Settings' Covers section per engine, light then dark. Drawn straight
         /// into images: no window is ever on screen. Verification frames.
         case rating
-        /// One picture per state a meeting can be in, then the popover,
+        /// One picture per state a meeting can be in, then the menu,
         /// Settings, the welcome steps and the notices, light then dark. Drawn
         /// like `rating`, from what `make-pages-data.ts` writes.
         case pages
@@ -54,6 +54,10 @@ final class DemoDirector {
         /// Find used: the panel, its keys, what it finds, Show All, ⌘F on a page, then the pictures. Out of
         /// sight (`DemoFindChecks.swift`).
         case find
+        /// The menu bar window in a real `MenuBarExtra`, and its icon. Out of sight (`DemoMenuChecks.swift`).
+        case menu
+        /// The page of a running call in the window, with a made-up recorder. Out of sight (`DemoCallChecks.swift`).
+        case call
         /// The packaged-app smoke test (`app/smoke-test.sh`): the window's three
         /// lists with a meeting open, then Settings' eight pages, one captioned
         /// still each. Exits 1 on a failed check; a crash fails it too.
@@ -83,6 +87,12 @@ final class DemoDirector {
             DemoWindowApp.prepare()
             return DemoWindowApp.main()
         }
+        if DemoMode.script == Script.menu.rawValue {
+            prepare()
+            DemoWindowApp.prepare()
+            DemoMenuApp.prepare()
+            return DemoMenuApp.main()
+        }
         let app = NSApplication.shared
         let delegate = DemoAppDelegate()
         appDelegate = delegate
@@ -98,9 +108,11 @@ final class DemoDirector {
     }
 
     /// The app's window with what the app gives it.
-    static func appWindow() -> some View {
+    static func appWindow() -> some View { inApp(MainWindowView()) }
+
+    static func inApp(_ view: some View) -> some View {
         let director = current!, (recording, dictation, screen) = director.controllers!
-        return MainWindowView()
+        return view
             .environmentObject(recording).environmentObject(dictation).environmentObject(screen).environmentObject(director.covers!)
             .environmentObject(AfterMeetingController.sharedInstance()).environmentObject(LiveCheckController.sharedInstance())
             .environmentObject(UpdaterController.sharedInstance())
@@ -121,7 +133,7 @@ final class DemoDirector {
             return quit("-KleothDemoFilm needs an absolute folder")
         }
         guard let script = DemoMode.script.flatMap(Script.init(rawValue:)) else {
-            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings, window, find or smoke")
+            return quit("-KleothDemoScript must be meeting, viewer, still, cover, rating, pages, page, settings, window, find, menu or smoke")
         }
         // The controllers the window reads, built here (each sets its `shared`):
         // in demo mode no `KleothApp` exists to own them. Covers stay Off
@@ -178,6 +190,8 @@ final class DemoDirector {
     private var caption = ""
     /// What went wrong: any entry makes the run exit 1.
     var failures: [String] = []
+    /// What had to be seen once and wasn't: any entry makes the run exit 3, not passed.
+    var incomplete: [String] = []
     /// What a locked screen doesn't let us see, or a busy Mac measure. Before a release one run without any.
     private var notChecked = 0
     /// Of the last minute, if more wanted to run than the Mac has cores.
@@ -186,6 +200,7 @@ final class DemoDirector {
         guard getloadavg(&load, 1) == 1, load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) else { return nil }
         return load[0]
     }
+    static var isDisplayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
     static var isScreenLocked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
     func skip(_ what: String, because reason: String = "the screen is locked") {
         notChecked += 1
@@ -209,7 +224,7 @@ final class DemoDirector {
         // Wide enough for the viewer's side-by-side layout (video left,
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1320, height: 680)
-        case .cover, .rating, .pages, .page, .settings, .window, .find: return CGSize(width: 700, height: 760)   // the meeting page alone
+        case .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: return CGSize(width: 700, height: 760)   // the meeting page alone
         }
     }
 
@@ -221,11 +236,13 @@ final class DemoDirector {
         // The whole run is a few minutes at most; never leave a demo
         // instance behind.
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds([.settings, .pages, .page, .cover, .window, .find].contains(script) ? 600 : 150))
+            // `page` waits up to 80 s for the glass at each of six places.
+            let limit = script == .page ? 900 : [.settings, .pages, .cover, .window, .find, .menu, .call].contains(script) ? 600 : 150
+            try? await Task.sleep(for: .seconds(limit))
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.cover, .rating, .pages, .page, .settings, .window, .find].contains(script) {
+            if [.cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
@@ -234,6 +251,8 @@ final class DemoDirector {
                 case .settings: await settingsScript(recording, dictation, screen)
                 case .window: await windowScript(recording, dictation, screen)
                 case .find: await findScript(recording, dictation, screen)
+                case .menu: await menuScript(recording, dictation, screen)
+                case .call: await callScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
                 return end(hold: 0)
@@ -253,7 +272,7 @@ final class DemoDirector {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
             case .still: await stillScript(recording)
-            case .cover, .rating, .pages, .page, .settings, .window, .find: break   // above, without a window
+            case .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -274,6 +293,10 @@ final class DemoDirector {
         guard failures.isEmpty else {
             failures.forEach { Self.report("\(script) failed: \($0)") }
             exit(1)
+        }
+        guard incomplete.isEmpty else {
+            incomplete.forEach { Self.report("\(script) incomplete: \($0)") }
+            exit(3)
         }
         // `smoke-test.sh` looks for its line as well as the exit status.
         Self.report(script == .smoke ? "smoke passed: \(written) screens" : "wrote \(written) frames")
@@ -577,7 +600,7 @@ final class DemoDirector {
         for (appearance, look) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             func draw<Content: View>(
                 _ content: Content, _ width: CGFloat, _ height: CGFloat, _ caption: String,
-                wait: Double = 0.7, grows: ((CGFloat) -> Content)? = nil
+                wait: Double = 0.7, isActive: Bool = false, grows: ((CGFloat) -> Content)? = nil
             ) async {
                 func inApp(_ content: Content) -> some View {
                     content
@@ -587,7 +610,7 @@ final class DemoDirector {
                         .environmentObject(LiveCheckController.sharedInstance())
                 }
                 await still(inApp(content), CGSize(width: width, height: height), "\(look) · \(caption)", appearance,
-                            wait: wait, grows: grows.map { build in { inApp(build($0)) } })
+                            wait: wait, keyWindow: isActive, grows: grows.map { build in { inApp(build($0)) } })
             }
             await meetingPictures(meetings, look, appearance, codex: codex, noAI: noAI, signedOut: signedOut)
 
@@ -600,9 +623,6 @@ final class DemoDirector {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.padding(KleothMetrics.spacingS), 300, 860, "rows, \(name)")
-                await draw(VStack(spacing: 0) {
-                    ForEach(listed) { RecentMeetingRow(meeting: $0, condition: recording.condition(of: $0)) }
-                }.kleothCard(padding: KleothMetrics.spacingXS).padding(), 340, 800, "popover rows, \(name)")
             }
             // As in the focused list: the spinner and the texts are white there.
             recording.showInDemo(work: busy, providerStatus: codex)
@@ -618,22 +638,26 @@ final class DemoDirector {
             .padding(KleothMetrics.spacingS), 300, 330, "rows, selected")
             recording.showInDemo(startFailure: startFailure, providerStatus: codex)
             await draw(WindowNotices().padding(), 304, 80, "over the list, failed start")
-            await draw(RecordingStrip(since: Date(timeIntervalSinceNow: -754)) {}.padding(), 304, 80, "over the list, recording")
+            await draw(RecordingStrip(title: "Harbour timetable review with the ferry company", since: Date(timeIntervalSinceNow: -754)) {} stop: {}.padding(), 252, 80, "over the narrowest list, recording")
 
-            // The popover and what can stand in it.
-            recording.showInDemo(startFailure: startFailure, providerStatus: codex)
-            await draw(MenuView(), 340, 760, "popover, failed start")
-            recording.showInDemo(work: [path(8): .transcribing], uploaded: 0.42, providerStatus: codex)
-            recording.statusMessage = "Uploading to ElevenLabs…"
-            await draw(MenuView(), 340, 760, "popover, uploading")
-            recording.statusMessage = "Idle"
+            // The menu bar window and what can stand in it.
+            screen.reloadRecordings()
+            MenuModel.shared.opened(dictation)
+            await soon("the menu's rows are read") { !screen.recordings.isEmpty && MenuModel.shared.dictation != nil }
+            for state in MenuState.allCases {
+                show(state, recording, screen, codex)
+                await draw(MenuView(), 340, menuHeight(), "menu, \(state.rawValue)", isActive: true)
+            }
+            show(.idle, recording, screen, codex)
+            await draw(DemoMenuBar(), 340, 150, "menu bar icon: idle, recording, working, failed, both")
+            LiveCalls.shared.showInDemo([])
             recording.showInDemo(providerStatus: codex)
             await draw(VStack(spacing: KleothMetrics.spacingM) {
                 ForEach(Array([AIInUse.named(.codex), .unnamed, .notSetUp].enumerated()), id: \.offset) {
                     CalendarSuggestionCard(summaryAI: $0.element, notNow: {}, enable: {})
                 }
             }.padding(), 340, 400, "calendar card for an AI, one looked up, none")
-            await draw(ConsentView().padding(), 340, 240, "consent in the popover")
+            await draw(ConsentView().padding(), 340, 240, "consent in the menu")
             await draw(ConsentView(startsRecording: true), 420, 260, "consent window")
             for (state, name) in [(denied, "denied"), (broken, "broken")] {
                 await draw(SettingsUnavailableContent(availability: state, isReading: false, retry: {}), 780, 560, "unreadable settings, \(name)")

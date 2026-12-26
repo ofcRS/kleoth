@@ -65,10 +65,8 @@ final class UpdaterController: NSObject, ObservableObject {
     /// False in demo mode, or in a build without a feed or a public key (a dev build's Info.plist
     /// is the same file, so in practice only demo mode): no Sparkle at all.
     let isEnabled: Bool
-    /// "0.5.5 (10)" — what Settings and the popover show.
+    /// "0.5.5 (10)" — what Settings shows.
     let currentVersionLabel: String
-    /// "0.5.5".
-    let currentVersion: String
     /// The feed this build ships with (Info.plist), the only one it ever reads.
     private let shippedFeedURL: String?
 
@@ -95,7 +93,6 @@ final class UpdaterController: NSObject, ObservableObject {
     private override init() {
         let info = Bundle.main.infoDictionary ?? [:]
         let short = info["CFBundleShortVersionString"] as? String
-        currentVersion = short ?? "?"
         currentVersionLabel = UpdatePolicy.versionLabel(shortVersion: short, build: info["CFBundleVersion"] as? String)
         let feed = (info["SUFeedURL"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         shippedFeedURL = feed

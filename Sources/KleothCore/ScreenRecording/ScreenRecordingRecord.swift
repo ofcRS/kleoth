@@ -53,6 +53,8 @@ public struct ScreenRecordingRecord: Codable, Sendable, Equatable {
     public var transcribedAt: Date?
     /// Set (with `words` empty) when the last transcription attempt failed.
     public var transcriptError: String?
+    /// What was odd about the recording (`ScreenRecordingNote`); nil: nothing. Kleoth 0.15 ignores it, and drops it when it writes the file.
+    public var note: String?
     public var words: [RecordingWord]
 
     public init(
@@ -64,6 +66,7 @@ public struct ScreenRecordingRecord: Codable, Sendable, Equatable {
         transcriptModel: String? = nil,
         transcribedAt: Date? = nil,
         transcriptError: String? = nil,
+        note: String? = nil,
         words: [RecordingWord] = []
     ) {
         self.schemaVersion = schemaVersion
@@ -74,6 +77,7 @@ public struct ScreenRecordingRecord: Codable, Sendable, Equatable {
         self.transcriptModel = transcriptModel
         self.transcribedAt = transcribedAt
         self.transcriptError = transcriptError
+        self.note = note
         self.words = words
     }
 

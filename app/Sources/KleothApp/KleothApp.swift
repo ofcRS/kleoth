@@ -45,7 +45,6 @@ struct KleothApp: App {
                 .environmentObject(controller)
                 .environmentObject(dictation)
                 .environmentObject(screenRecording)
-                .environmentObject(covers)
                 .environmentObject(updates)
         } label: {
             // The menu-bar label is the only view mounted at launch, so it's the
@@ -134,10 +133,7 @@ private struct CheckForUpdatesCommand: View {
     }
 }
 
-/// The menu-bar item's icon: the custom Kleoth lyre template glyph at rest, and
-/// the system record symbol while capturing (both monochrome templates that
-/// follow the menu bar's appearance). Falls back to an SF Symbol if the bundled
-/// glyph is unavailable.
+/// The menu-bar item's label (`MenuBarIconView`).
 ///
 /// This view doubles as the launch hook for first-run onboarding: as the only
 /// view mounted at launch it has the live SwiftUI environment that
@@ -167,7 +163,7 @@ private struct KleothMenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        icon
+        MenuBarIconView(isRecording: isRecording)
             .task {
                 // SwiftUI `onChange` never fires for the value a view MOUNTS
                 // with, so a consent refusal from before this label existed —
@@ -227,16 +223,5 @@ private struct KleothMenuBarLabel: View {
         Self.answeredConsentRequest = request
         NSApplication.shared.activate(ignoringOtherApps: true)
         openWindow(id: "kleoth-consent")
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        if isRecording {
-            Image(systemName: "record.circle")
-        } else if let glyph = KleothAssets.menuBarGlyph() {
-            Image(nsImage: glyph)
-        } else {
-            Image(systemName: "waveform")
-        }
     }
 }

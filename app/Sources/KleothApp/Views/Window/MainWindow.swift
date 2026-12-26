@@ -28,6 +28,8 @@ import SwiftUI
     @Published private(set) var facts: [String: MeetingListFact] = [:]
     @Published private(set) var renaming: RecentMeeting.ID?
     let title = MeetingTitleEditor()
+    /// The call whose page stands in the place of a meeting's.
+    @Published private(set) var place = CallPlace()
 
     // Dictations: nil until read.
     @Published private(set) var dictations: [DictationLogEntry]?
@@ -92,6 +94,7 @@ import SwiftUI
             isOnlyForYou = false
             choosesAgain = false
             selection.open(id)
+            call(.picked)
         }
         wantsKeys = !isListEmpty
         bringForward()
@@ -105,6 +108,7 @@ import SwiftUI
         title.leave()
         let old = section
         section = new
+        call(.sectionChanged)
         guard new.listsMeetings else { return }
         // The filter belongs to the list it was set over. What was found stays.
         if old.listsMeetings || new != .meetings { isOnlyForYou = false }
@@ -115,12 +119,47 @@ import SwiftUI
         guard isOn != isOnlyForYou else { return }
         title.leave()
         isOnlyForYou = isOn
+        call(.filterChanged)
         choose()
     }
 
     private func choose() {
         selection.enter(shown: rows.map(\.id))
         choosesAgain = !hasAllFacts
+    }
+
+    // MARK: - The running call
+
+    /// The strip over the list was clicked.
+    func open(call running: LiveCall) {
+        title.leave()
+        enter(.meetings)
+        call(.opened(running.id, isSaving: running.isSaving))
+    }
+
+    /// The call page's folder, where it can be seen.
+    var callOnPage: LiveCall.ID? { section == .meetings ? place.folder : nil }
+
+    func callIsSaving(_ id: LiveCall.ID) { call(.saving(id)) }
+
+    /// Saved or failed, and the list was read. The window stays where it is: nothing comes to the front, nothing takes the keys.
+    func callEnded(_ id: LiveCall.ID?) {
+        call(.ended(id, folderIsThere: id.map { FileManager.default.fileExists(atPath: $0) } ?? false))
+        guard place.isLooking else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.controller?.loadRecentMeetings()
+            self?.call(.waited)
+        }
+    }
+
+    private func call(_ event: CallPlace.Event) {
+        var next = place
+        let step = next.on(event, listed: (controller?.recentMeetings ?? []).map { .init(id: $0.id, path: LiveCall.id($0.directory)) })
+        if next != place { place = next }
+        // Another list of meetings has its own page: it stays.
+        if case .open(let id) = step, section == .meetings || !section.listsMeetings { selection.open(id) }
+        LiveCalls.shared.forgetEnded()
     }
 
     // MARK: - From the find panel
@@ -138,6 +177,7 @@ import SwiftUI
         choosesAgain = false
         finding.value = hit.flatMap { hit in meeting(id).map { Finding(meeting: $0.directory.path, hit: hit, words: words) } }
         selection.open(id)
+        call(.picked)
         wantsKeys = true
     }
 
@@ -202,6 +242,8 @@ import SwiftUI
 
     func closed() {
         isOpen = false
+        call(.windowClosed)
+        controller?.windowMessage = nil
         FindPanel.shared.windowClosed()
         title.leave()
         reading?.cancel()
@@ -255,6 +297,7 @@ import SwiftUI
     func pick(_ ids: Set<RecentMeeting.ID>) {
         choosesAgain = false
         selection.pick(ids, shown: rows.map(\.id))
+        if !ids.isEmpty { call(.picked) }
         if let renaming, ids != [renaming] { title.leave() }
     }
 
@@ -266,6 +309,7 @@ import SwiftUI
         if let renaming, !all.contains(where: { $0.id == renaming && !$0.isWorking }) { title.leave() }
         leaveEmptySection(all)
         selection.reload(all: all.map(\.id), shown: rows(of: all).map(\.id))
+        call(.listChanged)
         readFacts()
     }
 
@@ -337,6 +381,7 @@ import SwiftUI
         title.begin(meeting, controller)
         selection.open(meeting.id)
         renaming = meeting.id
+        call(.renamed)
     }
 
     /// A click elsewhere saves, as in Finder. A row that the list made again lost them to nobody and gets them back.

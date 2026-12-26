@@ -197,13 +197,16 @@ public final class RecordingController: ObservableObject {
     @Published public private(set) var calendarAccessUndetermined: Bool = false
 
     /// Today's next events for the popover's Up next (personal-context design
-    /// §1): in progress or later today, at most 3, meetings first. Empty
+    /// §1): in progress or later today, meetings first. Empty
     /// without access. Refreshed off the main actor by `refreshUpcomingEvents()`.
     @Published private(set) var upcomingEvents: [CalendarLookup.Upcoming] = []
 
     /// Fractional progress (0…1) while the on-device transcription model is
     /// downloading at launch; `nil` when idle or already available.
     @Published public var modelDownloadProgress: Double?
+
+    /// What a click in the window, or a link, could not do: the window says it, over its list, until ✕ or a click that works.
+    @Published var windowMessage: String?
 
     /// Fractional upload progress (0…1) while a SOTA (ElevenLabs Scribe)
     /// transcription's audio is being uploaded; `nil` when not uploading. Scribe
@@ -763,16 +766,21 @@ public final class RecordingController: ObservableObject {
     }
 
     /// The calendar event a recording that ran from `date` to `recordingEnd`
-    /// belongs to (`CalendarEventMatcher` through `CalendarLookup`;
-    /// `serviceHint` = the detected service, whose link in an event wins;
-    /// `pinned` = the event an Up next row started it for, which wins while
-    /// it is near the recording) — only with calendar access already granted:
-    /// no EventKit call at all otherwise, and never a request. Read off the
-    /// main actor, from the app's one store (review round item 12).
-    private func calendarMeetingInfo(at date: Date, serviceHint: String? = nil, pinned: CalendarEventKey? = nil,
-                                     recordingEnd: Date? = nil) async -> CalendarLookup.Info? {
-        guard calendarAuthorized else { return nil }
-        return await CalendarLookup.meetingInfo(at: date, serviceHint: serviceHint, pinned: pinned, recordingEnd: recordingEnd)
+    /// (nil: only its start is known) belongs to: in `finished`, what was read
+    /// during the call, else in one read that ends after 3 s
+    /// (`MeetingCalendar.atStop`). `service` = the detected one, whose link in
+    /// an event wins; `pinned` = the event a Record in Next started it for,
+    /// which wins while it is near the recording. Only with calendar access
+    /// already granted: no EventKit call at all otherwise, and never a
+    /// request. Read off the main actor, from the app's one store.
+    private func calendarMeetingInfo(_ finished: CalendarEvents? = nil, at date: Date, service: String? = nil,
+                                     pinned: CalendarEventKey? = nil, recordingEnd: Date? = nil) async -> CalendarLookup.Info? {
+        let isAuthorized = calendarAuthorized
+        return await MeetingCalendar.atStop(finished) {
+            isAuthorized ? await CalendarLookup.events(near: date, pinned: pinned) : nil
+        } pick: {
+            $0.best(at: date, service: service, pinned: pinned, recordingEnd: recordingEnd)
+        }
     }
 
     // MARK: - Check that (live-check design §3.2–§3.3)
@@ -786,41 +794,49 @@ public final class RecordingController: ObservableObject {
         var tail: LiveTail?
         var context: MeetingContext
         var calendar: CalendarLookup.Info?
+        /// The event the call's page shows: the clicked one, however far ahead.
+        var pageEvent: CalendarLookup.Info?
+        /// The device the capture was started with; nil or empty: the system's input.
+        var inputDeviceId: String?
     }
 
-    /// The recording meeting's calendar event as last looked up
-    /// (`liveMeetingFactsLookingUpCalendar`), for that folder only.
-    private var activeRecordingCalendar: (directory: URL, info: CalendarLookup.Info?)?
+    /// The recording meeting's calendar, read once (`liveMeetingFactsLookingUpCalendar`).
+    private let liveCalendar = MeetingCalendar()
 
     /// nil when no meeting records. `tail` is nil when the meeting started
-    /// with the feature off. `calendar` is the event as last looked up for
-    /// this meeting (`liveMeetingFactsLookingUpCalendar`, at Check that's
-    /// setup and preparation); this call reads no calendar itself, so a press
-    /// never waits on EventKit on the main thread (review round item 12).
+    /// with the feature off. `calendar` is chosen from what was read for this
+    /// meeting (`liveMeetingFactsLookingUpCalendar`); this call reads no
+    /// calendar itself, so a press never waits on EventKit on the main thread
+    /// (review round item 12).
     func liveMeetingFacts() -> LiveMeetingFacts? {
         guard isRecording, #available(macOS 14.4, *),
               let recorder = recorderBox as? Recorder,
               let directory = activeRecordingDir, let startedAt = activeRecordingStartedAt
         else { return nil }
         let context = meetingContextProvider?(startedAt, Date()) ?? MeetingContext()
-        let calendar = activeRecordingCalendar.flatMap { $0.directory == directory ? $0.info : nil }
-        return LiveMeetingFacts(directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
-                                calendar: calendar)
+        let facts = LiveMeetingFacts(directory: directory, startedAt: startedAt, tail: recorder.liveTail, context: context,
+                                     inputDeviceId: recorder.inputDeviceId)
+        return Self.facts(facts, liveCalendar.finished(LiveCall.id(directory)), pinned: activeRecordingEvent)
     }
 
-    /// ``liveMeetingFacts()`` with the calendar event looked up now, off the
-    /// main actor, and kept for the presses that follow: Check that's setup
-    /// at a meeting's start and its preparation.
-    func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
-        guard var facts = liveMeetingFacts() else { return nil }
-        guard calendarAuthorized else { return facts }
-        facts.calendar = await calendarMeetingInfo(at: facts.startedAt, serviceHint: facts.context.service,
-                                                   pinned: activeRecordingEvent, recordingEnd: Date())
-        // Kept only while the same meeting still records.
-        if isRecording, activeRecordingDir == facts.directory {
-            activeRecordingCalendar = (facts.directory, facts.calendar)
-        }
+    /// The meeting's event and its page's, chosen from what was read, with the app known by now.
+    private static func facts(_ facts: LiveMeetingFacts, _ events: CalendarEvents?, pinned: CalendarEventKey?) -> LiveMeetingFacts {
+        var facts = facts
+        let now = Date(), service = facts.context.service
+        facts.calendar = events?.best(at: facts.startedAt, service: service, pinned: pinned, recordingEnd: now)
+        facts.pageEvent = events?.onPage(at: facts.startedAt, service: service, pinned: pinned, now: now)
         return facts
+    }
+
+    /// ``liveMeetingFacts()`` after the calendar was read, off the main actor
+    /// and once for the meeting: Check that's setup and preparation, and the
+    /// call's page. No read without access.
+    func liveMeetingFactsLookingUpCalendar() async -> LiveMeetingFacts? {
+        guard let facts = liveMeetingFacts() else { return nil }
+        guard calendarAuthorized else { return facts }
+        let start = facts.startedAt, pinned = activeRecordingEvent
+        let events = await liveCalendar.events(for: LiveCall.id(facts.directory)) { await CalendarLookup.events(near: start, pinned: pinned) }
+        return Self.facts(facts, events, pinned: pinned)
     }
 
     /// Calendar naming for a meeting that has no stop-time naming: a folder
@@ -837,6 +853,7 @@ public final class RecordingController: ObservableObject {
         startedAt: Date
     ) async -> (title: String, participants: [String], otherAttendees: Int?, facts: CalendarLookup.Info?) {
         guard MeetingMetadata.isPlaceholderTitle(title),
+              // A calendar that hangs must not hold up a transcription.
               let calendar = await calendarMeetingInfo(at: startedAt) else {
             return (title, [], nil, nil)
         }
@@ -866,7 +883,13 @@ public final class RecordingController: ObservableObject {
         case .toggle:
             Task { if isRecording { await stop() } else { await start(origin: .shortcut) } }
         case .summarizeLatest:
-            Task { await summarizeLatestMeeting() }
+            Task {
+                windowMessage = nil
+                // A link has no dialog to answer in, as the intent does.
+                guard let refusal = await summarizeLatest().refusal else { return }
+                windowMessage = refusal
+                MainWindow.shared.bringForward()
+            }
         }
     }
 
@@ -883,9 +906,9 @@ public final class RecordingController: ObservableObject {
     /// on a stale scan. No meeting at all: "No meeting to summarize yet." A
     /// newest meeting that is queued or running is left alone — `summarize(_:)`
     /// would refuse it anyway. One without a transcript (not `isProcessed`)
-    /// gets "The newest meeting isn't transcribed yet." in the status line
-    /// only: nothing failed, so nothing is pinned on the meeting. Anything else
-    /// is summarized.
+    /// gets "The newest meeting isn't transcribed yet.": nothing failed, so
+    /// nothing is pinned on the meeting. Anything else is summarized. What the
+    /// link couldn't do is said over the window's list (`handle(_:)`).
     ///
     /// Returns the outcome for the intent's dialog, as `stop()` does: the
     /// message set above, or `summarize(_:)`'s own status. A meeting still
@@ -894,25 +917,24 @@ public final class RecordingController: ObservableObject {
     /// run's progress, which the detail pane's banner echoes. The dialog can't
     /// just read the line — after a Stop it would often answer "Idle".
     @discardableResult
-    public func summarizeLatestMeeting() async -> String {
-        guard !isRecording else {
-            statusMessage = "The newest meeting isn't transcribed yet."
-            return statusMessage
+    public func summarizeLatestMeeting() async -> String { await summarizeLatest().outcome }
+
+    /// `refusal`: the outcome too, when nothing was started and no meeting says so.
+    private func summarizeLatest() async -> (outcome: String, refusal: String?) {
+        func refused(_ message: String) -> (String, String?) {
+            statusMessage = message
+            return (message, message)
         }
+        guard !isRecording else { return refused("The newest meeting isn't transcribed yet.") }
         loadRecentMeetings()
-        guard let newest = recentMeetings.first else {
-            statusMessage = "No meeting to summarize yet."
-            return statusMessage
-        }
+        guard let newest = recentMeetings.first else { return refused("No meeting to summarize yet.") }
         guard !isProcessingMeeting(newest.directory) else {
-            return "The newest meeting is still being processed."
+            let message = "The newest meeting is still being processed."
+            return (message, message)
         }
-        guard newest.isProcessed else {
-            statusMessage = "The newest meeting isn't transcribed yet."
-            return statusMessage
-        }
-        await summarize(newest)
-        return statusMessage
+        guard newest.isProcessed else { return refused("The newest meeting isn't transcribed yet.") }
+        let refusal = await summarize(newest)
+        return (statusMessage, refusal)
     }
 
     /// Summarizes one transcribed meeting in place with the current summary
@@ -930,10 +952,13 @@ public final class RecordingController: ObservableObject {
     ///
     /// `receiver`: who the page named beside the button; another AI by now
     /// gets nothing.
-    public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
+    ///
+    /// Returns what kept it from starting when only the status line says it.
+    @discardableResult
+    public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async -> String? {
         let dir = meeting.directory
-        guard !isProcessingMeeting(dir) else { return }  // already queued or running
-        guard !refusedUntilSettingsReadable(dir) else { return }
+        guard !isProcessingMeeting(dir) else { return nil }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return nil }
 
         let summarizer: Summarizer
         let selection: ProviderFactory.Selection
@@ -943,19 +968,17 @@ public final class RecordingController: ObservableObject {
             // The user asked for THIS meeting's summary, so the refusal shows
             // on it — unless another run claimed the folder while the provider
             // resolved (the re-check below drops this attempt the same way).
-            report(noSummaryAI(error, asked: true), in: dir, busy: isProcessingMeeting(dir))
-            return
+            return report(noSummaryAI(error, asked: true), in: dir, busy: isProcessingMeeting(dir))
         }
         // Resolving the provider suspended, so the guard above is stale: re-check
         // before claiming the folder or two rapid triggers (`kleoth://summarize-latest`
         // twice, a Shortcut fired twice, a double-clicked Summarize) would both
         // summarize and both rewrite it. This guard and `markProcessing` run in
         // one main-actor turn, so nothing can slip between them.
-        guard !isProcessingMeeting(dir) else { return }
+        guard !isProcessingMeeting(dir) else { return nil }
         guard isStill(receiver, selection) else {
             await refreshProviderStatus()
-            report(.receiverChanged(selection.provider), in: dir, busy: isProcessingMeeting(dir))
-            return
+            return report(.receiverChanged(selection.provider), in: dir, busy: isProcessingMeeting(dir))
         }
         markProcessing(dir, as: .summarizing)
         statusMessage = "Summarizing…"
@@ -991,6 +1014,7 @@ public final class RecordingController: ObservableObject {
             report(.summaryFailed(MeetingProblem.reason(for: error)), in: dir)
         }
         unmarkProcessing(dir)
+        return nil
     }
 
     /// The most recent meeting's rendered transcript text, for `GetLatestTranscript`.
@@ -1337,7 +1361,6 @@ public final class RecordingController: ObservableObject {
             activeRecordingStartedAt = since
             activeRecordingOrigin = origin
             activeRecordingEvent = event
-            activeRecordingCalendar = nil
             consentRefusedOrigin = nil
             consentRefusedEvent = nil
             recordingSince = since
@@ -1510,7 +1533,8 @@ public final class RecordingController: ObservableObject {
         // personal context may quote. An Up next start pins its event while it
         // is near the recording.
         let calendar = await calendarMeetingInfo(
-            at: startedAt, serviceHint: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt)
+            ending.calendar, at: startedAt, service: context.service, pinned: pinnedEvent, recordingEnd: stoppedAt
+        )
         if let calendar { context.fill(from: calendar) }
         let title = calendar?.title ?? MeetingNaming.placeholderTitle(service: context.service, startedAt: startedAt)
         let participants = calendar?.participants ?? []
@@ -1600,6 +1624,8 @@ public final class RecordingController: ObservableObject {
         let stoppedAt: Date
         var context: MeetingContext
         let pinnedEvent: CalendarEventKey?
+        /// What was read during the call; nil: nothing, or not yet.
+        let calendar: CalendarEvents?
         let marker: UnfinishedMeetingMarker?
     }
 
@@ -1621,7 +1647,8 @@ public final class RecordingController: ObservableObject {
         context.startedFrom = activeRecordingOrigin.rawValue
         let pinnedEvent = activeRecordingEvent
         activeRecordingEvent = nil
-        activeRecordingCalendar = nil
+        let calendar = activeRecordingDir.flatMap { liveCalendar.finished(LiveCall.id($0)) }
+        if let dir = activeRecordingDir { liveCalendar.ended(LiveCall.id(dir)) }
         let marker = activeCaptureMarker
         activeCaptureMarker = nil
 
@@ -1642,7 +1669,7 @@ public final class RecordingController: ObservableObject {
         recordingSince = nil
         return EndingRecording(
             recorder: recorder, dir: dir, startedAt: startedAt, stoppedAt: stoppedAt,
-            context: context, pinnedEvent: pinnedEvent, marker: marker
+            context: context, pinnedEvent: pinnedEvent, calendar: calendar, marker: marker
         )
     }
 
@@ -1754,7 +1781,7 @@ public final class RecordingController: ObservableObject {
             } : nil
             if let self {
                 let calendar = await self.calendarMeetingInfo(
-                    at: ending.startedAt, serviceHint: ending.context.service,
+                    ending.calendar, at: ending.startedAt, service: ending.context.service,
                     pinned: ending.pinnedEvent, recordingEnd: ending.stoppedAt
                 )
                 if let calendar {
@@ -1859,7 +1886,7 @@ public final class RecordingController: ObservableObject {
         guard !isProcessingMeeting(meetingDir) else {
             let title = loadMetadata(in: meetingDir).title
             let work = meetingWork[meetingDir.standardizedFileURL.path] == .summarizing ? "summarizing" : "transcribing"
-            statusMessage = "\"\(title)\" is still \(work) — rename its speakers when it finishes."
+            windowMessage = "\"\(title)\" is still \(work) — rename its speakers when it finishes."
             return
         }
         do {
@@ -1900,8 +1927,9 @@ public final class RecordingController: ObservableObject {
             loadRecentMeetings()
             contentRevision &+= 1
             statusMessage = "Updated speaker names."
+            windowMessage = nil
         } catch {
-            statusMessage = "Could not rename speakers: \(error.localizedDescription)"
+            windowMessage = "Could not rename speakers: \(error.localizedDescription)"
         }
     }
 
@@ -1947,10 +1975,11 @@ public final class RecordingController: ObservableObject {
 
         if !trashedTitles.isEmpty { loadRecentMeetings() }
 
+        windowMessage = nil
         if let failure {
-            statusMessage = "Could not delete: \(failure)"
+            windowMessage = "Could not delete: \(failure)"
         } else if !busyTitles.isEmpty {
-            statusMessage = busyTitles.count == 1
+            windowMessage = busyTitles.count == 1
                 ? "Skipped \"\(busyTitles[0])\" — still transcribing."
                 : "Skipped \(busyTitles.count) meetings — still transcribing."
         } else if trashedTitles.count == 1 {
@@ -2001,10 +2030,11 @@ public final class RecordingController: ObservableObject {
             contentRevision &+= 1
         }
 
+        windowMessage = nil
         if let failure {
-            statusMessage = "Could not remove transcription: \(failure)"
+            windowMessage = "Could not remove transcription: \(failure)"
         } else if !busyTitles.isEmpty {
-            statusMessage = busyTitles.count == 1
+            windowMessage = busyTitles.count == 1
                 ? "Skipped \"\(busyTitles[0])\" — still transcribing."
                 : "Skipped \(busyTitles.count) meetings — still transcribing."
         } else if revertedTitles.count == 1 {
@@ -2283,11 +2313,12 @@ public final class RecordingController: ObservableObject {
     /// The states of a demo film's meetings (`work` and `messages` by standardized path).
     func showInDemo(
         work: [String: MeetingWork] = [:], messages: [String: String] = [:], uploaded: Double? = nil,
-        startFailure: String? = nil, recordingSince since: Date? = nil, providerStatus: ProviderStatus?
+        startFailure: String? = nil, recordingSince since: Date? = nil, upcoming: [CalendarLookup.Upcoming] = [], providerStatus: ProviderStatus?
     ) {
         guard DemoMode.isOn else { return }
         recordingSince = since
         isRecording = since != nil
+        upcomingEvents = upcoming
         meetingErrors = messages
         transcriptionProgress = uploaded
         meetingWork = work
@@ -2320,7 +2351,9 @@ public final class RecordingController: ObservableObject {
     /// a demo launch), on the meeting for this launch, or in the popover's
     /// status line, which every one but `.nothing` also gets. `dir` nil: the
     /// status line only. The log never gets the message.
-    private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) {
+    /// Returns the message that only the status line says.
+    @discardableResult
+    private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) -> String? {
         switch problem.outcome(busy: busy) {
         case .keep(let step, let message, let engine):
             log.error("\(dir?.lastPathComponent ?? "an import", privacy: .public): \(step.rawValue, privacy: .public) failed")
@@ -2337,9 +2370,11 @@ public final class RecordingController: ObservableObject {
             if let dir { meetingErrors[dir.standardizedFileURL.path] = message }
         case .statusLine(let message):
             statusMessage = message
+            return message
         case .nothing:
             break
         }
+        return nil
     }
 
     /// `line` in the popover, and on the meeting through `write`; in memory

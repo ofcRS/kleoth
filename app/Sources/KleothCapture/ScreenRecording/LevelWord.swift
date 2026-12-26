@@ -56,6 +56,22 @@ final class LevelWord: @unchecked Sendable {
         pointer.pointee = meanSquare > 0 ? sqrt(meanSquare) : 0
     }
 
+    /// The loudest channel's RMS: a microphone of several channels can have
+    /// the voice on any of them, and the file mixes them all. Real-time safe:
+    /// one pass a channel, no allocation. `stride` 1: `channels[c]` is
+    /// channel c; else (interleaved) all of them are in `channels[0]`.
+    func storeLoudestRMS(of channels: UnsafePointer<UnsafeMutablePointer<Float>>, channelCount: Int, stride: Int, frames: Int) {
+        guard frames > 0, channelCount > 0 else { return }
+        var loudest: Float = 0
+        for channel in 0..<channelCount {
+            let samples = stride == 1 ? channels[channel] : channels[0] + channel
+            var meanSquare: Float = 0
+            vDSP_measqv(samples, vDSP_Stride(stride), &meanSquare, vDSP_Length(frames))
+            if meanSquare > loudest { loudest = meanSquare }
+        }
+        pointer.pointee = sqrt(loudest)
+    }
+
     /// The most recently stored RMS.
     var value: Float {
         pointer.pointee

@@ -7,14 +7,19 @@
 #     → <dir>/frame-000N-….png: the cover's place on the meeting page, light and dark (verification, no
 #       GIF; nothing under docs/); data-dir from make-pages-data.ts, as for the scripts below
 #       KLEOTH_DEMO_SCRIPT=rating: the cover's rating row and Settings' Covers section instead, no window on screen
-#       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the popover, Settings and the welcome steps, light
+#       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the menu, Settings and the welcome steps, light
 #       and dark, no window on screen; data-dir from make-pages-data.ts. ~6 min; the screen has to be on
 #       KLEOTH_DEMO_SCRIPT=page: checks of the meeting page with mouse and keys (ticks, playing and following, titles,
 #       reloading, quick switching) in a window below the desktop picture, over a copy of the data; data-dir from
 #       make-pages-data.ts. ~4 min; the screen has to be on
+#       and unlocked: without a glass that changed in both directions it ends as incomplete (exit 3)
 #       KLEOTH_DEMO_SCRIPT=window: checks of the window (widths, sidebar, links, selection, filter, dictations, several at
 #       once), then its pictures, light and dark, over a copy of the data; data-dir from make-pages-data.ts <dir> --window.
 #       ~6 min; the screen has to be on
+#       KLEOTH_DEMO_SCRIPT=menu: the menu bar window in a real menu bar item (one step per change, what each state says, the clock while
+#       it is closed, Dictate after it is gone) and its icon; data-dir as for window. ~3 min
+#       KLEOTH_DEMO_SCRIPT=call: the page of a running call with a made-up recorder: levels, what is closed, after Stop, then the
+#       pictures; data-dir as for window. ~3 min
 #       KLEOTH_DEMO_SCRIPT=settings: every Settings page off, on, lacking what it needs, with a local server here and
 #       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~5 min
 #
@@ -102,7 +107,7 @@ film() { # <script> <out dir>
   sandbox-exec -D HOME="$HOME" -f app/branding-src/demo/demo.sb \
     "$APP/Contents/MacOS/Kleoth" -KleothDemo "$DATA" -KleothDemoFilm "$2" -KleothDemoScript "$1" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-630}"); do   # the director gives up by itself after 150 s (page, cover, pages, settings, window and find: 600 s)
+  for _ in $(seq 1 "${KLEOTH_DEMO_LIMIT:-930}"); do   # the director gives up by itself after 150 s (page: 900 s; cover, pages, settings, window, find, menu and call: 600 s)
     kill -0 "$PID" 2>/dev/null || break
     sleep 1
   done
@@ -113,6 +118,10 @@ film() { # <script> <out dir>
   wait "$PID" 2>/dev/null || status=$?
   PID=""
   cat "$log"
+  if [ "$status" -eq 3 ]; then
+    echo "$1: INCOMPLETE, not passed" >&2
+    exit 3
+  fi
   if [ "$status" -ne 0 ] || grep -q '^demo: .* failed: ' "$log" || ! grep -q '^demo: wrote ' "$log"; then
     echo "$1: FAILED (exit status $status$([ "$status" -gt 128 ] && echo ", killed by signal $((status - 128)); 9 without a hang is demo.sb"))" >&2
     exit 1
@@ -138,7 +147,7 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   FRAMES="$(cd "$KLEOTH_DEMO_FRAMES" && pwd)"
   # Only the director's own files from an earlier run: a stale frames.txt would hide a failed film.
   rm -f "$FRAMES"/frame-*.png "$FRAMES/frames.txt" "$FRAMES/director.log"
-  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window|find)$ ]]; then    # they tick, rename and change files
+  if [[ "${KLEOTH_DEMO_SCRIPT:-}" =~ ^(page|window|find|menu|call)$ ]]; then    # they tick, rename and change files
     cp -Rp "$DATA" "$WORK/page-data"
     DATA="$WORK/page-data"
   fi

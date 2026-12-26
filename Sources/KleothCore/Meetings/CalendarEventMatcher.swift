@@ -63,20 +63,20 @@ public struct CalendarEventKey: Sendable, Equatable, Hashable {
     }
 }
 
-/// "Up next" in the popover (personal-context design §1): the user's own
+/// Next in the menu bar window (personal-context design §1): the user's own
 /// events still to come today — running now or starting before `until` —
 /// with all-day, cancelled, declined and overlong ones out, and one row per
 /// occurrence (the same invite on two accounts: one key, review round item 13).
 /// Those with other people or a call link come first, then the rest; each
-/// group by start. At most `limit`.
+/// group by start. All of them: the window counts what it doesn't list (`MenuNext`).
 public enum UpcomingEvents {
-    public static func pick(_ candidates: [CalendarCandidate], now: Date, until: Date, limit: Int = 3) -> [CalendarCandidate] {
+    public static func pick(_ candidates: [CalendarCandidate], now: Date, until: Date) -> [CalendarCandidate] {
         var seen = Set<CalendarEventKey>()
         let open = candidates.filter { !$0.isOutright && $0.belongsToUser && $0.end > now && $0.start < until }
             .filter { candidate in candidate.key.map { seen.insert($0).inserted } ?? true }
         let meetings = open.filter(\.looksLikeAMeeting).sorted(by: earlier)
         let rest = open.filter { !$0.looksLikeAMeeting }.sorted(by: earlier)
-        return Array((meetings + rest).prefix(max(0, limit)))
+        return meetings + rest
     }
 
     private static func earlier(_ a: CalendarCandidate, _ b: CalendarCandidate) -> Bool {
