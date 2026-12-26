@@ -246,7 +246,11 @@ extension DemoDirector {
         show(.both, recording, screen, provider)
         await hold(0.3)
         let stops = MenuModel.shared.demoStops
-        check(await page.click(on: "Stop", all: true), "both: Stop is there")
+        // Two Stops: the meeting's is the one beside its time.
+        let lines = page.lines(all: true), time = lines.first { $0.text.contains("18:") }
+        let stop = time.flatMap { time in lines.filter { $0.text.contains("Stop") }.min { abs($0.frame.midY - time.frame.midY) < abs($1.frame.midY - time.frame.midY) } }
+        check(stop != nil, "both: the meeting's Stop is there")
+        if let stop { await page.click(CGPoint(x: stop.frame.midX, y: stop.frame.midY)) }
         show(.screen, recording, screen, provider)
         await hold(0.2)
         check(await page.click(on: "Stop", all: true), "both: the other Stop is there")
