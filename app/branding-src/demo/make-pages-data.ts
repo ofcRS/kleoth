@@ -265,7 +265,8 @@ function long(count: number, seconds: number) {
   return {
     seconds, names: { speaker_0: "Wren", speaker_1: "Ines", speaker_2: "Tomas" }, tier: "sota-scribe" as const,
     turns: Array.from({ length: count }, (_, i): Turn => [i % 3, `Point ${i + 1}: ${said[i % 4]}, and ${said[(i * 7 + 1) % 4]}.`]),
-    summary: relaunchSummary("Planning"),
+    // With a Show All.
+    summary: { ...relaunchSummary("Planning"), overview: harbourSummary.overview },
   };
 }
 
