@@ -102,6 +102,8 @@ import SwiftUI
         guard let view, let turn = heldText, let document = view.documentView, turn.isDescendant(of: document) else { return nil }
         return turn.convert(turn.bounds, to: document).minY - view.contentView.bounds.minY
     }
+    /// It glides somewhere now. For a demo's checks.
+    var isOnItsWay: Bool { destination != nil }
     /// Nil before the page is in its window.
     var offset: CGFloat? { view?.contentView.bounds.minY }
     var end: CGFloat { view.map { max(0, shape($0).page - shape($0).visible) } ?? 0 }
@@ -369,7 +371,7 @@ import SwiftUI
         startedByHand()
     }
 
-    private func stop() {
+    fileprivate func stop() {
         if destination != nil, let clip = view?.contentView { scroll(to: clip.bounds.minY, isAnimated: false) }
     }
 
@@ -486,7 +488,13 @@ struct MeetingPageScroller: View {
             .onChange(of: scroll.target) { _, target in
                 guard let target else { return }
                 let jump = { proxy.scrollTo(target.id, anchor: target.anchor) }
-                if target.isAnimated && !reduceMotion { scroll.glide(jump) } else { jump() }
+                if target.isAnimated && !reduceMotion {
+                    scroll.glide(jump)
+                } else {
+                    // One that still runs would bring the page back to its turn with the next change of height above.
+                    scroll.stop()
+                    jump()
+                }
             }
     }
 }

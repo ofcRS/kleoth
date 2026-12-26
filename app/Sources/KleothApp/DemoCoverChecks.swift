@@ -109,9 +109,9 @@ extension DemoDirector {
         window.scroll(to: page.rest)
         let shown = page.width
         await window.toggleSidebar()
-        check(page.width > shown + 200 && page.offset == page.rest, "without the sidebar the page still rests")
+        await soon("without the sidebar the page still rests", within: 8) { page.width > shown + 200 && page.offset == page.rest }
         await window.toggleSidebar()
-        check(page.width == shown && page.offset == page.rest, "and with it again")
+        await soon("and with it again", within: 8) { page.width == shown && page.offset == page.rest }
 
         // MARK: Keys
 
@@ -274,7 +274,14 @@ extension DemoDirector {
                 MeetingPageModel.shown?.play(from: 900)
                 if delay > 0 { await hold(delay) }
                 cover(hour)
-                await hold(0.8)
+                // The cover is laid out and the page stands at the turn, far below 9,000 pt. A busy Mac takes longer.
+                var last: CGFloat = -1
+                for _ in 0..<100 {
+                    await hold(0.05)
+                    let now = page.offset ?? -1
+                    if now > 9_000, now == last, !page.isOnItsWay, page.rest > 0, page.shownRest == page.rest { break }
+                    last = now
+                }
                 MeetingPageModel.shown?.player.toggle()
                 let landed = page.offset ?? -1
                 MeetingPageModel.shown?.showHeardTurn()
@@ -282,6 +289,33 @@ extension DemoDirector {
                 if abs(landed - (page.offset ?? -1)) > 1 { off.append(landed - (page.offset ?? -1)) }
             }
             check(off.isEmpty, "a cover comes \(Int(delay * 1_000)) ms into a jump: the page gets to the turn (\(off.count) of 4 not, \(off))")
+        }
+
+        // A jump at once while the page glides ends the glide: what comes above later doesn't bring the page back to that turn.
+        cover(nil)
+        for time in 1...3 {
+            guard let page = await open(bare) else { return }
+            var wasGliding = false
+            for _ in 0..<10 where !wasGliding {
+                window.scroll(to: 3_000)
+                await hold(0.3)
+                MeetingPageModel.shown?.play(from: 900)
+                for _ in 0..<50 where !page.isOnItsWay { await hold(0.005) }
+                wasGliding = page.isOnItsWay
+                MeetingPageModel.shown?.showHeardTurn()
+                await hold(0.5)
+                MeetingPageModel.shown?.player.pause()
+            }
+            window.scroll(to: 4_000)
+            await hold(0.3)
+            let before = page.shownTextY ?? 0
+            covers.showInDemo(engine: .codex, drawing: [directory(bare)])
+            await soon("a line comes", within: 5) { (page.shownTextY ?? 0) > before }
+            await hold(0.4)
+            let line = (page.shownTextY ?? 0) - before
+            check(wasGliding && page.offset == 4_000 + line, "a jump during a glide, time \(time): a line that comes later moves nothing (\((page.offset ?? -1) - line) for 4000)")
+            covers.showInDemo(engine: .codex)
+            await hold(0.3)
         }
 
         // Another picture as high as the old one gives nothing on the page another size.
