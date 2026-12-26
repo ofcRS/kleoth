@@ -396,7 +396,7 @@ import SwiftUI
         }
         watching = []
         on(NSScrollView.willStartLiveScrollNotification, of: view) { $0.startedByHand() }
-        // An ordinary wheel starts once and never ends: each further notch only tells this.
+        // Quick notches of an ordinary wheel are one start: the further ones only tell this.
         on(NSScrollView.didLiveScrollNotification, of: view) { $0.goesOnByHand() }
         on(NSView.boundsDidChangeNotification, of: view.contentView) { $0.moved() }
         // A lower window changes no marker.

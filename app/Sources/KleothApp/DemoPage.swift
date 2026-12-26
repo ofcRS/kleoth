@@ -208,9 +208,9 @@ import SwiftUI
     }
 
     /// Three lines of the wheel over the page.
-    func turnWheel() async {
+    func turnWheel(wait: Double = 0.4) async {
         send(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0)!)
-        try? await Task.sleep(for: .seconds(0.4))
+        try? await Task.sleep(for: .seconds(wait))
     }
 
     /// Two fingers on the trackpad, 12 pt a step, without a throw. Down the page when `distance` is more than 0.
