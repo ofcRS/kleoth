@@ -326,6 +326,19 @@ extension DemoDirector {
         }
         await hold(0.2)
         check(recording.windowMessage == nil, "✕ takes it away")
+        // A link has no page and no dialog: the window comes and says it.
+        for (name, work, since, says) in [("while it is processed", [LiveCall.id(recording.recentMeetings[0].directory): MeetingWork.transcribing], nil, "being"),
+                                          ("during a call", [:], Date(), "transcribed yet")] as [(String, [String: MeetingWork], Date?, String)] {
+            recording.showInDemo(work: work, recordingSince: since, providerStatus: provider)
+            recording.windowMessage = nil
+            let requests = main.requests
+            recording.handle(.summarizeLatest)
+            await soon("summarize-latest \(name): the window says it") { words().contains(says) }
+            check(main.requests == requests + 1, "summarize-latest \(name): and comes")
+            add(window, "light · over the list, a link \(name)")
+        }
+        recording.windowMessage = nil
+        recording.showInDemo(providerStatus: provider)
         window.close()
         await callPictures(recording, dictation, screen, provider, call.folder)
     }

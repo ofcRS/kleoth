@@ -205,7 +205,7 @@ public final class RecordingController: ObservableObject {
     /// downloading at launch; `nil` when idle or already available.
     @Published public var modelDownloadProgress: Double?
 
-    /// What a click in the window could not do: the window says it, over its list, until ✕ or a click that works.
+    /// What a click in the window, or a link, could not do: the window says it, over its list, until ✕ or a click that works.
     @Published var windowMessage: String?
 
     /// Fractional upload progress (0…1) while a SOTA (ElevenLabs Scribe)
@@ -883,7 +883,13 @@ public final class RecordingController: ObservableObject {
         case .toggle:
             Task { if isRecording { await stop() } else { await start(origin: .shortcut) } }
         case .summarizeLatest:
-            Task { await summarizeLatestMeeting() }
+            Task {
+                windowMessage = nil
+                // A link has no dialog to answer in, as the intent does.
+                guard let refusal = await summarizeLatest().refusal else { return }
+                windowMessage = refusal
+                MainWindow.shared.bringForward()
+            }
         }
     }
 
@@ -900,9 +906,9 @@ public final class RecordingController: ObservableObject {
     /// on a stale scan. No meeting at all: "No meeting to summarize yet." A
     /// newest meeting that is queued or running is left alone — `summarize(_:)`
     /// would refuse it anyway. One without a transcript (not `isProcessed`)
-    /// gets "The newest meeting isn't transcribed yet." in the status line
-    /// only: nothing failed, so nothing is pinned on the meeting. Anything else
-    /// is summarized.
+    /// gets "The newest meeting isn't transcribed yet.": nothing failed, so
+    /// nothing is pinned on the meeting. Anything else is summarized. What the
+    /// link couldn't do is said over the window's list (`handle(_:)`).
     ///
     /// Returns the outcome for the intent's dialog, as `stop()` does: the
     /// message set above, or `summarize(_:)`'s own status. A meeting still
@@ -911,25 +917,24 @@ public final class RecordingController: ObservableObject {
     /// run's progress, which the detail pane's banner echoes. The dialog can't
     /// just read the line — after a Stop it would often answer "Idle".
     @discardableResult
-    public func summarizeLatestMeeting() async -> String {
-        guard !isRecording else {
-            statusMessage = "The newest meeting isn't transcribed yet."
-            return statusMessage
+    public func summarizeLatestMeeting() async -> String { await summarizeLatest().outcome }
+
+    /// `refusal`: the outcome too, when nothing was started and no meeting says so.
+    private func summarizeLatest() async -> (outcome: String, refusal: String?) {
+        func refused(_ message: String) -> (String, String?) {
+            statusMessage = message
+            return (message, message)
         }
+        guard !isRecording else { return refused("The newest meeting isn't transcribed yet.") }
         loadRecentMeetings()
-        guard let newest = recentMeetings.first else {
-            statusMessage = "No meeting to summarize yet."
-            return statusMessage
-        }
+        guard let newest = recentMeetings.first else { return refused("No meeting to summarize yet.") }
         guard !isProcessingMeeting(newest.directory) else {
-            return "The newest meeting is still being processed."
+            let message = "The newest meeting is still being processed."
+            return (message, message)
         }
-        guard newest.isProcessed else {
-            statusMessage = "The newest meeting isn't transcribed yet."
-            return statusMessage
-        }
-        await summarize(newest)
-        return statusMessage
+        guard newest.isProcessed else { return refused("The newest meeting isn't transcribed yet.") }
+        let refusal = await summarize(newest)
+        return (statusMessage, refusal)
     }
 
     /// Summarizes one transcribed meeting in place with the current summary
@@ -947,10 +952,13 @@ public final class RecordingController: ObservableObject {
     ///
     /// `receiver`: who the page named beside the button; another AI by now
     /// gets nothing.
-    public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async {
+    ///
+    /// Returns what kept it from starting when only the status line says it.
+    @discardableResult
+    public func summarize(_ meeting: RecentMeeting, receiver: SummaryReceiver? = nil) async -> String? {
         let dir = meeting.directory
-        guard !isProcessingMeeting(dir) else { return }  // already queued or running
-        guard !refusedUntilSettingsReadable(dir) else { return }
+        guard !isProcessingMeeting(dir) else { return nil }  // already queued or running
+        guard !refusedUntilSettingsReadable(dir) else { return nil }
 
         let summarizer: Summarizer
         let selection: ProviderFactory.Selection
@@ -960,19 +968,17 @@ public final class RecordingController: ObservableObject {
             // The user asked for THIS meeting's summary, so the refusal shows
             // on it — unless another run claimed the folder while the provider
             // resolved (the re-check below drops this attempt the same way).
-            report(noSummaryAI(error, asked: true), in: dir, busy: isProcessingMeeting(dir))
-            return
+            return report(noSummaryAI(error, asked: true), in: dir, busy: isProcessingMeeting(dir))
         }
         // Resolving the provider suspended, so the guard above is stale: re-check
         // before claiming the folder or two rapid triggers (`kleoth://summarize-latest`
         // twice, a Shortcut fired twice, a double-clicked Summarize) would both
         // summarize and both rewrite it. This guard and `markProcessing` run in
         // one main-actor turn, so nothing can slip between them.
-        guard !isProcessingMeeting(dir) else { return }
+        guard !isProcessingMeeting(dir) else { return nil }
         guard isStill(receiver, selection) else {
             await refreshProviderStatus()
-            report(.receiverChanged(selection.provider), in: dir, busy: isProcessingMeeting(dir))
-            return
+            return report(.receiverChanged(selection.provider), in: dir, busy: isProcessingMeeting(dir))
         }
         markProcessing(dir, as: .summarizing)
         statusMessage = "Summarizing…"
@@ -1008,6 +1014,7 @@ public final class RecordingController: ObservableObject {
             report(.summaryFailed(MeetingProblem.reason(for: error)), in: dir)
         }
         unmarkProcessing(dir)
+        return nil
     }
 
     /// The most recent meeting's rendered transcript text, for `GetLatestTranscript`.
@@ -2344,7 +2351,9 @@ public final class RecordingController: ObservableObject {
     /// a demo launch), on the meeting for this launch, or in the popover's
     /// status line, which every one but `.nothing` also gets. `dir` nil: the
     /// status line only. The log never gets the message.
-    private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) {
+    /// Returns the message that only the status line says.
+    @discardableResult
+    private func report(_ problem: MeetingProblem, in dir: URL?, busy: Bool = false) -> String? {
         switch problem.outcome(busy: busy) {
         case .keep(let step, let message, let engine):
             log.error("\(dir?.lastPathComponent ?? "an import", privacy: .public): \(step.rawValue, privacy: .public) failed")
@@ -2361,9 +2370,11 @@ public final class RecordingController: ObservableObject {
             if let dir { meetingErrors[dir.standardizedFileURL.path] = message }
         case .statusLine(let message):
             statusMessage = message
+            return message
         case .nothing:
             break
         }
+        return nil
     }
 
     /// `line` in the popover, and on the meeting through `write`; in memory
