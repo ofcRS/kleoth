@@ -321,8 +321,6 @@ extension DemoDirector {
         }
         let turns = HeldTurnWatch()
 
-        // 2 s, or longer on a Mac that is busy: then an hour takes more than its usual 3.5 s too.
-        var limit = 2.0
         for meeting in [hour, three] {
             await open(harbour)
             turns.start()
@@ -330,7 +328,6 @@ extension DemoDirector {
             main.show(.meeting(meeting.id))
             for _ in 0..<800 where page().content.metadata?.title != meeting.title || !page().isWhole { await hold(0.05) }
             let took = CACurrentMediaTime() - began
-            if meeting.id == hour.id { limit = max(2, took * 0.6) }
             Self.report("\(meeting.title), opened from the list: \(String(format: "%.1f", took)) s, longest turn of the main loop \(Int(turns.longest * 1_000)) ms")
         }
         for (name, meeting, transcript, point, error) in [
@@ -345,7 +342,8 @@ extension DemoDirector {
             for _ in 0..<800 where (page().scroll.heldAt ?? -1) < 0 || page().content.metadata?.title != meeting.title || (page().scroll.heldAt ?? 9_999) > 760 { await hold(0.01) }
             let took = CACurrentMediaTime() - began, drawn = page().drawing.blocks, longest = turns.longest
             turns.forgetLongest()
-            check(took < limit, "\(name): there after \(String(format: "%.2f", took)) s, \(drawn) blocks drawn")
+            let there = "\(name): there after \(String(format: "%.2f", took)) s, \(drawn) blocks drawn"
+            if took >= 2, let load = Self.tooMuchLoad { skip(there, because: "the load is \(Int(load))") } else { check(took < 2, there) }
             check(page().find.count == "1 of 1", "\(name): marked (\(page().find.count ?? "none"))")
             let start = transcript.utterances[point - 1].start ?? 0
             check(!page().player.isPlaying && abs(page().player.clock.seconds - start) < 0.1, "\(name): the player is there and silent (\(page().player.clock.seconds), \(start))")

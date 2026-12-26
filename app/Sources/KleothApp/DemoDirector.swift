@@ -178,12 +178,18 @@ final class DemoDirector {
     private var caption = ""
     /// What went wrong: any entry makes the run exit 1.
     var failures: [String] = []
-    /// What a locked screen doesn't let us see. Before a release one run without any.
+    /// What a locked screen doesn't let us see, or a busy Mac measure. Before a release one run without any.
     private var notChecked = 0
+    /// Of the last minute, if more wanted to run than the Mac has cores.
+    static var tooMuchLoad: Double? {
+        var load = [0.0]
+        guard getloadavg(&load, 1) == 1, load[0] > Double(ProcessInfo.processInfo.activeProcessorCount) else { return nil }
+        return load[0]
+    }
     static var isScreenLocked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
-    func skip(_ what: String) {
+    func skip(_ what: String, because reason: String = "the screen is locked") {
         notChecked += 1
-        Self.report("not checked, the screen is locked: \(what)")
+        Self.report("not checked, \(reason): \(what)")
     }
     /// Pictures handed to the writer by `still`.
     private(set) var pictures = 0
