@@ -302,6 +302,7 @@ final class InputRelay: @unchecked Sendable {
     private var lost = 0
     private var finished = false
     private var held: Bool
+    private var releasedFrom: Double?
     private var announced = false
     private var fedSince: Double?
     /// The one being read first; more than one only while a hole waits in the ring.
@@ -363,6 +364,8 @@ final class InputRelay: @unchecked Sendable {
         if count > 0 {
             if stretches.isEmpty || (abs(time - expected) > Self.hole && stretches.count < Self.mostStretches) {
                 stretches.append(Stretch(first: written, reference: written, time: time))
+                // Frames still to be skipped: a hole is some of them.
+                if read > written, let releasedFrom { read = written + max(0, Int(((releasedFrom - time) * sampleRate).rounded())) }
             } else {
                 stretches[stretches.count - 1].reference = written
                 stretches[stretches.count - 1].time = time
@@ -399,10 +402,24 @@ final class InputRelay: @unchecked Sendable {
         lock.lock()
         if held {
             held = false
-            if let time, let start, time > start { read += Int(((time - start) * sampleRate).rounded()) }
+            if let time, let start, time > start {
+                releasedFrom = time
+                read = max(read, frame(at: time))
+            }
         }
         lock.unlock()
         source.add(data: 1)
+    }
+
+    /// The frame heard at host second `time`, or the first one after it when
+    /// that falls into a hole. Under the lock.
+    private func frame(at time: Double) -> Int {
+        var frame = read
+        for (index, stretch) in stretches.enumerated() {
+            frame = max(stretch.first, stretch.reference + Int(((time - stretch.time) * sampleRate).rounded()))
+            if index + 1 < stretches.count, frame < stretches[index + 1].first { break }
+        }
+        return frame
     }
 
     /// Host times of the first frame taken and of the end of the last one.

@@ -56,6 +56,10 @@ final class MicrophoneFeed: @unchecked Sendable {
     /// Core Audio restarted and `current` has a device id from before.
     private var isIdStale = false
     private var tries = 0
+    /// Microphones opened beside a working one, for nothing, since the last
+    /// device event. Each may put a headset into call mode and out again.
+    private var futileOpens = 0
+    private static let mostFutileOpens = 4
     /// Counts the timers: only the latest one acts.
     private var turn = 0
 
@@ -124,12 +128,17 @@ final class MicrophoneFeed: @unchecked Sendable {
             throw error
         }
         let milliseconds = Int((microphones.now() - since) * 1000)
-        Self.log.info("microphone started in \(milliseconds, privacy: .public) ms, \(unit.format.sampleRate, privacy: .public) Hz, \(unit.format.channelCount, privacy: .public) ch, latency \(latency, format: .fixed(precision: 3), privacy: .public) s")
+        Self.log.notice("microphone started in \(milliseconds, privacy: .public) ms, \(unit.format.sampleRate, privacy: .public) Hz, \(unit.format.channelCount, privacy: .public) ch, latency \(latency, format: .fixed(precision: 3), privacy: .public) s")
         return unit
     }
 
     private func handle(_ event: MicrophoneEvent, from id: ObjectIdentifier) {
-        guard current != nil else { return }
+        guard let current else { return }
+        // Only these two: one that was dropped can still have an event queued.
+        let isCurrent = ObjectIdentifier(current.unit) == id
+        guard isCurrent || next.map({ ObjectIdentifier($0.unit) == id }) ?? false else { return }
+        // What the new one says may come from its being opened.
+        if isCurrent { futileOpens = 0 }
         switch event {
         case .firstAudio:
             guard let next, ObjectIdentifier(next.unit) == id, next.unit.audioStart != nil else { return }
@@ -151,6 +160,7 @@ final class MicrophoneFeed: @unchecked Sendable {
             dropNext()   // what changed was taken back
             turn += 1
             tries = 0
+            futileOpens = 0
             return
         }
         if !current.unit.stillCaptures { spend() }
@@ -181,7 +191,7 @@ final class MicrophoneFeed: @unchecked Sendable {
             after(microphones.patience) { $0.judgeNext() }
         } catch {
             Self.log.error("the microphone changed and did not open: \(error.localizedDescription, privacy: .public)")
-            lookAgain()
+            tryAgain()
         }
     }
 
@@ -191,6 +201,17 @@ final class MicrophoneFeed: @unchecked Sendable {
         guard let next else { return look() }
         if next.unit.isDelivering { return takeOver(next) }
         dropNext()
+        tryAgain()
+    }
+
+    /// After a new one that was no use. While the old one works, a few tries
+    /// are enough until a device changes again.
+    private func tryAgain() {
+        futileOpens += 1
+        guard spentSince != nil || futileOpens < Self.mostFutileOpens else {
+            Self.log.notice("the new microphone brings nothing: staying with the old one")
+            return
+        }
         lookAgain()
     }
 
@@ -232,10 +253,11 @@ final class MicrophoneFeed: @unchecked Sendable {
         spentSince = nil
         isIdStale = false
         tries = 0
+        futileOpens = 0
         turn += 1
         Self.note(old)
         old.stop()
-        Self.log.info("the microphone changed: \(new.unit.format.sampleRate, privacy: .public) Hz, \(new.unit.format.channelCount, privacy: .public) ch")
+        Self.log.notice("the microphone changed: \(new.unit.format.sampleRate, privacy: .public) Hz, \(new.unit.format.channelCount, privacy: .public) ch")
         if wasLost {
             wasLost = false
             report(.back)

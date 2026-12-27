@@ -73,7 +73,7 @@ import Testing
         }
         func stopMic() { mic.stop() }
         func stopSystem() {
-            system?.lane.close()
+            system?.lane.close(as: "system")
             systemFramesWritten = system?.lane.framesWritten ?? 0
             system = nil
         }
@@ -321,6 +321,87 @@ import Testing
         #expect(lane.framesWritten == 5 * 16_000)
     }
 
+    /// The silence can't be written, the audio after it can (a full disk that
+    /// frees up): the lane finds its place again as soon as silence works.
+    @Test(arguments: [false, true])
+    func silenceThatFailsIsWrittenLater(padded: Bool) throws {
+        let (lane, dir, write) = try lane()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        write(100, 1)
+        let works = lane.writeSilence
+        var isFull = true
+        lane.writeSilence = { if isFull { throw Refused() }; try works($0) }
+        if padded { lane.pad(through: 104) } else { write(104, 1) }
+        isFull = false
+        write(padded ? 104 : 105, 1)
+        #expect(lane.framesWritten == (padded ? 5 : 6) * 16_000 && lane.didFail)
+        #expect(lane.summary.contains(", 1 hole, ") && lane.summary.contains("behind 0.000 s"))
+    }
+
+    /// The line a real meeting is judged by.
+    @Test func theLogLineSaysHowTheLaneWent() throws {
+        let (lane, dir, write) = try lane({ 110 })
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        #expect(lane.summary == "no audio, 0 bad stamps, failed false")
+        write(100.25, 1)
+        write(101.29, 1)                       // 40 ms late: no hole, behind
+        #expect(lane.summary == "first audio +0.250 s, 0 holes, 0.250 s silence, behind 0.040 s, 0 bad stamps, failed false")
+        lane.pad(through: 103)
+        lane.pad(through: 104)
+        write(104.5, 1)                        // one hole, however it was filled
+        write(106.5, 1)
+        write(0, 1)                            // no time at all: just arrived, at 109
+        #expect(lane.summary == "first audio +0.250 s, 3 holes, 5.000 s silence, behind 0.000 s, 1 bad stamps, failed false")
+        lane.close(as: "mic")
+    }
+
+    /// The other side after a long hole: its thread never waits for the
+    /// silence, its buffer is its own again at once, and the order stays.
+    @Test func theOtherSideIsWrittenWithoutHoldingItsThread() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let url = dir.appendingPathComponent("system.aac")
+        let base = LaneRecording.hostSeconds()
+        let tail = LiveTail(seconds: 60)
+        let system = try SystemLane(url, anchor: base, tail: tail.system, now: { base + 200 })
+        let queue = DispatchQueue(label: "test.lane")
+        let format = system.lane.file.processingFormat
+        let writer = LaneWriter(lane: system.lane, feeder: tail.system.makeFeeder(for: format, bufferSize: 4096, catchUp: false), queue: queue)
+        queue.suspend()   // the silence takes as long as it wants
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+        buffer.frameLength = 480
+        // A block at 0 s; after a hole a second of tone, a second of nothing, half a second of tone.
+        for index in [0] + Array(12_000..<12_250) {
+            let sounds = (12_000..<12_100).contains(index) || index >= 12_200
+            for frame in 0..<960 { buffer.floatChannelData![0][frame] = sounds ? 0.5 * sinf(Float(frame / 2) * 0.13 + 0.1) : 0 }
+            writer.take(buffer, at: base + Double(index) / 100)
+        }
+        #expect(system.lane.framesWritten == 0)
+        queue.resume()
+        writer.close(as: "system")
+        #expect(system.lane.framesWritten == Int64(122.5 * 48_000))
+        expect(try onsets(url), [120.044, 122.044], "system.aac")   // the encoder's lead-in; the finish cuts it
+        // The blocks came to the tail long after the clock had moved on.
+        #expect(abs(tail.system.cursorSeconds - 122.5) < 0.05)
+    }
+
+    /// Blocks that wait behind a long fill still belong where they were heard.
+    @Test func theTailFollowsTheMomentsNotTheClock() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let tail = LiveTail(seconds: 60)
+        let base = LaneRecording.hostSeconds()
+        let system = try SystemLane(dir.appendingPathComponent("system.aac"), anchor: base, tail: tail.system, now: { base + 30 })
+        let writer = LaneWriter(lane: system.lane, feeder: tail.system.makeFeeder(for: system.lane.file.processingFormat, bufferSize: 4096, catchUp: false))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: system.lane.file.processingFormat, frameCapacity: 480))
+        buffer.frameLength = 480
+        for frame in 0..<960 { buffer.floatChannelData![0][frame] = 0.5 }
+        Thread.sleep(forTimeInterval: 1.6)
+        for index in 0..<20 { writer.take(buffer, at: base + Double(index) / 100) }   // heard 1.6 s ago
+        writer.close(as: "system")
+        #expect(abs(tail.system.cursorSeconds - 0.2) < 0.05)
+    }
+
     // MARK: - Check that
 
     /// The tail in memory is on the same time line as the files.
@@ -375,18 +456,16 @@ import Testing
     /// Muted on its own switch: it is the one the user picked, so it is taken in the end.
     @Test func aMicrophoneThatStaysSilentIsTakenAfterAWhile() async throws {
         let mac = FakeMac()
-        mac.patience = 0.1
+        mac.patience = 0.05
+        // As it starts, so a busy machine can't be late with it.
+        mac.prepare = { if $0.device == 2 { $0.zerosAtStart = 101 } }
         let feed = feed(mac)
         try feed.start(nil)
         let old = mac.opened[0]
         old.nextChange = .reopen(2)
         old.says(.changed)
-        // On a busy machine one can be given up before it is fed: feed them all.
-        await until("one takes over") {
-            for unit in mac.opened.dropFirst() { unit.hears(from: 101, to: 101.01, zeros: true) }
-            return old.isStopped
-        }
-        #expect(mac.opened.last?.isStopped == false)
+        await until("it takes over") { old.isStopped }
+        #expect(mac.opened.count == 2 && !mac.opened[1].isStopped)
         feed.stop()
         #expect(mac.allStopped)
     }
@@ -400,8 +479,13 @@ import Testing
         let old = mac.opened[0]
         old.nextChange = .reopen(2)
         old.says(.changed)
-        await until("it is tried again") { mac.opened.count >= 4 }
-        #expect(!old.isStopped && reports.all.isEmpty)
+        await until("it is tried again") { mac.opened.count == 5 && mac.opened[4].isStopped }
+        // Four tries, each a headset going into call mode; then only after a device event.
+        mac.opened[4].says(.changed)   // still queued when it was dropped
+        try? await Task.sleep(for: .milliseconds(250))
+        #expect(mac.opened.count == 5 && !old.isStopped && reports.all.isEmpty)
+        old.says(.changed)
+        await until("a device event starts it all again") { mac.opened.count == 9 && mac.opened[8].isStopped }
         old.nextChange = .keep
         old.says(.changed)
         await until("the search ends") { mac.opened.dropFirst().allSatisfy { $0.isStopped } }

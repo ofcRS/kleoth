@@ -9,6 +9,8 @@ final class FakeUnit: MicrophoneUnit {
     let format: AVAudioFormat
     var latency = 0.0
     var refusesToStart = false
+    /// Sends 10 ms of zeros as it starts, heard at this host second.
+    var zerosAtStart: Double?
     var nextChange: MicrophoneChange = .keep
     var stillCaptures = true
     private(set) var isStopped = false
@@ -30,6 +32,7 @@ final class FakeUnit: MicrophoneUnit {
         self.onEvent = onEvent
         relay = InputRelay(format: format, blockFrames: blockFrames, seconds: 30, held: held, waitsForSound: waitsForSound, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer)
         isStarted = true
+        if let zerosAtStart { hears(from: zerosAtStart, to: zerosAtStart + 0.01, zeros: true) }
     }
 
     func release(after time: Double?) { relay?.release(after: time) }

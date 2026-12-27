@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1919 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1925 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -64,7 +64,7 @@ bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/job
 bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public texts: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
 bun test ./marketing/sync.test.ts                              # release-gate command parser
 ```
-Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`,
+Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`, `MeetingLanes`, `Microphone`,
 `DictationHotkey`, `Covers`, `MeetingDetection`, `MicActivity`, `LiveCheck`, `PillTrace` — the latter needs `defaults write dev.kleoth.app KleothPillTrace -bool YES`
 and a relaunch: resizes plus every show/dismiss/backdrop/beat/hover decision, phases as kinds and ids only).
 Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccutil reset ScreenCapture|Accessibility dev.kleoth.app`.
@@ -695,7 +695,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   exact zeros until 0.7 to 1.8 s after the start, in either way of opening it: buffers are not yet sound.
 - Release the microphone's unit on every exit, or a Bluetooth headset stays stuck in HFP (16 kHz).
 - Frame 0 of both meeting lanes is one host time (`Recorder`'s anchor). `LaneRecording` writes missed time (a late start, a change of
-  device) INTO the lane as silence, so recovery, the combine and `ChannelAttribution` need no offset. Never write to a lane past it.
+  device) INTO the lane as silence, so recovery, the combine and `ChannelAttribution` need no offset; its log line (category `MeetingLanes`, kept on disk) says how that went. Never write to a lane past it.
   Meetings up to 0.16.1 have a late microphone early, and nothing on disk says by how much.
 - AAC bit rate must be clamped per sample rate/channels (`AudioFormat.aacSettings`); a 16 kHz headset
   mic rejects 64 kbps with `'!dat'`.
@@ -1041,7 +1041,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   holds no longer costs 3 s on macOS 27. Verified: core 1919 / CLI 25 / app package 158, the release smoke test. Not yet: macOS 27 with
   another app holding the headset, a real key press.
 - `fix/recording-headset-start` (2026-12-27, unreleased): meetings and screen recordings without `AVAudioEngine`, both lanes on one time line, two
-  dictation gaps. Verified: core 1919 / CLI 25 / app package 178, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
+  dictation gaps. Verified: core 1925 / CLI 25 / app package 183, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
   system tap's time stamps on a real call, a device change on real hardware, macOS 27.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

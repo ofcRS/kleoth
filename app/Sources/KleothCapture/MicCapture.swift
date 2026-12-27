@@ -97,7 +97,7 @@ public final class MicCapture {
         self.session = nil
         session.feed.stop()
         level.reset()   // after the last block, so no late store survives
-        session.lane.close()
+        session.lane.close(as: "mic")
         framesWritten = session.lane.framesWritten
         didEncounterWriteFailure = session.lane.didFail
     }

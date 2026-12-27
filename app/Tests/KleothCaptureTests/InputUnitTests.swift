@@ -142,6 +142,23 @@ import Testing
         #expect(heard.count == 600)
     }
 
+    /// Two stretches of 0.1 s with half a second of nothing between, released
+    /// inside the first, in the hole, inside the second, and after both, the
+    /// hole known at the release or not: a hole is no sound to skip.
+    @Test(arguments: [(0.05, 2400), (0.3, 4800), (0.65, 7200), (0.6, 4800)], [true, false])
+    func aHoleInTheHeldAudioIsNotSkippedAsSound(release: (after: Double, first: Int), holeIsHeld: Bool) throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let heard = Heard()
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { buffer, _ in heard.take(buffer) })
+        relay.push(try ramp(format, start: 0, frames: 4800), at: 10)
+        if holeIsHeld { relay.push(try ramp(format, start: 4800, frames: 4800), at: 10.6) }
+        relay.release(after: 10 + release.after)
+        if !holeIsHeld { relay.push(try ramp(format, start: 4800, frames: 4800), at: 10.6) }
+        relay.push(try ramp(format, start: 9600, frames: 4800), at: 10.7)
+        relay.finish()
+        #expect(heard.planes.first == (release.first..<14_400).map(Float.init))
+    }
+
     /// Zeros before the first sound: left out only by one that waits for it.
     @Test(arguments: [true, false])
     func theFirstSoundIsNotTheFirstBuffer(waits: Bool) throws {

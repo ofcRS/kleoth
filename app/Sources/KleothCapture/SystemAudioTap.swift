@@ -57,7 +57,7 @@ public final class SystemAudioTap {
 
     /// The lane's file of a file-backed session, closed by `teardown` once
     /// the IO block can no longer run (not whenever Core Audio frees it).
-    private var lane: LaneRecording?
+    private var writer: LaneWriter?
 
     /// The tap's stream format, resolved on `start`. Retained so callers (e.g.
     /// `Recorder`) can match writer formats and so the IO thread can wrap each
@@ -118,18 +118,14 @@ public final class SystemAudioTap {
                 commonFormat: format.commonFormat,
                 interleaved: format.isInterleaved
             )
-            let lane = LaneRecording(file: file, anchor: anchor, tail: tail)
-            self.lane = lane
             // The IO cycle is a few hundred frames; 4096 sizes the feeder's
             // scratch with the same headroom the mic's taps get.
-            let feeder = tail?.makeFeeder(for: format, bufferSize: 4096, catchUp: false)
-            return { @Sendable buffer, moment in
-                lane.append(at: moment, seconds: Double(buffer.frameLength) / buffer.format.sampleRate) {
-                    try lane.file.write(from: buffer)
-                    return buffer.frameLength
-                }
-                feeder?.feed(buffer)
-            }
+            let writer = LaneWriter(
+                lane: LaneRecording(file: file, anchor: anchor, tail: tail),
+                feeder: tail?.makeFeeder(for: format, bufferSize: 4096, catchUp: false)
+            )
+            self.writer = writer
+            return { @Sendable buffer, moment in writer.take(buffer, at: moment) }
         }
     }
 
@@ -343,15 +339,14 @@ public final class SystemAudioTap {
             AudioDeviceDestroyIOProcID(aggregateID, procID)
         }
         ioProcID = nil
-        if let lane {
+        if let writer {
             // A block already queued runs to its end first; then the file is
             // closed HERE, its last packets written, before the lane is finished.
             ioQueue.sync {}
-            lane.close()
-            self.lane = nil
-            framesWritten = lane.framesWritten
-            didEncounterWriteFailure = lane.didFail
-            log.info("system lane: \(lane.framesWritten, privacy: .public) frames, \(lane.framesFilled, privacy: .public) of them silence for missed time, writeFailed=\(lane.didFail, privacy: .public)")
+            writer.close(as: "system")
+            self.writer = nil
+            framesWritten = writer.lane.framesWritten
+            didEncounterWriteFailure = writer.lane.didFail
         }
 
         if aggregateID != kAudioObjectUnknown {
