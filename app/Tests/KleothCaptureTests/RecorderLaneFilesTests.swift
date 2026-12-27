@@ -33,7 +33,7 @@ import Testing
         var levels: AudioLevels { .zero }
         var micWriteFailed: Bool { false }
 
-        func startSystem(writingTo url: URL, tail: LaneTail?) throws {
+        func startSystem(writingTo url: URL, anchor: Double, tail: LaneTail?) throws {
             systemURL = url
             let file = try AVAudioFile(
                 forWriting: url, settings: AudioFormat.aacSettings(sampleRate: 48_000, channels: 2),
@@ -43,7 +43,7 @@ import Testing
             systemFile = file
         }
 
-        func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws {
+        func startMic(writingTo url: URL, anchor: Double, inputDeviceId: String?, tail: LaneTail?) throws {
             micURL = url
             if failMic { throw Refused() }
             let file = try AudioFormat.openAACFile(at: url, sampleRate: micRate, channels: 1)

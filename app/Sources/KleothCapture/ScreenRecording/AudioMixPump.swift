@@ -6,8 +6,8 @@ import KleothCore
 /// The two position-addressed rings plus the session origin they are addressed
 /// against (design §4.2).
 ///
-/// **Threading:** every method here is **audio-queue only**. The microphone tap
-/// runs on `AVAudioEngine`'s render thread and the ScreenCaptureKit `.screen`
+/// **Threading:** every method here is **audio-queue only**. The microphone's
+/// blocks come on a queue of its own and the ScreenCaptureKit `.screen`
 /// output on the video queue, so both hop onto the audio queue before they
 /// touch this. That single serial queue is the whole synchronization story —
 /// hence `@unchecked Sendable`, the `TapWriter` argument.

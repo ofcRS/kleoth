@@ -120,7 +120,7 @@ public enum AudioFormat {
     }
 
     /// A standard 32-bit float, non-interleaved PCM format for processing
-    /// (the format `AVAudioEngine` and Core Audio taps prefer to vend).
+    /// (the format `InputUnit` and Core Audio taps vend).
     ///
     /// - Parameters:
     ///   - sampleRate: Sample rate in Hz.
@@ -181,18 +181,17 @@ final class RenderFlag: @unchecked Sendable {
 /// fly when the device's stream format differs from the file's processing
 /// format (sample rate and/or channel count).
 ///
-/// Why: the file is opened once, at the format the input node reported at
-/// `start`. A Bluetooth headset switches profiles the moment its mic is opened
-/// (A2DP → HFP) and any device can be swapped mid-session; both post
-/// `AVAudioEngineConfigurationChange`, after which the tap must be reinstalled
-/// at the node's *new* format — which the file cannot accept directly. Routing
+/// Why: the file is opened once, at the first microphone's format. A
+/// Bluetooth headset switches profiles the moment its mic is opened (A2DP → HFP)
+/// and any device can be swapped mid-session; the new one's blocks come in its
+/// *own* format — which the file cannot accept directly. Routing
 /// every write through this converter keeps the file valid across the switch,
 /// so a session survives instead of being cut at the moment of the change.
 ///
 /// Real-time budget: one `AVAudioConverter.convert` (pure PCM → PCM, no
 /// encoding) into a scratch buffer allocated up front, then the file write —
 /// which already runs the AAC encoder on this thread today. No allocation, no
-/// locking. `@unchecked Sendable` for the same reason as ``SendableAudioFileBox``:
+/// locking. `@unchecked Sendable`:
 /// only the single render/IO thread touches it between start and stop.
 final class TapWriter: @unchecked Sendable {
     let file: AVAudioFile
@@ -356,20 +355,6 @@ final class MonoDownmix: @unchecked Sendable {
         vDSP_vsmul(out, 1, &scale, out, 1, count)
         buffer.frameLength = AVAudioFrameCount(frames)
         return buffer
-    }
-}
-
-/// Wraps a non-`Sendable` `AVAudioFile` so it can be captured into a `@Sendable`
-/// real-time callback.
-///
-/// `@unchecked Sendable` is sound here because the wrapped file is only ever
-/// touched by a single audio render/IO thread between `start` and `stop`, and is
-/// released only after that thread has been quiesced.
-final class SendableAudioFileBox: @unchecked Sendable {
-    let file: AVAudioFile
-
-    init(_ file: AVAudioFile) {
-        self.file = file
     }
 }
 

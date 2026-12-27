@@ -849,8 +849,10 @@ final class ScreenRecordingController: ObservableObject {
     private func handle(_ event: ScreenRecorderEvent) {
         switch event {
         // The summary has every gap (`ScreenRecordingNote`).
-        case .firstFrame, .micStarted, .micGapBegan, .micGapEnded:
+        case .firstFrame, .micGapBegan, .micGapEnded:
             break
+        case .micStarted:
+            micLostAt = nil   // at the start, or one works again after it was lost
         case .micLost(let message):
             log.error("screen recording lost the microphone: \(message, privacy: .public)")
             let at = machine.since.map { Date().timeIntervalSince($0) } ?? 0

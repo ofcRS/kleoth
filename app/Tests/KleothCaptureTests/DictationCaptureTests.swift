@@ -8,85 +8,7 @@ import Testing
 /// starts, changes its microphone and ends, and what it says about the clip.
 @MainActor @Suite struct DictationCaptureTests {
     private struct Refused: Error {}
-
-    /// A microphone fed by hand. Its relay is the real one.
-    private final class FakeUnit: MicrophoneUnit {
-        let device: AudioObjectID
-        let format: AVAudioFormat
-        var latency = 0.0
-        var refusesToStart = false
-        var nextChange: MicrophoneChange = .keep
-        var stillCaptures = true
-        private(set) var isStopped = false
-        private var relay: InputRelay?
-        private var onEvent: (@Sendable (MicrophoneEvent) -> Void)?
-
-        init(device: AudioObjectID, rate: Double = 48_000) {
-            self.device = device
-            format = InputUnit.clientFormat(sampleRate: rate, channels: 1)!
-        }
-
-        func start(
-            held: Bool, waitsForSound: Bool, blockFrames: AVAudioFrameCount,
-            onBuffer: @escaping InputRelay.Handler, onEvent: @escaping @Sendable (MicrophoneEvent) -> Void
-        ) throws {
-            if refusesToStart { isStopped = true; throw InputUnitError(step: "start", status: -50) }
-            self.onEvent = onEvent
-            relay = InputRelay(format: format, blockFrames: blockFrames, seconds: 30, held: held, waitsForSound: waitsForSound, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer)
-        }
-
-        func release(after time: Double?) { relay?.release(after: time) }
-        func mute() { relay?.finish() }
-        func stop() { isStopped = true; relay?.finish(); relay = nil }
-        var audioStart: Double? { relay?.span.start }
-        var audioEnd: Double? { relay?.span.end }
-        var firstSound: Double? { relay?.firstSound }
-        var isDelivering: Bool { relay?.isRunning ?? false }
-        var droppedFrames: Int { relay?.dropped ?? 0 }
-        var failedRenders: Int { 0 }
-        func change(followsDefault: Bool) -> MicrophoneChange { nextChange }
-
-        func says(_ event: MicrophoneEvent) { onEvent?(event) }
-
-        /// A tone, or zeros, from host second `from` to `to`, in buffers of 10 ms.
-        func hears(from: Double, to: Double, zeros: Bool = false) {
-            let frames = Int(format.sampleRate / 100)
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
-            buffer.frameLength = AVAudioFrameCount(frames)
-            for frame in 0..<frames { buffer.floatChannelData![0][frame] = zeros ? 0 : 0.3 * sinf(Float(frame) * 0.1 + 0.1) }
-            for index in 0..<Int(((to - from) * 100).rounded()) { relay?.push(buffer, at: from + Double(index) / 100) }
-        }
-    }
-
-    /// The Mac the fakes live in. Its clock moves by hand and starts at 100.
-    private final class Mac {
-        var now = 100.0
-        var picked: (id: AudioObjectID, isPick: Bool)? = (1, false)
-        var systemInput: AudioObjectID? = 1
-        var prepare: (FakeUnit) throws -> Void = { _ in }
-        /// By the clock above; also the timer on a new unit's first sound, which is
-        /// long here: on a busy machine a short one would fire while a test feeds the unit.
-        var patience = 60.0
-        var rates: [AudioObjectID: Double] = [:]
-        private(set) var opened: [FakeUnit] = []
-        var allStopped: Bool { opened.allSatisfy { $0.isStopped } }
-
-        @MainActor func capture() -> DictationCapture {
-            DictationCapture(microphones: Microphones(
-                isDenied: { false },
-                find: { _ in self.picked },
-                systemInput: { self.systemInput },
-                open: { device in
-                    let unit = FakeUnit(device: device, rate: self.rates[device] ?? 48_000)
-                    try self.prepare(unit)
-                    self.opened.append(unit)
-                    return unit
-                },
-                now: { self.now },
-                retryDelay: 0.02, patience: self.patience
-            ))
-        }
-    }
+    private typealias Mac = FakeMac
 
     /// Waits for what comes by the main queue.
     private func until(_ what: Comment, _ condition: () -> Bool) async {
@@ -220,6 +142,78 @@ import Testing
         #expect(abs(clip.durationSeconds - (firstBringsZeros ? 3.4 : 3.2)) < 0.01)
         #expect(!clip.interrupted)
         #expect(abs((capture.firstSoundSeconds ?? 0) - 2.2) < 0.001)
+    }
+
+    /// The old microphone works but nobody has spoken yet: one that filters
+    /// noise sends zeros. The new one is still waking.
+    @Test func aWorkingMicrophoneWithNoSoundYetGoesOnThroughTheNewOnesZeros() async throws {
+        let mac = Mac(), capture = mac.capture()
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 100.5, zeros: true)
+        old.nextChange = .reopen(2)
+        old.says(.changed)
+        await until("the new microphone opens") { mac.opened.count == 2 }
+        mac.opened[1].hears(from: 100.5, to: 102, zeros: true)
+        await settle()
+        #expect(!old.isStopped)
+        old.hears(from: 100.5, to: 102.1)   // speech the new one hasn't
+        mac.opened[1].hears(from: 102, to: 104)
+        await until("the old one is let go") { old.isStopped }
+        mac.now = 104
+        #expect(abs((capture.firstSoundSeconds ?? 0) - 0.5) < 0.001)
+        let clip = try #require(try capture.stop(minimumSeconds: 0.5))
+        DictationCapture.discard(clip.fileURL)
+        #expect(abs(clip.durationSeconds - 4) < 0.01 && !clip.interrupted)
+    }
+
+    /// The same, but the old one dies meanwhile, before any sound: an ordinary
+    /// cold start in the end, however long the new one's zeros were.
+    @Test(arguments: [true, false])
+    func zerosLeftOutBeforeAnySoundAreNotMissing(soundComes: Bool) async throws {
+        let mac = Mac()
+        mac.patience = soundComes ? 60 : 0.1
+        let capture = mac.capture()
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 100.3, zeros: true)
+        old.nextChange = .reopen(2)
+        old.says(.changed)
+        await until("the new microphone opens") { mac.opened.count == 2 }
+        old.stillCaptures = false
+        old.says(.changed)
+        await settle()
+        #expect(!mac.opened[1].isStopped)
+        mac.opened[1].hears(from: 100.4, to: 102.3, zeros: true)
+        if soundComes { mac.opened[1].hears(from: 102.3, to: 105) }
+        mac.now = 102.3
+        await until("it takes over") { old.isStopped }
+        if !soundComes { mac.opened[1].hears(from: 102.3, to: 105, zeros: true) }
+        mac.now = 105
+        let clip = try #require(try capture.stop(minimumSeconds: 0.5))
+        DictationCapture.discard(clip.fileURL)
+        #expect(abs(clip.durationSeconds - 3) < 0.01 && !clip.interrupted)
+    }
+
+    /// Slow to open, and it changes before its first buffer: one more try, not two.
+    @Test func aSlowMicrophoneThatChangesGetsOneMoreTry() async throws {
+        let mac = Mac()
+        let capture = mac.capture()
+        mac.prepare = { if $0.device == 2 { mac.now += mac.patience + 1; $0.nextChange = .reopen(2); $0.stillCaptures = false } }
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 101)
+        old.stillCaptures = false
+        old.nextChange = .reopen(2)
+        old.says(.changed)
+        await until("the new microphone opens") { mac.opened.count == 2 }
+        mac.opened[1].says(.changed)
+        await until("it opens once more") { mac.opened.count == 3 }
+        #expect(!capture.interrupted && !mac.opened[2].isStopped)
+        mac.opened[2].says(.changed)
+        await until("it is given up") { mac.allStopped }
+        #expect(mac.opened.count == 3 && capture.interrupted)
+        capture.cancel()
     }
 
     /// Still changing when the search is at its end: the new one brings audio,
@@ -494,4 +488,8 @@ import Testing
         #expect(ClipVerdict.judge(held: 5, lead: 0.1, wakingGap: 2.5, captured: 2.4, minimum: 0.5) == .partial)
         #expect(judge(1800, 0.1, 1798.5) == .whole)  // half an hour, clocks apart
     }
+}
+
+private extension FakeMac {
+    @MainActor func capture() -> DictationCapture { DictationCapture(microphones: microphones()) }
 }

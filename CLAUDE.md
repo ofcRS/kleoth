@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1919 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1920 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -58,13 +58,14 @@ bun app/branding-src/demo/make-pages-data.ts <dir> --window && KLEOTH_DEMO_SCRIP
 KLEOTH_DEMO_SCRIPT=find KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Find on the same `--window` data: the panel, Show All against the old field, opening at a word, ⌘F, then the pictures (~5 min)
 KLEOTH_DEMO_SCRIPT=menu KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the menu bar window in a real menu bar item, and its icon; same `--window` data (~3 min); KLEOTH_DEMO_SCRIPT=call = the page of a call with a made-up recorder
 bun app/branding-src/demo/make-search-library.ts <new dir> [1000] && KLEOTH_SEARCH_LIBRARY=<new dir> swift test -c release --filter MeetingSearchSpeedTests   # search under 0.3 s
+KLEOTH_ATTRIBUTION_VOICES=<folder> swift test -c release -Xswiftc -enable-testing --filter AttributionSimulationTests   # You/Them on 7,168 synthetic meetings, a table (~1 min); before and after every change to attribution
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording for KLEOTH_DEMO_SCRIPT=meeting|viewer, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
 bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public texts: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
 bun test ./marketing/sync.test.ts                              # release-gate command parser
 ```
-Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`,
+Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`, `MeetingLanes`, `Microphone`,
 `DictationHotkey`, `Covers`, `MeetingDetection`, `MicActivity`, `LiveCheck`, `PillTrace` — the latter needs `defaults write dev.kleoth.app KleothPillTrace -bool YES`
 and a relaunch: resizes plus every show/dismiss/backdrop/beat/hover decision, phases as kinds and ids only).
 Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccutil reset ScreenCapture|Accessibility dev.kleoth.app`.
@@ -114,6 +115,7 @@ Crash reports: `~/Library/Logs/DiagnosticReports/Kleoth-*.ips`. Reset TCC: `tccu
 **`app/` package** (macOS 14.4; deps: `..` as `.package(name: "kleoth-app", path: "..")`,
 KeyboardShortcuts 2.4.0 vendored in `app/Vendor/` with a one-line patch, WhisperKit 0.18, Sparkle 2.10.1 binary XCFramework)
 - `KleothCapture`: `Recorder` (mic.m4a + system.m4a → 2-channel meeting.m4a; lanes ADTS until stop: `CaptureLaneFile`; `UnfinishedMeetingRecovery` = the launch pass), `MicCapture`,
+  `MicrophoneFeed` (the microphone of meetings and screen recordings, over `InputUnit`), `LaneRecording` (a lane on the session's time line),
   `SystemAudioTap` (Core Audio process tap), `LocalTranscriber` (WhisperKit), `DictationCapture` (its microphone = `InputUnit`),
   `InputDevices`, `AudioFormat` (AAC bit-rate clamp, `TapWriter`), `ObjCExceptions`,
   `ScreenRecording/` (`ScreenRecorder` + sources/sink/mix pump/frame gate/`MovieWriter`), `Meetings/`
@@ -318,14 +320,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - **Un-sandboxed, self-signed:** `TextInserter` posts `CGEvent`s (blocked by App Sandbox). Never add
   `com.apple.security.app-sandbox` to `app/bundle/Kleoth.entitlements`. Accessibility + Screen
   Recording trust are bound to the "Kleoth Self-Signed" identity. Self-signed SCK capture works on this Mac.
-- **Microphone:** one app-wide input-device pick (`input_device`, empty = Automatic) honoured by all three captures. Dictation
-  opens that device itself (`InputUnit`); meetings and screen recordings set it on the engine's unit
-  (`kAudioOutputUnitProperty_CurrentDevice`) before reading `inputFormat(forBus:)`. A dictation's old microphone goes on until the
+- **Microphone:** one app-wide input-device pick (`input_device`, empty = Automatic) honoured by all three captures, which
+  open that device themselves (`InputUnit`; meetings and screen recordings through `MicrophoneFeed`: tried again for as long as the
+  recording runs, design `docs/plans/2026-12-27-recording-microphone.md`). The old microphone goes on until the
   new one has its first sound; `ClipVerdict` decides what is said about a clip with a hole.
 - **Pill:** dark capsule docked to a screen edge (`PillPlacement.edge` + fraction), tucked half off-screen
   when idle, hover → peek dock (Dictate · Meeting · Screen · More), own `PillMenuPanel` (never `NSMenu` — refused
   for inactive apps). Panel frames are set by the controller; SwiftUI never animates the window.
-- **Screen recording:** SCStream screen + audio + a third `AVAudioEngine` mic tap mixed to ONE AAC track;
+- **Screen recording:** SCStream screen + audio + the microphone (`MicrophoneFeed`) mixed to ONE AAC track;
   H.264 ≤ 1920 px, 30 fps, fMP4 10 s fragments (player compatibility unverified — `fragmentInterval`
   nil is the retreat). Whole-app SCK exclusion keeps Kleoth's windows out of frame. Recordings are not
   meetings; they auto-transcribe on device with word timestamps after save.
@@ -688,13 +690,14 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`applicationWillTerminate` may exit first).
 - Any AVFoundation call that can raise (`installTap`, `connect`) goes through `catchingObjCExceptions`;
   a swallowed NSException surfaces later as a crash in `swift_task_isCurrentExecutor`.
-- Read `inputNode.inputFormat(forBus:)`, not `outputFormat` — the latter is stale after a device switch.
 - `AVAudioEngine`'s input also binds the default OUTPUT: with a Bluetooth headset as both, macOS 27 waits 3 s in the start for a
-  switch to call mode that never comes when another app already holds it. Dictation opens its microphone with `InputUnit` (AUHAL,
-  output off); meetings and screen recordings still use the engine. Measure: `micopen --start-times`. A headset nobody holds sends
+  switch to call mode that never comes when another app already holds it. Every capture opens its microphone with `InputUnit` (AUHAL,
+  output off), never an engine. Measure: `micopen --start-times`. A headset nobody holds sends
   exact zeros until 0.7 to 1.8 s after the start, in either way of opening it: buffers are not yet sound.
-- One `AVAudioEngine` per capture SESSION: create in `start()`, release on every exit, or a Bluetooth
-  headset stays stuck in HFP (16 kHz) until the engine object is freed.
+- Release the microphone's unit on every exit, or a Bluetooth headset stays stuck in HFP (16 kHz).
+- Frame 0 of both meeting lanes is one host time (`Recorder`'s anchor). `LaneRecording` writes missed time (a late start, a change of
+  device) INTO the lane as silence, so recovery, the combine and `ChannelAttribution` need no offset; its log line (category `MeetingLanes`, kept on disk) says how that went. Never write to a lane past it.
+  Meetings up to 0.16.1 have a late microphone early, and nothing on disk says by how much.
 - AAC bit rate must be clamped per sample rate/channels (`AudioFormat.aacSettings`); a 16 kHz headset
   mic rejects 64 kbps with `'!dat'`.
 - A microphone can report MORE than two channels (a MacBook's array: 3 ch / 44.1 kHz on macOS 27 with a Bluetooth
@@ -1038,5 +1041,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.16.1 (`fix/dictation-headset-start`, PR #68, 2026-12-27): dictation opens the microphone without `AVAudioEngine`, so a headset another app
   holds no longer costs 3 s on macOS 27. Verified: core 1919 / CLI 25 / app package 158, the release smoke test. Not yet: macOS 27 with
   another app holding the headset, a real key press.
+- `fix/recording-headset-start` (2026-12-27, unreleased): meetings and screen recordings without `AVAudioEngine`, both lanes on one time line, two
+  dictation gaps. Verified: core 1920 / CLI 25 / app package 185, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
+  system tap's time stamps on a real call, a device change on real hardware, macOS 27.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

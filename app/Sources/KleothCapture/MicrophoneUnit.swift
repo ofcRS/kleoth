@@ -29,6 +29,8 @@ protocol MicrophoneUnit: AnyObject {
     /// arrives after it returns. Idempotent.
     func stop()
 
+    /// Host seconds of the first buffer, zeros left out or not.
+    var bufferStart: Double? { get }
     /// Host seconds of the first frame taken and of the end of the last one.
     var audioStart: Double? { get }
     var audioEnd: Double? { get }
@@ -84,6 +86,8 @@ struct Microphones {
     var now: () -> Double = { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
     /// Until the next try after a microphone didn't open or none is there.
     var retryDelay = 0.5
+    /// A recording's tries come further and further apart, up to this.
+    var longestRetryDelay = 5.0
     /// How long a capture looks for a microphone that works, the wait for a new
     /// one's first sound included.
     var patience = 3.0
@@ -115,11 +119,12 @@ enum ClipVerdict: Equatable {
     ///   - lead: seconds from the press to the first audio; nil = none came.
     ///   - wakingGap: seconds lost to a change of microphone before any sound: a
     ///     headset that is still waking has none to lose, for a second at most.
+    ///   - wakingZeros: seconds of zeros left out before any sound, however long.
     ///   - captured: seconds in the file.
-    static func judge(held: Double, lead: Double?, wakingGap: Double = 0, captured: Double, minimum: Double) -> ClipVerdict {
+    static func judge(held: Double, lead: Double?, wakingGap: Double = 0, wakingZeros: Double = 0, captured: Double, minimum: Double) -> ClipVerdict {
         guard captured > 0, captured >= minimum else { return held > spokenHold ? .missed : .tooShort }
         let lead = max(0, lead ?? 0)
         if lead > lateStart { return .partial }
-        return held - lead - min(wakingGap, lateStart) - captured > noticeableGap + held * driftAllowance ? .partial : .whole
+        return held - lead - min(wakingGap, lateStart) - wakingZeros - captured > noticeableGap + held * driftAllowance ? .partial : .whole
     }
 }

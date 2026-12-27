@@ -238,6 +238,7 @@ every step:
   Lock screen / display sleep deliver `.idle`/`.blank`/`.suspended` frames which are dropped; the audio
   continues; the video simply has no new samples until the next `.complete` frame (players hold the last
   frame), and the stop-time re-append (§5.3) closes the tail.
+- (Since 2026-12-27 the microphone is `MicrophoneFeed`, no engine: `2026-12-27-recording-microphone.md` §3.)
 - **Mic device change** (unplug, Bluetooth A2DP→HFP flip at mic open, default input change): the
   `MicrophoneSource` handles `.AVAudioEngineConfigurationChange` exactly like
   `DictationCapture.handleConfigurationChange()` (`DictationCapture.swift:399-422`): reinstall the tap at the

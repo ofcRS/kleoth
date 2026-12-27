@@ -151,6 +151,12 @@ public struct LiveTailSnapshot: Sendable {
 /// made, read on the audio thread without a message send.
 final class LaneClock: @unchecked Sendable {
     private let startTicks = mach_absolute_time()
+
+    /// The sample (16 kHz) at host second `moment`.
+    func position(at moment: Double) -> Int64 {
+        Int64(((moment - AVAudioTime.seconds(forHostTime: startTicks)) * LiveCheckAudio.sampleRate).rounded())
+    }
+
     private let samplesPerTick: Double
 
     init() {
@@ -196,11 +202,14 @@ public final class LaneTail: @unchecked Sendable {
     }
 
     /// Appends 16 kHz mono samples. Audio thread: no allocation, one short lock.
-    func append(_ samples: UnsafePointer<Float>, count: Int) {
+    /// - Parameter followsClock: false for a capture that places its audio
+    ///   itself (``moveUp(to:ifBehind:)``): its blocks may come seconds late,
+    ///   after a long hole was filled, and still belong where they were heard.
+    func append(_ samples: UnsafePointer<Float>, count: Int, followsClock: Bool = true) {
         guard count > 0 else { return }
         let expected = clock.position
         lock.withLockUnchecked {
-            if ring.writeCursor + Int64(count) < expected - Self.maximumLagSamples {
+            if followsClock, ring.writeCursor + Int64(count) < expected - Self.maximumLagSamples {
                 ring.fillSilence(through: expected - Int64(count))
             }
             ring.append(UnsafeBufferPointer(start: samples, count: count))
@@ -213,6 +222,16 @@ public final class LaneTail: @unchecked Sendable {
     func catchUp() {
         let expected = clock.position
         lock.withLockUnchecked { ring.fillSilence(through: expected) }
+    }
+
+    /// Moves the lane up to host second `moment`, where its next audio began
+    /// (`LaneRecording`, before the first audio and after a hole), if it is more
+    /// than `slack` seconds behind. Audio thread.
+    func moveUp(to moment: Double, ifBehind slack: Double = 0) {
+        let position = clock.position(at: moment)
+        lock.withLockUnchecked {
+            if position - ring.writeCursor > Int64(slack * LiveCheckAudio.sampleRate) { ring.fillSilence(through: position) }
+        }
     }
 
     /// `count` samples from `position` (zeros where nothing is held), copied
@@ -237,10 +256,10 @@ public final class LaneTail: @unchecked Sendable {
 
     /// A feeder for buffers in `format` (the tap's), or nil when the format
     /// can't be converted (the lane then simply stays silent). Moves the lane
-    /// up to the clock first. Control thread.
-    func makeFeeder(for format: AVAudioFormat, bufferSize: AVAudioFrameCount) -> LaneTailFeeder? {
-        catchUp()
-        return LaneTailFeeder(lane: self, source: format, bufferSize: bufferSize)
+    /// up to the clock first, unless its capture does it (``moveUp(to:ifBehind:)``). Control thread.
+    func makeFeeder(for format: AVAudioFormat, bufferSize: AVAudioFrameCount, catchUp: Bool = true) -> LaneTailFeeder? {
+        if catchUp { self.catchUp() }
+        return LaneTailFeeder(lane: self, source: format, bufferSize: bufferSize, followsClock: catchUp)
     }
 }
 
@@ -257,12 +276,14 @@ public final class LaneTail: @unchecked Sendable {
 /// tap's install and its removal.
 final class LaneTailFeeder: @unchecked Sendable {
     private let lane: LaneTail
+    private let followsClock: Bool
     private let downmix: MonoDownmix?
     private let converter: AVAudioConverter?
     private let scratch: AVAudioPCMBuffer?
 
-    init?(lane: LaneTail, source: AVAudioFormat, bufferSize: AVAudioFrameCount) {
+    init?(lane: LaneTail, source: AVAudioFormat, bufferSize: AVAudioFrameCount, followsClock: Bool = true) {
         self.lane = lane
+        self.followsClock = followsClock
         var feed = source
         if source.channelCount > 1 {
             guard let mix = MonoDownmix(source: source, bufferSize: bufferSize) else { return nil }
@@ -303,7 +324,7 @@ final class LaneTailFeeder: @unchecked Sendable {
             buffer = mono
         }
         guard let converter, let scratch else {
-            if let samples = buffer.floatChannelData?[0] { lane.append(samples, count: Int(buffer.frameLength)) }
+            if let samples = buffer.floatChannelData?[0] { lane.append(samples, count: Int(buffer.frameLength), followsClock: followsClock) }
             return
         }
         // Drained synchronously inside `convert`, on this thread. The holder
@@ -320,6 +341,6 @@ final class LaneTailFeeder: @unchecked Sendable {
             return next
         }
         guard error == nil, status != .error, scratch.frameLength > 0, let samples = scratch.floatChannelData?[0] else { return }
-        lane.append(samples, count: Int(scratch.frameLength))
+        lane.append(samples, count: Int(scratch.frameLength), followsClock: followsClock)
     }
 }
