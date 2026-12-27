@@ -53,13 +53,13 @@ cp -R "$APP" "$STAGE/Kleoth.app"
 ln -s /Applications "$STAGE/Applications"
 
 cat > "$STAGE/Read Me.txt" <<'EOF'
-Kleoth — local-first voice, meetings and screen capture
-=======================================================
+Kleoth: dictation, meeting notes and screen recording
+=====================================================
 
 Install: drag Kleoth.app onto the Applications folder, then launch it from
 Applications. Kleoth lives in the menu bar (the lyre icon).
 
-Requirements: macOS 14.4 or later, Apple Silicon recommended.
+Requirements: macOS 14.4 or later, Apple silicon.
 
 First launch:
 • This build is not notarized, so macOS blocks the first launch. Allow it
@@ -67,16 +67,17 @@ First launch:
   Security → Open Anyway. macOS 14: right-click Kleoth.app → Open.
 • Kleoth will ask for Microphone and System Audio Recording permission —
   both are needed to capture you AND the other meeting participants.
-• If a Keychain dialog appears, click "Always Allow" (asked at most once).
+• If a Keychain dialog appears, click "Always Allow". macOS asks again after
+  each update.
 • The on-device transcription model (~600 MB) downloads on first use, then
   everything transcribes offline.
 
 Your data: meetings, dictations and screen recordings are plain files
-(audio, video, Markdown, JSON) in ~/Kleoth — yours to keep, grep, or sync.
+(audio, video, Markdown, JSON) in ~/Kleoth.
 
 Optional: an ElevenLabs key (dictation, cloud transcription) in Settings →
-AI and Keys. Summaries and dictation clean-up use the AI you already have —
-Claude Code, Codex, Ollama / LM Studio, OpenRouter or Apple on-device.
+AI and Keys. Summaries and dictation clean-up use Claude Code, Codex, a local
+server (Ollama, LM Studio), OpenRouter or Apple's model on the Mac.
 EOF
 
 # ----------------------------------------------------------------- 4. build DMG

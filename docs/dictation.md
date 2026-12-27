@@ -1,94 +1,53 @@
-# Dictation on macOS: Wispr Flow-style voice typing in any app, open source
+# Dictation
 
-Kleoth's dictation turns speech into typed text in whatever Mac app has focus. Hold **fn+shift**,
-speak, let go, and the cleaned-up text is pasted where your cursor is: an editor, a terminal running
-Claude Code or Codex, ChatGPT in a browser, Slack, Mail. If you have used Wispr Flow or
-Superwhisper, it is the same hold-to-talk idea. Kleoth is free and open source (Apache-2.0), has no account,
-and keeps every dictation as plain JSON on your disk.
+Hold **fn+shift** in any app, speak, and let go. The text is cleaned up and pasted where your cursor is.
 
-**[⬇ Download Kleoth](https://github.com/ofcRS/kleoth/releases/latest)** · macOS 14.4+ ·
 [Back to the README](../README.md)
 
 <p align="center">
-  <img src="assets/demo-dictation.gif" alt="Hold fn+shift and talk; the pill listens, transcribes, cleans up, and the text is pasted into the editor" width="720">
+  <img src="assets/demo-dictation.gif" alt="Holding fn+shift and speaking: a small bar shows the sound, then the cleaned-up text appears in the editor" width="640">
 </p>
-
-## How it works
-
-1. **Hold fn+shift and speak.** A small dark pill at the edge of your screen springs out and shows a
-   live waveform. Let go when you are done. Double-tap the chord for hands-free and tap once to
-   stop; Esc cancels. You can also hover the pill and click **Dictate** on its dock (Dictate ·
-   Meeting · Screen · More). A hold that runs long can go hands-free mid-way: tap ⌘ while you
-   hold, or click the pill, and let go of the keys. Nothing said so far is lost.
-2. **Speech-to-text.** The clip goes to [ElevenLabs Scribe](https://elevenlabs.io) with your own
-   API key. Your personal dictionary is sent along as key terms, so names and jargon come back
-   spelled your way. Scribe gets a time budget that grows with the length of the clip, and a
-   timeout or network error gets one automatic retry.
-3. **Clean-up.** One short language-model pass removes fillers and false starts and keeps the word
-   you settled on. It never translates: Russian stays Russian, including the English technical terms
-   inside it. How much it restructures depends on where you are typing:
-   - **Editors, AI chats, terminals, notes, mail, browsers:** a long spoken ramble comes back as the
-     text you would have typed. Ideas are put in order, fragments merged, and anything you listed
-     becomes a list. Every point is kept and nothing is invented.
-   - **Messengers** (Slack, Telegram, Discord, Teams, WhatsApp, Messages, Linear) and anything
-     shorter than 24 words are pasted as heard. That is about a second faster, with no model in the
-     loop. A setting turns clean-up back on for these.
-4. **Paste.** Kleoth pastes through the clipboard with a synthetic ⌘V and restores your previous
-   clipboard half a second later.
-
-The clean-up runs on whichever AI you already use: a local Ollama or LM Studio server, Claude Code,
-OpenRouter, or Apple's on-device model on macOS 26. With none of them, the raw Scribe transcript is
-pasted as it is. See [AI providers](ai-providers.md).
-
-## When transcription fails
-
-A dictation that cannot be transcribed keeps its audio: Scribe timed out
-twice, the network dropped, or the key was rejected. The pill says what happened ("Timed out —
-saved in Kleoth") and offers **Retry**, which sends the same audio again and pastes the result.
-Pressing Esc while it transcribes stops waiting and keeps the audio too ("Stopped — saved in
-Kleoth"). Quitting Kleoth mid-transcription still discards it. Under Dictations in Kleoth's window, the row says
-*Not transcribed*. There, **Try Again in the Cloud** (the sound goes to ElevenLabs) or
-**Try Again On-device** (free, runs Whisper on this Mac) copies the text to your clipboard when
-it's ready. Once a dictation is transcribed, its audio is deleted.
-
-## Dictations and dictionary
-
-Every dictation is logged in `~/Kleoth/dictations/<yyyy-MM-dd>.json`: the raw and cleaned-up text,
-the app it went to, the language and the models used. **Dictations** in Kleoth's window (⌘2)
-shows them by day, a click opens one, and the pill menu can paste the last one again. The personal
-dictionary is a plain JSON array at `~/.config/kleoth/dictionary.json`, editable in Settings →
-Summaries or Dictation, **Names and spellings**. The first 100 terms are used.
-
-## What leaves your Mac
-
-- **To ElevenLabs Scribe, with your key:** the audio of each dictation and your dictionary terms.
-- **To your clean-up provider** (on Automatic, the first one Kleoth finds): the transcript, the name of the app you are typing into,
-  the detected language and your dictionary terms. If that provider is a local server or Apple's
-  on-device model, nothing leaves the machine.
-- Nothing goes to Kleoth: there is no Kleoth server.
 
 ## Set up
 
-1. Install Kleoth ([latest release](https://github.com/ofcRS/kleoth/releases/latest)).
-2. Settings → Dictation → turn dictation on and allow **Accessibility**. Kleoth needs it to watch
-   for the fn+shift chord system-wide and to send the ⌘V that pastes.
-3. Without an ElevenLabs API key it asks for one. The key needs the `speech_to_text` permission; it is
-   kept in Settings → AI and Keys.
-4. Optional: pick an AI provider for the clean-up (Automatic finds one for you).
+1. Settings → Dictation: turn dictation on and allow **Accessibility**. Kleoth needs it to hear fn+shift in other apps and to paste.
+2. Kleoth asks for an ElevenLabs key if there is none. The key needs the `speech_to_text` permission.
+3. Optional: pick the AI that cleans the text up in Settings → AI and Keys.
 
-## Honest limits
+Dictation needs the internet and an Apple keyboard (for fn). The shortcut can't be changed yet.
 
-- **Live dictation needs the internet and an ElevenLabs key.** Only the retry of a failed
-  dictation can run on device today. If you need live dictation that never leaves the Mac, Kleoth
-  is not that yet.
-- The hotkey is fn+shift; it is not configurable yet.
-- macOS only (14.4 or later).
+## How it works
 
-## Related
+1. **Speak.** The pill at the edge of the screen shows the sound. Let go to finish. Double-tap fn+shift for hands-free and tap once to stop. While you hold the keys, ⌘ or a click on the pill also makes it hands-free. Esc cancels. You can also click **Dictate** in the menu bar window or on the pill.
+2. **Speech to text.** The sound goes to [ElevenLabs Scribe](https://elevenlabs.io) with your key, together with your names and spellings. A timeout or network error is retried once.
+3. **Clean-up.** An AI removes fillers and false starts, orders the ideas and turns what you listed into a list. It never translates. Text in chat apps (Slack, Telegram, Discord, Teams, WhatsApp, Messages, Linear) and text under 24 words is usually pasted as heard, which is about a second faster. A setting cleans these up too.
+4. **Paste.** Kleoth pastes through the clipboard and puts your old clipboard back.
 
-- [Meetings](meetings.md): bot-free meeting recording and notes, from the same app.
-- [Screen recording](screen-recording.md): Loom-style, local (beta).
-- [AI providers](ai-providers.md): which models clean up your dictations and what each needs.
+The clean-up runs on a local server, Claude Code, OpenRouter or Apple's model on the Mac. With none of them the text is pasted as heard. See [The AI](ai-providers.md).
 
-If Kleoth is useful to you, [starring the repo](https://github.com/ofcRS/kleoth) helps other Mac
-users find it.
+## When it fails
+
+The sound is kept, and the pill offers **Retry**. Esc during the transcription keeps the sound too. In Kleoth's window, under **Dictations**, **Try Again in the Cloud** sends it to ElevenLabs and **Try Again On-device** uses Whisper on this Mac. Both copy the text to the clipboard. The sound is deleted once it is transcribed. Quitting Kleoth during a transcription loses it.
+
+## Text that is already there
+
+With **Use the text around the cursor** (Settings → Dictation, on by default), Kleoth reads the field you dictate into, so the new words fit.
+
+- **When you press the keys** it only asks the app what kind of field it is.
+- **When you let go** it reads the selection, and up to 1,500 characters before and 500 after the cursor. Before pasting it checks that the selection is still the same. If not, your words are pasted as heard.
+- **A selection** of up to 4,000 characters is rewritten together with what you say. From 4,000 to 20,000 characters, your words go after it. A longer one, or one that can't be read, is replaced by your words. ⌘Z brings it back.
+- **Sent** with your words to the AI that cleans them up, and only if that is OpenRouter or Claude Code.
+- **Never read:** password fields, password managers (1Password, Bitwarden, Passwords, Keychain Access), other fields, window titles and Kleoth's own windows.
+- **In a terminal** only a selection is read, to spell names in it correctly. It is never replaced.
+- **Kept:** a selection that was rewritten is stored with the dictation, so you can get it back. The text around the cursor is not stored.
+
+## Files
+
+- `~/Kleoth/dictations/<yyyy-MM-dd>.json`: the text as heard and cleaned up, the app, the language and the models. **Dictations** in Kleoth's window (⌘2) shows them by day.
+- `~/Kleoth/dictations/audio/`: only the sound of dictations that failed or were stopped.
+- `~/.config/kleoth/dictionary.json`: your names and spellings. Edit them in Settings → Dictation or Summaries. The first 100 are used.
+
+## What leaves your Mac
+
+- **To ElevenLabs:** the sound of each dictation, and your names and spellings.
+- **To the AI that cleans up:** the text, the app's name, the language, your names and spellings, and the text around the cursor as described above. A local server on this Mac or Apple's model keeps all of this on the Mac.

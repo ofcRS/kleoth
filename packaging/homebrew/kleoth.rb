@@ -1,4 +1,4 @@
-# Homebrew cask for Kleoth — local-first dictation, meeting notes and screen recording for macOS.
+# Homebrew cask for Kleoth.
 # `desc`, `version` and `sha256` are written by `bun marketing/sync.ts apply` (marketing/README.md).
 #
 # This is a DRAFT until the tap repo exists. Before publishing:
@@ -13,7 +13,7 @@ cask "kleoth" do
   url "https://github.com/ofcRS/kleoth/releases/download/v#{version}/Kleoth-#{version}.dmg",
       verified: "github.com/ofcRS/kleoth/"
   name "Kleoth"
-  desc "Voice dictation, bot-free meeting notes and local screen recording"
+  desc "Dictation, meeting notes and screen recording"
   homepage "https://github.com/ofcRS/kleoth"
 
   livecheck do

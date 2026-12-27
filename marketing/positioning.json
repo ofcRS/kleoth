@@ -1,16 +1,16 @@
 {
-  "$comment": "Kleoth's public positioning — the one place its pitch is written. Edit here, then run `bun marketing/sync.ts apply`. How and when: marketing/README.md.",
+  "$comment": "The short texts about Kleoth, in one place. Say what it does, plainly: no slogans, no comparisons with other products. Edit here, then run `bun marketing/sync.ts apply`. How and when: marketing/README.md.",
   "reviewed_for": "0.16.0",
   "name": "Kleoth",
-  "tagline": "Local-first voice, meetings and screen capture for macOS.",
+  "tagline": "Dictation, meeting notes and screen recording for macOS.",
   "github": {
     "repo": "ofcRS/kleoth",
-    "about": "Local-first macOS app: Wispr Flow-style dictation, bot-free meeting recording and Loom-style screen recording. Meetings transcribed on device with Whisper; bring your own AI (Claude Code, Codex, Ollama, OpenRouter); files you own.",
+    "about": "Mac app for dictation, meeting recording and screen recording. Meetings are recorded without a bot and transcribed on the Mac with Whisper. Summaries use the AI you choose: Claude Code, Codex, a local server or OpenRouter. Dictation uses ElevenLabs Scribe.",
     "homepage": "",
     "topics": [
       "macos",
-      "local-first",
       "open-source",
+      "local-first",
       "dictation",
       "voice-typing",
       "voice-to-text",
@@ -19,7 +19,6 @@
       "screen-recording",
       "speech-to-text",
       "transcription",
-      "privacy",
       "on-device",
       "whisperkit",
       "elevenlabs",
@@ -27,44 +26,44 @@
       "claude-code",
       "codex",
       "ollama",
-      "granola-alternative"
+      "mcp"
     ]
   },
-  "intro": "Kleoth is an open-source Mac app for **system-wide dictation**, **bot-free meeting recording** and **screen recording with transcripts**. What it records and transcribes are plain files in `~/Kleoth` that you own; transcription can stay on your Mac, and the AI steps run on whatever you already use.",
+  "intro": "Kleoth is an open-source app for the menu bar of a Mac. It does three things:",
   "jobs": [
     {
       "id": "dictation",
-      "title": "Dictate anywhere",
+      "title": "Dictation",
       "status": "stable",
       "page": "docs/dictation.md",
-      "line": "Hold fn+shift, speak, let go: cleaned-up text lands in whatever app has focus — an editor, a terminal, an AI chat, mail. Wispr Flow-style voice typing with a personal dictionary and a searchable history. Speech-to-text runs on ElevenLabs Scribe with your own key."
+      "line": "Hold fn+shift, speak, let go. The text is cleaned up and pasted into the app you are in. It needs an ElevenLabs key: the sound goes to ElevenLabs."
     },
     {
       "id": "meetings",
-      "title": "Record meetings without a bot",
+      "title": "Meetings",
       "status": "stable",
       "page": "docs/meetings.md",
-      "line": "Your mic and the call's audio (Zoom, Meet, Teams, anything that plays sound), recorded on your Mac with nobody joining the call. Transcribed on device with Whisper, summarized in the meeting's own language, saved as Markdown and JSON. A local, open-source alternative to Granola, and a bot-free one to Otter, Fireflies and tl;dv."
+      "line": "Records your microphone and the sound of the call. No bot joins the call. The meeting is transcribed on your Mac, and an AI you choose writes a summary with tasks."
     },
     {
       "id": "screen-recording",
-      "title": "Record your screen",
+      "title": "Screen recording",
       "status": "beta",
       "page": "docs/screen-recording.md",
-      "line": "A display or a region, with system audio and your mic, as a small MP4. Transcribed on device afterwards; the viewer highlights each word as it is spoken. Loom-style, but nothing is uploaded. No trimming, sharing or export yet."
+      "line": "Records a display or a part of it, with the sound of the Mac and your microphone, as an MP4, and transcribes it on your Mac. No trimming, sharing or export yet."
     }
   ],
-  "byo_ai": "**Bring your own AI — or none.** Summaries and dictation clean-up run on whatever you already use: Claude Code, Codex, a local Ollama or LM Studio server, OpenRouter, or Apple's on-device model. Kleoth doesn't sell you another AI subscription.",
+  "byo_ai": "Summaries and the clean-up of dictations use an AI you already have: Claude Code, Codex, a local server such as Ollama or LM Studio, OpenRouter, or Apple's model on the Mac.",
   "byo_ai_page": "docs/ai-providers.md",
-  "closer": "No account. No database. Local-first by design.",
+  "closer": "Recordings, transcripts and summaries are files in `~/Kleoth`. There is no account and no Kleoth server.",
   "short": {
-    "homebrew": "Voice dictation, bot-free meeting notes and local screen recording",
-    "raycast": "Start and stop Kleoth recordings and search your transcribed meetings. Kleoth: dictation, bot-free meeting notes and local screen recording for macOS.",
-    "dmg": "Kleoth — local-first voice, meetings and screen capture"
+    "homebrew": "Dictation, meeting notes and screen recording",
+    "raycast": "Start and stop Kleoth recordings, and search your meetings.",
+    "dmg": "Kleoth: dictation, meeting notes and screen recording"
   },
   "image": {
-    "jobs": "Dictate  ·  Meet  ·  Record your screen",
-    "tagline": "Local-first voice & capture for macOS",
-    "sub": "Meetings transcribed on device  ·  Bring your own AI  ·  Files you own"
+    "jobs": "Dictation  ·  Meetings  ·  Screen recording",
+    "tagline": "Open-source app for macOS",
+    "sub": "Meetings are transcribed on your Mac  ·  Recordings and notes are files in ~/Kleoth"
   }
 }
