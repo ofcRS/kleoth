@@ -6,12 +6,21 @@ import KleothCapture
 // transcription, no network: the tap discards every buffer — a partner for
 // `micwatch`.   micopen [seconds]
 //
+// micopen --start-times [rounds]   how long a dictation's microphone takes to
+// open and to bring its first audio, beside an AVAudioEngine doing the same
+// (StartTimes.swift). The dictation's temp clip is deleted at once.
+//
 // It never asks for the microphone: a shell-launched binary is TCC-attributed
 // to the TERMINAL, and on an unattended run a prompt would sit on the screen.
 // Without an existing grant it exits 3 ("calibration deferred"), not a failure.
 guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
     FileHandle.standardError.write(Data("micopen: this terminal has no microphone grant — not prompting\n".utf8))
     exit(3)
+}
+
+if CommandLine.arguments.dropFirst().first == "--start-times" {
+    StartTimes.run(rounds: CommandLine.arguments.dropFirst(2).first.flatMap(Int.init) ?? 3)
+    exit(0)
 }
 
 let seconds = CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 15
@@ -29,7 +38,7 @@ guard format.sampleRate > 0, format.channelCount > 0 else {
 }
 do {
     try catchingObjCExceptions {
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { _, _ in }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { @Sendable _, _ in }
     }
     engine.prepare()
     try engine.start()
