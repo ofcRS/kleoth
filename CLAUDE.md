@@ -49,7 +49,7 @@ app/.build/debug/pillsandbox --film <dir> --edge right --sequence idle,armed,lis
 app/.build/debug/pillsandbox --film <dir> [--start-delay s] [--start-block s] --sequence peek,press:center,move:240:80@1,release   # a real drag (lose-mouseup = a lost mouse-up); app-like start timing
 bash app/pill-film-check.sh [--quick] [out-dir]  # 25 films, ~5 min, `--check-content --motion on`: fails on a settled EMPTY pill, a stuck transition, a capture with no bar; --quick = CI's 4 (~45 s)
 bash app/branding-src/demo/make-demos.sh                          # README demo GIFs from the real pill → docs/assets/demo-*.gif
-bash app/branding-src/demo/make-app-demos.sh [data-dir]            # meeting + viewer GIFs, screenshot-detail.png: a KleothDemo.app copy (-KleothDemo) films its own window
+bash app/branding-src/demo/make-app-demos.sh                       # README pictures, light + dark: docs/assets/{meeting-page,call-page,menu-bar}-*.png, a KleothDemo.app copy (-KleothDemo), no window on screen
 bun app/branding-src/demo/make-pages-data.ts <dir> && KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # one picture per state, page, notice and Settings page, light + dark, no window on screen; look at them, never commit them
 KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the cover's place as pictures, light + dark, same data
 KLEOTH_DEMO_SCRIPT=page KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the meeting page used with mouse and keys below the desktop picture (screen on): ticks, titles, following, reload, quick switching, the cover's place at every size; run after every change to it
@@ -58,9 +58,9 @@ KLEOTH_DEMO_SCRIPT=find KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make
 KLEOTH_DEMO_SCRIPT=menu KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the menu bar window in a real menu bar item, and its icon; same `--window` data (~3 min); KLEOTH_DEMO_SCRIPT=call = the page of a call with a made-up recorder
 bun app/branding-src/demo/make-search-library.ts <new dir> [1000] && KLEOTH_SEARCH_LIBRARY=<new dir> swift test -c release --filter MeetingSearchSpeedTests   # search under 0.3 s
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
-bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording, real on-device transcripts + summaries (default: Claude Code)
+bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording for KLEOTH_DEMO_SCRIPT=meeting|viewer, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
-bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public pitch: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
+bun marketing/sync.ts check [--offline] | apply [--no-remote]   # public texts: drift report / rewrite README hero, cask, Raycast, images, GitHub About+topics
 bun test ./marketing/sync.test.ts                              # release-gate command parser
 ```
 Logs: `/usr/bin/log stream --predicate 'subsystem == "dev.kleoth"'` (categories `Dictation`,
@@ -403,11 +403,12 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `start()` — no consent check of their own (only the menu bar window and onboarding, which show the notice in
   place, gate first). The window's start button never closes it; it closes itself once `isRecording`
   is true.
-- **Positioning (2026-09-24):** the public pitch (tagline, GitHub About/topics, README hero, cask/Raycast/
-  DMG text, hero + social-preview images) is written ONLY in `marketing/positioning.json`; `bun marketing/sync.ts
-  apply` writes the rest — never hand-edit the README `positioning`/`release` blocks. Three jobs: Dictate · Meet ·
-  Record screen (beta). Dictation is "Wispr Flow-style", never "alternative", while its STT is Scribe (cloud); held-back
-  claims are listed in `marketing/README.md`. Release gate: `reviewed_for` must equal the version; the
+- **Public texts (2026-09-24, plain since 2026-12-27):** the short ones (tagline, GitHub About/topics, README top, cask/Raycast/
+  DMG text, hero + social-preview images) are written ONLY in `marketing/positioning.json`; `bun marketing/sync.ts
+  apply` writes the rest — never hand-edit the README `positioning`/`release` blocks. README and `docs/` pages: what the app does,
+  needs, and sends to whom. No slogans, no comparison with or naming of other products to describe Kleoth ("X-style",
+  "alternative"), no star requests; services it uses are named. Details go to the `docs/` pages, not the README (rules:
+  `marketing/README.md`). Release gate: `reviewed_for` must equal the version; the
   `.claude/settings.json` PreToolUse hook blocks `git tag vX.Y.Z` / `gh release create` until `check` passes.
 - **Meeting covers (2026-09-24):** Off by default; engines Codex (`codex exec` `image_gen`, `--ephemeral`, ChatGPT
   plan), OpenRouter (`POST /api/v1/images`, `google/gemini-3.1-flash-lite-image`) and a local server (Ollama
@@ -854,7 +855,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   before/after. Still to film: the demo-mode frames (`KLEOTH_DEMO_FRAMES`: light/dark × 3 offsets, a no-cover page).
   Not yet human-verified: the Quick Look click, Reduce Motion, the rubber band, a window resize, "Show scroll bars:
   Always", the chip states with Covers on, macOS 14–15. Follow-ups: a
-  bottom-pinned mini-player, a cover in the README demo data.
+  bottom-pinned mini-player.
 - Context-aware dictation (merged for 0.5.1; design `docs/plans/2026-09-24-dictation-context.md`): the field's
   selection + 1,500/500 chars around the cursor go to OpenRouter/Claude Code with the words; a selection merges in
   place. The user dictates with it daily; the design §6 checklist (1–24) was not run item by item.
@@ -868,10 +869,9 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   47–55). Verified: core tests, both builds, code-read traces, a `micopen` calibration on a locked screen (listener
   trigger 0.05–0.21 s on take, ≤ 0.34 s on release; a bare binary resolves to no owner, so no offer). Not yet: the
   pill films, the calibration on an awake Mac, design §6 manual items 1–11 and the real-call list (§6 step 9), the
-  Settings section by eye. The README pill GIFs (`make-demos.sh`) still show the three-field dock.
+  Settings section by eye.
 - Next: the visual checks 0.5.1 shipped without (pill films, covers demo frames, the user's look, real calls); issue
-  #16 (a custom-command AI provider; Local server already takes any OpenAI-compatible URL); the README demo GIFs
-  are the user's call. Designs (local until each branch lands):
+  #16 (a custom-command AI provider; Local server already takes any OpenAI-compatible URL). Designs (local until each branch lands):
   `docs/plans/2026-09-24-*.md`. Later: live help (spec + 24-task plan ready, deferred by the user), History as one
   timeline, onboarding. Dropped: trimming silence before Scribe.
 - Positioning (2026-09-24): merged (PR #5); GitHub About/topics applied and social preview uploaded by hand
@@ -1025,6 +1025,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   capture 125, both builds, the release smoke test, the `menu` (141 checks), `call` (78), `window` (228) and `find` (136) scripts, every
   state as pictures. `page` on an unlocked screen: 243 ok, none failed; 4 comparisons of the buttons' glass not made, because macOS didn't
   change a bare window's glass either. Not yet: a real call and calendar, Dictate from the menu into another app, the icon and the levels
-  by eye, VoiceOver, full screen, macOS 14–15; the README's popover picture is the old one.
+  by eye, VoiceOver, full screen, macOS 14–15.
+- README and public texts made plain, pictures of the 0.16.0 look (`docs/readme-plain`, 2026-12-27); `docs/cli.md` is new (command line, MCP).
+  By hand after the merge: `bun marketing/sync.ts apply` (About, topics) and the social preview upload.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

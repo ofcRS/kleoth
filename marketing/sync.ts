@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// marketing/sync.ts — keeps every public copy of Kleoth's pitch in step with
+// marketing/sync.ts — keeps every copy of the short texts about Kleoth in step with
 // marketing/positioning.json, and gates releases on it. See marketing/README.md.
 //
 //   bun marketing/sync.ts check [--offline] [--release] [--version X]
@@ -106,14 +106,12 @@ function imagesFingerprint(): string {
 
 const BADGES = (repo: string) => [
   `[![Release](https://img.shields.io/github/v/release/${repo})](https://github.com/${repo}/releases/latest)`,
-  `[![Downloads](https://img.shields.io/github/downloads/${repo}/total)](https://github.com/${repo}/releases)`,
   `[![Platform: macOS 14.4+](https://img.shields.io/badge/platform-macOS%2014.4%2B-black)](https://www.apple.com/macos/)`,
-  `[![Swift 6](https://img.shields.io/badge/swift-6-orange)](https://www.swift.org/)`,
   `[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)`,
 ].join("\n");
 
 function heroBlock(): string {
-  const alt = `${pos().name} — ${pos().tagline.replace(/\.$/, "")}`;
+  const alt = `${pos().name}: ${pos().tagline.replace(/\.$/, "")}`;
   const jobs = pos().jobs
     .map((j) => {
       const status = j.status === "stable" ? "" : ` (${j.status})`;
@@ -127,13 +125,11 @@ function heroBlock(): string {
     ``,
     BADGES(pos().github.repo),
     ``,
-    `**${pos().tagline}**`,
-    ``,
     pos().intro,
     ``,
     jobs,
     ``,
-    `${pos().byo_ai} [Which providers, and what each needs →](${pos().byo_ai_page})`,
+    `${pos().byo_ai} [What each one needs](${pos().byo_ai_page})`,
     ``,
     pos().closer,
   ].join("\n");
@@ -143,9 +139,9 @@ function releaseBlock(version: string, dmg: Dmg): string {
   const base = `https://github.com/${pos().github.repo}/releases/download/v${version}`;
   const mb = (dmg.bytes / 1e6).toFixed(1);
   return [
-    `**[⬇ Download Kleoth-${version}.dmg](${base}/Kleoth-${version}.dmg)**`,
+    `**[Download Kleoth-${version}.dmg](${base}/Kleoth-${version}.dmg)**`,
     `(${mb} MB · [SHA-256](${base}/Kleoth-${version}.dmg.sha256))`,
-    `— or browse all [Releases](../../releases).`,
+    `or an older version from [Releases](../../releases).`,
   ].join("\n");
 }
 
@@ -395,7 +391,6 @@ function reminders(): string[] {
       out.push(`${SOCIAL_PREVIEW} changed since ${tag}: upload it at https://github.com/${pos().github.repo}/settings → Social preview (GitHub has no API for it).`);
     }
   }
-  out.push("After a copy change, re-run the discovery queries in marketing/README.md.");
   return out;
 }
 

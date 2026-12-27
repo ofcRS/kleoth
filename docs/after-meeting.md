@@ -4,7 +4,7 @@ When a meeting's summary is ready, Kleoth can do six things with it, each with i
 **Settings → Automations**, each off until you turn it on:
 
 - **Notes folder**: one Markdown note per meeting in a folder you pick (an Obsidian vault, or any folder).
-- **Reminders**: the meeting's action items as reminders in a Reminders list.
+- **Reminders**: the meeting's tasks as reminders in a Reminders list.
 - **Webhook**: the meeting's summary as signed JSON, posted to a URL of yours (n8n, Zapier, your own server).
 - **Your agent**: the meeting sent to your T3 Code agent over SSH, the way Check that reaches it.
 - **Your prompt**: a prompt of yours run on the meeting by your summaries' AI provider, the answer kept
@@ -20,8 +20,8 @@ Overview page names those that are on.
 
 ## When they run
 
-- Right after the Kleoth app writes a summary: after a recording, after **Fully transcribe**, after
-  **Transcribe on device**, and after **Summarize**. A summary written outside the app (`kleoth
+- Right after the Kleoth app writes a summary: after a recording, after **Transcribe
+  On-device**, **Fully Transcribe in the Cloud** or **Write the Summary**. A summary written outside the app (`kleoth
   summarize`, the summarize-meeting skill in Claude Code) runs nothing: use `kleoth actions run`, or
   **Run** on the meeting page, for that meeting.
 - **Once per meeting.** An action runs by itself only for a meeting it has never run for. Summarizing
@@ -105,7 +105,7 @@ kleoth_meeting: "meeting-2026-01-15-100000"
 
 ## Reminders
 
-- Your own action items and unassigned ones become reminders. **Everyone's tasks, not only yours** adds
+- Your own tasks and those without an owner become reminders. **Everyone's tasks, not only yours** adds
   the others' too. "Yours" means owned by you: the name set in Settings, the name of your microphone's lane
   in the meeting, "You" or "Me".
 - Each reminder: the task as its title; the meeting's title and date, the owner (when not you), the

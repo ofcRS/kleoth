@@ -8,6 +8,10 @@ repositioning it as a local-first voice and capture app with three jobs, **Dicta
 Record screen**, and rewriting the About text, topics, README top and social preview around them.
 The user asked for that, plus a per-release hook that keeps all of this commercial copy current.
 
+**Since 2026-12-27 the texts are plain:** no slogans and no comparisons with other products (the owner).
+The rules are in `marketing/README.md`. What §1 says about wording, held-back claims and discovery
+queries no longer holds; the script and the release gate do.
+
 ## 1. Decisions (user, 2026-09-24)
 
 - **Dictation wording: "Wispr Flow-style", not "alternative".** Live dictation's speech-to-text

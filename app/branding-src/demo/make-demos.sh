@@ -28,7 +28,7 @@ trap 'rm -rf "$WORK"' EXIT
 "$BIN" --film "$WORK/dictation" --demo dictation --edge bottom --backdrop idle \
   --sequence "idle@1.4,armed@0.3,listening@3.6,transcribing@1.0,polishing@0.9,done@1.4,idle@1.8"
 
-# Screen: hover the pill, click Record, record with live meters, click Stop, saved.
+# Screen: hover the pill, click Screen, record with live meters, click Stop, saved.
 "$BIN" --film "$WORK/screen" --demo screen --edge bottom --backdrop idle --levels speech \
   --sequence "idle@1.2,peek@0.9,hover:rec@0.8,click:rec@0.3,unpeek@4.2,peek@0.3,hover:stop@0.9,click:stop@0.3,unpeek@3.0"
 
