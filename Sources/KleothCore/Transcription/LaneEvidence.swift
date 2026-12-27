@@ -21,9 +21,8 @@ struct LaneLevels {
 
     /// Per-hop RMS level in dB (≥ ``silence``); empty for a missing or dead lane.
     let db: [Float]
-    /// The lane's noise floor: its 10th percentile (of the hops with sound, for
-    /// the microphone), never below -100 dB (a lane that is digital silence most
-    /// of the time still has a usable floor).
+    /// The lane's noise floor: its 10th percentile, never below -100 dB (a lane
+    /// that is digital silence most of the time still has a usable floor).
     let floor: Float
     /// The lane's own loud level: what its loudest second reaches. A user who
     /// speaks for a few seconds of a long meeting still sets it.
@@ -40,21 +39,15 @@ struct LaneLevels {
     /// lane is compared against, never the other lane's loudness.
     let speech: Float
 
-    /// - Parameter isMicrophone: hops of exact zeros that stand for time without
-    ///   a microphone say nothing about the floor (``missingHops(in:hopSeconds:)``).
-    ///   A call's sound is zeros whenever nobody speaks: there they are the floor.
-    init(energy: [Float], hopSeconds: Double, isMicrophone: Bool = false) {
+    init(energy: [Float], hopSeconds: Double) {
         let levels = energy.map { 20 * log10f(max($0, 1e-7)) }
         let sorted = levels.sorted()
-        let zeros = isMicrophone ? Self.missingHops(in: energy, hopSeconds: hopSeconds) : 0
-        let sounding = sorted.count - zeros
-        let quietest = sounding > 0 ? sorted[zeros + min(sounding - 1, Int(Double(sounding) * 0.10))] : Self.silence
         func percentile(_ p: Double) -> Float {
             sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))]
         }
         let topSecond = max(1, Int((1 / max(hopSeconds, 1e-3)).rounded()))
         guard !sorted.isEmpty,
-              sorted[max(0, sorted.count - topSecond)] - max(quietest, -100) >= Self.minimumVoiceRangeDB else {
+              sorted[max(0, sorted.count - topSecond)] - max(percentile(0.10), -100) >= Self.minimumVoiceRangeDB else {
             db = []
             floor = Self.silence
             loud = Self.silence
@@ -64,7 +57,7 @@ struct LaneLevels {
             return
         }
         db = levels
-        floor = max(quietest, -100)
+        floor = max(percentile(0.10), -100)
         loud = sorted[max(0, sorted.count - topSecond)]
         let range = loud - floor
         let voiced = max(floor + min(12, max(6, range / 2)), percentile(0.95) - 25)
@@ -72,25 +65,6 @@ struct LaneLevels {
         faint = range < Self.fullVoiceRangeDB ? min(voiced, floor + 3) : voiced
         let firstVoiced = sorted.firstIndex { $0 >= voiced } ?? (sorted.count - 1)
         speech = sorted[(firstVoiced + sorted.count - 1) / 2]
-    }
-
-    /// Hops of exact zeros in a microphone lane that are time without a
-    /// microphone: silence `LaneRecording` wrote, a headset waking up. 0 when
-    /// they may be a noise gate's, which sends zeros whenever the user is
-    /// quiet: what is left there is their voice, no floor, and measured against
-    /// it their quieter words would be lost. A gate's zeros come in many
-    /// pieces, or fill most of the lane; missing time comes in a few.
-    private static func missingHops(in energy: [Float], hopSeconds: Double) -> Int {
-        var zeros = 0, pieces = 0, last: Float = 1
-        for value in energy {
-            if value == 0 {
-                zeros += 1
-                if last != 0 { pieces += 1 }
-            }
-            last = value
-        }
-        let minutes = Double(energy.count) * hopSeconds / 60
-        return zeros * 2 <= energy.count && Double(pieces) <= 3 + minutes / 2 ? zeros : 0
     }
 
     /// No lane: missing, unreadable, header-only, or never more than a few dB
@@ -108,7 +82,7 @@ struct LaneLevels {
 /// system lane (a call app monitoring the mic, a loopback device).
 ///
 /// The two lanes are separate captures on separate clocks, so they drift apart
-/// over a long meeting (by how much isn't measured). The leak is therefore found per
+/// over a long meeting (seconds over two hours). The leak is therefore found per
 /// window of ``windowSeconds``: the lag that best lines the lanes' levels up
 /// (searched over ±``maxLagSeconds``), and the leak's gain at that lag. Bleed is
 /// predicted from the other lane at that lag, a fraction of a second either

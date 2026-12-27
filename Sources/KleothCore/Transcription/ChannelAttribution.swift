@@ -174,7 +174,7 @@ public enum ChannelAttribution {
         guard hopSeconds > 0, hopSeconds.isFinite else {
             return finished(Array(repeating: false, count: speech.count))
         }
-        let mic = LaneLevels(energy: micEnergy, hopSeconds: hopSeconds, isMicrophone: true)
+        let mic = LaneLevels(energy: micEnergy, hopSeconds: hopSeconds)
         let system = LaneLevels(energy: systemEnergy, hopSeconds: hopSeconds)
         if mic.isEmpty {
             return finished(Array(repeating: false, count: speech.count))
