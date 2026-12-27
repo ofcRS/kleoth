@@ -82,7 +82,7 @@ struct LaneLevels {
 /// system lane (a call app monitoring the mic, a loopback device).
 ///
 /// The two lanes are separate captures on separate clocks, so they drift apart
-/// over a long meeting (seconds over two hours). The leak is therefore found per
+/// over a long meeting (by how much isn't measured). The leak is therefore found per
 /// window of ``windowSeconds``: the lag that best lines the lanes' levels up
 /// (searched over ±``maxLagSeconds``), and the leak's gain at that lag. Bleed is
 /// predicted from the other lane at that lag, a fraction of a second either

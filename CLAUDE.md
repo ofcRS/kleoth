@@ -13,7 +13,7 @@ Liquid Glass gated behind `if #available(macOS 26, *)`. Our own glass: the pill 
 
 ## Commands
 ```bash
-swift build && swift test                        # core + CLI (1925 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
+swift build && swift test                        # core + CLI (1920 + 25 tests); CI: .github/workflows/tests.yml (+ app smoke, pill film guard, marketing)
 swift build --package-path app                   # app package
 swift test --package-path app                    # KleothCaptureTests: file/format logic on synthetic buffers (no mic)
 bash app/setup-signing.sh                        # once: "Kleoth Self-Signed" cert (Accessibility/TCC trust binds to it)
@@ -58,6 +58,7 @@ bun app/branding-src/demo/make-pages-data.ts <dir> --window && KLEOTH_DEMO_SCRIP
 KLEOTH_DEMO_SCRIPT=find KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Find on the same `--window` data: the panel, Show All against the old field, opening at a word, ⌘F, then the pictures (~5 min)
 KLEOTH_DEMO_SCRIPT=menu KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # the menu bar window in a real menu bar item, and its icon; same `--window` data (~3 min); KLEOTH_DEMO_SCRIPT=call = the page of a call with a made-up recorder
 bun app/branding-src/demo/make-search-library.ts <new dir> [1000] && KLEOTH_SEARCH_LIBRARY=<new dir> swift test -c release --filter MeetingSearchSpeedTests   # search under 0.3 s
+KLEOTH_ATTRIBUTION_VOICES=<folder> swift test -c release -Xswiftc -enable-testing --filter AttributionSimulationTests   # You/Them on 7,168 synthetic meetings, a table (~1 min); before and after every change to attribution
 KLEOTH_DEMO_SCRIPT=settings KLEOTH_DEMO_FRAMES=<out> bash app/branding-src/demo/make-app-demos.sh <dir>   # Settings: first the checks (stored values, typed values, words, sheets: the first wrong one fails it), then every page and sheet in each state (~10 min)
 bun app/branding-src/demo/make-demo-data.ts <dir> [--provider local]   # fictional meetings/recording for KLEOTH_DEMO_SCRIPT=meeting|viewer, real on-device transcripts + summaries (default: Claude Code)
 bun ~/.claude/skills/gpt-images/scripts/gpt-images.ts app/branding-src/<set>/jobs.json           # brand imagery (brief: app/branding-src/BRAND.md)
@@ -1041,7 +1042,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   holds no longer costs 3 s on macOS 27. Verified: core 1919 / CLI 25 / app package 158, the release smoke test. Not yet: macOS 27 with
   another app holding the headset, a real key press.
 - `fix/recording-headset-start` (2026-12-27, unreleased): meetings and screen recordings without `AVAudioEngine`, both lanes on one time line, two
-  dictation gaps. Verified: core 1925 / CLI 25 / app package 183, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
+  dictation gaps. Verified: core 1920 / CLI 25 / app package 185, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
   system tap's time stamps on a real call, a device change on real hardware, macOS 27.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.
