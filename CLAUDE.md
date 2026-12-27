@@ -318,8 +318,10 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - **Un-sandboxed, self-signed:** `TextInserter` posts `CGEvent`s (blocked by App Sandbox). Never add
   `com.apple.security.app-sandbox` to `app/bundle/Kleoth.entitlements`. Accessibility + Screen
   Recording trust are bound to the "Kleoth Self-Signed" identity. Self-signed SCK capture works on this Mac.
-- **Microphone:** one app-wide input-device pick (`input_device`, empty = Automatic) honoured by all
-  three captures, set via `kAudioOutputUnitProperty_CurrentDevice` before reading `inputFormat(forBus:)`.
+- **Microphone:** one app-wide input-device pick (`input_device`, empty = Automatic) honoured by all three captures. Dictation
+  opens that device itself (`InputUnit`); meetings and screen recordings set it on the engine's unit
+  (`kAudioOutputUnitProperty_CurrentDevice`) before reading `inputFormat(forBus:)`. A dictation's old microphone goes on until the
+  new one has its first sound; `ClipVerdict` decides what is said about a clip with a hole.
 - **Pill:** dark capsule docked to a screen edge (`PillPlacement.edge` + fraction), tucked half off-screen
   when idle, hover → peek dock (Dictate · Meeting · Screen · More), own `PillMenuPanel` (never `NSMenu` — refused
   for inactive apps). Panel frames are set by the controller; SwiftUI never animates the window.
@@ -689,7 +691,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - Read `inputNode.inputFormat(forBus:)`, not `outputFormat` — the latter is stale after a device switch.
 - `AVAudioEngine`'s input also binds the default OUTPUT: with a Bluetooth headset as both, macOS 27 waits 3 s in the start for a
   switch to call mode that never comes when another app already holds it. Dictation opens its microphone with `InputUnit` (AUHAL,
-  output off); meetings and screen recordings still use the engine. Measure: `micopen --start-times`.
+  output off); meetings and screen recordings still use the engine. Measure: `micopen --start-times`. A headset nobody holds sends
+  exact zeros for about a second after the start, in either way of opening it: buffers are not yet sound.
 - One `AVAudioEngine` per capture SESSION: create in `start()`, release on every exit, or a Bluetooth
   headset stays stuck in HFP (16 kHz) until the engine object is freed.
 - AAC bit rate must be clamped per sample rate/channels (`AudioFormat.aacSettings`); a 16 kHz headset

@@ -1,3 +1,4 @@
+import Accelerate
 import AudioToolbox
 import AVFoundation
 import CoreAudio
@@ -17,13 +18,13 @@ import os
 ///
 /// Buffers arrive in the device's own rate and channel count, Float32
 /// non-interleaved, on a queue of the unit's own (``InputRelay``), never on the
-/// render thread. Control calls (`start`, `mute`, `stop`) come from one thread.
+/// render thread. Control calls come from one thread.
 /// A unit is for one run: to use another device or format, open a new one.
 /// Whatever holds a Bluetooth headset in call mode goes with `stop()`.
-final class InputUnit {
+final class InputUnit: MicrophoneUnit {
     let device: AudioObjectID
-    /// What `start` delivers.
     let format: AVAudioFormat
+    let latency: Double
 
     private let unit: AudioUnit
     /// The device's rate and channels as they were when this unit was opened.
@@ -89,21 +90,21 @@ final class InputUnit {
         self.unit = unit
         self.device = device
         self.signature = signature
+        latency = InputDevices.inputLatency(of: device)
     }
 
     deinit { stop() }
 
-    /// Starts the microphone. `onBuffer` gets blocks of `blockFrames` on the
-    /// unit's queue, and the rest at `mute`/`stop`; a block is valid only
-    /// inside the call. `onChange` is called on a Core Audio thread when this
-    /// device, its format or the system input may have changed: ask ``change(followsDefault:)``.
     func start(
+        held: Bool,
         blockFrames: AVAudioFrameCount,
         onBuffer: @escaping InputRelay.Handler,
-        onChange: @escaping @Sendable () -> Void
+        onEvent: @escaping @Sendable (MicrophoneEvent) -> Void
     ) throws {
         guard context == nil, !stopped else { return }
-        guard let relay = InputRelay(format: format, blockFrames: blockFrames, handler: onBuffer),
+        guard let relay = InputRelay(
+            format: format, blockFrames: blockFrames, held: held, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer
+        ),
               let scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.maximumFrames)
         else { throw ChannelAudio.AudioError.bufferAllocationFailed }
         // Released in `stop`, once the unit that uses it is gone.
@@ -115,29 +116,26 @@ final class InputUnit {
                 AURenderCallbackStruct(inputProc: inputUnitCallback, inputProcRefCon: context.toOpaque())
             )
             try Self.check("initialize", AudioUnitInitialize(unit))
-            watch = DeviceWatch(device: device, onChange: onChange)
+            watch = DeviceWatch(device: device, unit: unit, onEvent: onEvent)
             try Self.check("start", AudioOutputUnitStart(unit))
         } catch {
             stop()
             throw error
         }
         // A headset can switch while it is being opened.
-        if Signature(device) != signature { onChange() }
+        if Signature(device) != signature { onEvent(.changed) }
     }
 
-    /// Delivers what was captured and nothing after it, with the device still
-    /// running: a successor on the same headset can start before this one lets
-    /// go, so the headset never leaves call mode in between.
-    func mute() {
-        context?.takeUnretainedValue().relay.finish()
-    }
+    func mute() { relay?.finish() }
 
-    /// Stops and frees the unit, and delivers what was captured. No buffer
-    /// arrives after it returns. Idempotent.
+    func release(after time: Double?) { relay?.release(after: time) }
+
+    private var relay: InputRelay? { context?.takeUnretainedValue().relay }
+
     func stop() {
         guard !stopped else { return }
         stopped = true
-        watch?.cancel()
+        watch?.cancel()   // before our own stop, which must not count as a change
         watch = nil
         AudioOutputUnitStop(unit)
         AudioUnitUninitialize(unit)
@@ -147,32 +145,15 @@ final class InputUnit {
         context = nil
     }
 
-    /// Frames lost because the writer stood still for seconds.
-    var droppedFrames: Int { context?.takeUnretainedValue().relay.dropped ?? 0 }
+    var audioStart: Double? { relay?.span.start }
+    var audioEnd: Double? { relay?.span.end }
+    var isDelivering: Bool { relay?.isRunning ?? false }
+    var droppedFrames: Int { relay?.dropped ?? 0 }
+    var failedRenders: Int { Int(context?.takeUnretainedValue().failures.value ?? 0) }
 
     // MARK: - Device changes
 
-    /// What a capture does after `onChange`.
-    enum Change: Equatable {
-        case keep
-        case reopen(AudioObjectID)
-        case giveUp
-
-        /// A capture on the system input follows it; one on a picked
-        /// microphone stays there until the microphone goes away.
-        static func decide(
-            open: AudioObjectID, isAlive: Bool, isUnchanged: Bool, followsDefault: Bool, defaultInput: AudioObjectID?
-        ) -> Change {
-            let target = followsDefault || !isAlive ? defaultInput : open
-            guard let target, target != open else {
-                guard isAlive else { return .giveUp }
-                return isUnchanged ? .keep : .reopen(open)
-            }
-            return .reopen(target)
-        }
-    }
-
-    func change(followsDefault: Bool) -> Change {
+    func change(followsDefault: Bool) -> MicrophoneChange {
         .decide(
             open: device,
             isAlive: InputDevices.isAlive(device),
@@ -180,6 +161,11 @@ final class InputUnit {
             followsDefault: followsDefault,
             defaultInput: InputDevices.defaultInputId()
         )
+    }
+
+    /// At another rate the unit's samples would be written at the wrong speed.
+    var stillCaptures: Bool {
+        isRunning && InputDevices.isAlive(device) && Signature(device)?.sampleRate == signature?.sampleRate
     }
 
     private var isRunning: Bool {
@@ -208,7 +194,7 @@ final class InputUnit {
         guard status == noErr else { throw InputUnitError(step: step, status: status) }
     }
 
-    private static func set<Value>(
+    private static func set<Value: BitwiseCopyable>(
         _ unit: AudioUnit, _ step: String, _ property: AudioUnitPropertyID,
         _ scope: AudioUnitScope, _ element: AudioUnitElement, _ value: Value
     ) throws {
@@ -233,6 +219,7 @@ private final class RenderContext: @unchecked Sendable {
     let unit: AudioUnit
     let scratch: AVAudioPCMBuffer
     let relay: InputRelay
+    let failures = RenderCounter()
 
     init(unit: AudioUnit, scratch: AVAudioPCMBuffer, relay: InputRelay) {
         self.unit = unit
@@ -245,7 +232,12 @@ private final class RenderContext: @unchecked Sendable {
         guard frames <= scratch.frameCapacity else { return kAudioUnitErr_TooManyFramesToProcess }
         scratch.frameLength = frames
         let status = AudioUnitRender(unit, flags, time, 1, frames, scratch.mutableAudioBufferList)
-        if status == noErr { relay.push(scratch) }
+        guard status == noErr else {
+            failures.add(1)
+            return status
+        }
+        let hostTime = time.pointee.mFlags.contains(.hostTimeValid) ? time.pointee.mHostTime : mach_absolute_time()
+        relay.push(scratch, at: AVAudioTime.seconds(forHostTime: hostTime))
         return status
     }
 }
@@ -260,13 +252,19 @@ private let inputUnitCallback: AURenderCallback = { context, flags, time, _, fra
 /// The render thread copies into a ring under an unfair lock the queue holds
 /// only for a copy as short; a writer that stands still for longer than the
 /// ring makes `push` drop, never wait.
+///
+/// A relay can start `held`: it keeps what arrives and delivers nothing until
+/// `release`, so that a second microphone runs before the first one ends. Exact
+/// zeros before its first sound are left out: a Bluetooth headset brings half a
+/// second of them until its link is up (measured 2026-12-27).
 final class InputRelay: @unchecked Sendable {
     typealias Handler = @Sendable (AVAudioPCMBuffer) -> Void
 
     private let lock = OSAllocatedUnfairLock()
-    private let queue = DispatchQueue(label: "dev.kleoth.microphone", qos: .userInteractive)
+    private let queue: DispatchQueue
     private let source: any DispatchSourceUserDataAdd
     private let handler: Handler
+    private let onFirstAudio: @Sendable () -> Void
     /// Reused for every delivery; only the queue touches it.
     private let block: AVAudioPCMBuffer
     private let blockFrames: Int
@@ -279,13 +277,27 @@ final class InputRelay: @unchecked Sendable {
     private var read = 0
     private var lost = 0
     private var finished = false
+    private var held: Bool
+    private var announced = false
+    private var isFed = false
+    private var start: Double?
+    private var end: Double?
+    private let sampleRate: Double
 
-    init?(format: AVAudioFormat, blockFrames: AVAudioFrameCount, seconds: Double = 4, handler: @escaping Handler) {
+    init?(
+        format: AVAudioFormat, blockFrames: AVAudioFrameCount, seconds: Double = 4,
+        held: Bool = false, queue: DispatchQueue = DispatchQueue(label: "dev.kleoth.microphone", qos: .userInteractive),
+        onFirstAudio: @escaping @Sendable () -> Void = {}, handler: @escaping Handler
+    ) {
         guard blockFrames > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
               let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: blockFrames) else { return nil }
         self.block = block
         self.blockFrames = Int(blockFrames)
         self.handler = handler
+        self.queue = queue
+        self.held = held
+        self.onFirstAudio = onFirstAudio
+        sampleRate = format.sampleRate
         channels = Int(format.channelCount)
         capacity = max(Int(format.sampleRate * seconds), Int(blockFrames) * 2)
         samples = .allocate(capacity: channels * capacity)
@@ -300,13 +312,18 @@ final class InputRelay: @unchecked Sendable {
         samples.deallocate()
     }
 
-    /// Render thread.
-    func push(_ buffer: AVAudioPCMBuffer) {
+    /// Render thread. `time` = the first frame's host time, in seconds.
+    func push(_ buffer: AVAudioPCMBuffer, at time: Double = 0) {
         guard let planes = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
         lock.lock()
         guard !finished else { return lock.unlock() }
-        let count = min(frames, capacity - (written - read))
+        isFed = true
+        if held, start == nil, Self.isZero(planes, channels: channels, frames: frames) { return lock.unlock() }
+        if start == nil { start = time }
+        end = time + Double(frames) / sampleRate
+        // `read` is ahead of `written` while released frames are still to be skipped.
+        let count = min(frames, capacity - max(0, written - read))
         let position = written % capacity
         let first = min(count, capacity - position)
         for channel in 0..<channels {
@@ -316,13 +333,49 @@ final class InputRelay: @unchecked Sendable {
         }
         written += count
         lost += frames - count
-        let isBlockReady = written - read >= blockFrames
+        let isReady = held ? !announced : written - read >= blockFrames
         lock.unlock()
-        if isBlockReady { source.add(data: 1) }
+        if isReady { source.add(data: 1) }
+    }
+
+    private static func isZero(_ planes: UnsafePointer<UnsafeMutablePointer<Float>>, channels: Int, frames: Int) -> Bool {
+        for channel in 0..<channels {
+            var peak: Float = 0
+            vDSP_maxmgv(planes[channel], 1, &peak, vDSP_Length(frames))
+            if peak > 0 { return false }
+        }
+        return true
+    }
+
+    /// Lets a held relay deliver, from host time `time` on (nil = all it has):
+    /// what came before, another microphone has written already.
+    func release(after time: Double?) {
+        lock.lock()
+        if held {
+            held = false
+            if let time, let start, time > start { read += Int(((time - start) * sampleRate).rounded()) }
+        }
+        lock.unlock()
+        source.add(data: 1)
+    }
+
+    /// Host times of the first frame taken and of the end of the last one.
+    var span: (start: Double?, end: Double?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (start, end)
+    }
+
+    /// Buffers come, if only zeros.
+    var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isFed
     }
 
     /// Delivers everything pushed so far, the last short block included, and
-    /// ignores what is pushed later. Returns after the last delivery. Idempotent.
+    /// ignores what is pushed later. A held relay delivers nothing. Returns
+    /// after the last delivery. Idempotent.
     func finish() {
         lock.lock()
         finished = true
@@ -343,6 +396,13 @@ final class InputRelay: @unchecked Sendable {
         guard let planes = block.floatChannelData else { return }
         while true {
             lock.lock()
+            if held {
+                let isFirst = !announced && start != nil && !finished
+                if isFirst { announced = true }
+                lock.unlock()
+                if isFirst { onFirstAudio() }
+                return
+            }
             let count = min(written - read, blockFrames)
             guard count == blockFrames || (all && count > 0) else { return lock.unlock() }
             let position = read % capacity
@@ -362,51 +422,65 @@ final class InputRelay: @unchecked Sendable {
 
 // MARK: - Listening for device changes
 
-/// Listens to one device (alive, rate, channels) and to the system input, for
-/// as long as a unit runs. Function-pointer listeners, as in
-/// `MicActivityMonitor`: the block kind can't be removed from Swift.
+/// Listens to one device (alive, rate, channels), to its unit (running), to the
+/// system input and to Core Audio itself, for as long as the unit runs.
+/// Function-pointer listeners, as in `MicActivityMonitor`: the block kind can't
+/// be removed from Swift.
 private final class DeviceWatch {
     private final class Context: Sendable {
-        let onChange: @Sendable () -> Void
-        init(_ onChange: @escaping @Sendable () -> Void) { self.onChange = onChange }
+        let onEvent: @Sendable (MicrophoneEvent) -> Void
+        init(_ onEvent: @escaping @Sendable (MicrophoneEvent) -> Void) { self.onEvent = onEvent }
     }
 
-    private static let proc: AudioObjectPropertyListenerProc = { _, _, _, context in
+    private static let deviceProc: AudioObjectPropertyListenerProc = { _, count, addresses, context in
         guard let context else { return noErr }
-        Unmanaged<Context>.fromOpaque(context).takeUnretainedValue().onChange()
+        let restarted = (0..<Int(count)).contains { addresses[$0].mSelector == kAudioHardwarePropertyServiceRestarted }
+        Unmanaged<Context>.fromOpaque(context).takeUnretainedValue().onEvent(restarted ? .serviceRestarted : .changed)
         return noErr
     }
 
+    private static let unitProc: AudioUnitPropertyListenerProc = { context, _, _, _, _ in
+        Unmanaged<Context>.fromOpaque(context).takeUnretainedValue().onEvent(.changed)
+    }
+
+    private let unit: AudioUnit
     private var context: Unmanaged<Context>?
     private var listening: [(object: AudioObjectID, address: AudioObjectPropertyAddress)] = []
 
-    init(device: AudioObjectID, onChange: @escaping @Sendable () -> Void) {
-        let context = Unmanaged.passRetained(Context(onChange))
+    init(device: AudioObjectID, unit: AudioUnit, onEvent: @escaping @Sendable (MicrophoneEvent) -> Void) {
+        self.unit = unit
+        let context = Unmanaged.passRetained(Context(onEvent))
         self.context = context
+        let system = AudioObjectID(kAudioObjectSystemObject)
         let wanted: [(AudioObjectID, AudioObjectPropertySelector, AudioObjectPropertyScope)] = [
             (device, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal),
             (device, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal),
             (device, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput),
-            (AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal),
+            (system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal),
+            (system, kAudioHardwarePropertyServiceRestarted, kAudioObjectPropertyScopeGlobal),
         ]
         for (object, selector, scope) in wanted {
             var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
-            if AudioObjectAddPropertyListener(object, &address, Self.proc, context.toOpaque()) == noErr {
+            if AudioObjectAddPropertyListener(object, &address, Self.deviceProc, context.toOpaque()) == noErr {
                 listening.append((object, address))
             }
         }
+        AudioUnitAddPropertyListener(unit, kAudioOutputUnitProperty_IsRunning, Self.unitProc, context.toOpaque())
     }
 
     deinit { cancel() }
 
+    /// Before the unit is stopped or disposed.
     func cancel() {
         guard let context else { return }
         self.context = nil
-        for var (object, address) in listening {
-            AudioObjectRemovePropertyListener(object, &address, Self.proc, context.toOpaque())
+        AudioUnitRemovePropertyListenerWithUserData(unit, kAudioOutputUnitProperty_IsRunning, Self.unitProc, context.toOpaque())
+        for entry in listening {
+            var address = entry.address
+            AudioObjectRemovePropertyListener(entry.object, &address, Self.deviceProc, context.toOpaque())
         }
         listening = []
-        // A call already inside the proc may still read the context.
+        // A call already inside a proc may still read the context.
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { context.release() }
     }
 }

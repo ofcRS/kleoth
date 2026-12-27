@@ -676,6 +676,11 @@ final class DictationController: ObservableObject {
         let clip: DictationCaptureResult?
         do {
             clip = try capture.stop(minimumSeconds: DictationDefaults.minimumUtterance)
+        } catch DictationCaptureError.nothingRecorded {
+            // Held long enough to speak: never closed without a word.
+            pill.show(.failed(.message(DictationCaptureError.nothingRecorded.localizedDescription)))
+            endSession()
+            return
         } catch {
             // `.writeFailed` with zero frames: the stream died under us.
             pill.show(.failed(.message("The microphone stream was interrupted.")))
@@ -1085,7 +1090,7 @@ final class DictationController: ObservableObject {
         // it is partial instead of letting a truncated sentence look finished.
         var warning = plan.warning
             ?? polish.result.fallbackReason
-            ?? (job.interrupted ? "The microphone changed mid-dictation — only part was captured." : nil)
+            ?? (job.interrupted ? "The microphone was interrupted — only part was recorded." : nil)
         do {
             try await inserter.insert(plan.text, pressTimeTarget: job.target ?? .frontmost())
         } catch let insertion as TextInsertionError where insertion.textLeftOnClipboard {

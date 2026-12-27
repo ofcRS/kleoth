@@ -1814,3 +1814,6 @@ Everything else raised by the memos (glass vs material, statusBar level, Esc sem
     asks the headset's output for call mode and waits 3 s for a change that never comes. `DictationCapture` opens the input device
     itself (`InputUnit`, an AUHAL unit with its output off). It follows the system input, or falls back to it when the picked microphone
     goes away, and the clip continues; `.AVAudioEngineConfigurationChange` and `installTap` in the matrices above no longer apply.
+    The old microphone goes on until the new one has its first sound, and the new one's audio is cut to that moment by host time; a
+    search ends after 3 s. More than 0.3 s missing, or a start over 1 s late = "only part was recorded"; under the minimum after a
+    hold of over 1 s = a failed pill, never silence (`ClipVerdict`).

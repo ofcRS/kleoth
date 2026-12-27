@@ -80,22 +80,75 @@ import Testing
 
     /// A writer that stands still never blocks the render thread: what doesn't
     /// fit is dropped and counted, and what was taken is still in order.
-    @Test func aStalledWriterDropsInsteadOfBlocking() throws {
+    @Test(arguments: [false, true])
+    func aStalledWriterDropsInsteadOfBlocking(queueWakesLate: Bool) throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let entered = DispatchSemaphore(value: 0)
         let gate = DispatchSemaphore(value: 0)
         let heard = Heard()
-        let relay = try #require(InputRelay(format: format, blockFrames: 100, seconds: 0.01) { buffer in
+        let queue = DispatchQueue(label: "test.relay")
+        if queueWakesLate { queue.async { Thread.sleep(forTimeInterval: 0.02) } }
+        // The ring holds 480 frames.
+        let relay = try #require(InputRelay(format: format, blockFrames: 100, seconds: 0.01, queue: queue) { buffer in
+            entered.signal()
             gate.wait()
             gate.signal()
             heard.take(buffer)
         })
-        for index in 0..<10 { relay.push(try ramp(format, start: index * 100, frames: 100)) }
+        // Only once the writer holds the first block does it stand still:
+        // from here on nothing leaves the ring.
+        relay.push(try ramp(format, start: 0, frames: 100))
+        #expect(entered.wait(timeout: .now() + 10) == .success)
+        for index in 1..<10 { relay.push(try ramp(format, start: index * 100, frames: 100)) }
+        #expect(relay.dropped == 420)
         gate.signal()
         relay.finish()
-        let samples = try #require(heard.planes.first)
-        #expect(relay.dropped > 0)
-        #expect(samples.count + relay.dropped == 1000)
-        #expect(samples == (0..<samples.count).map(Float.init))
+        #expect(heard.planes.first == (0..<580).map(Float.init))
+    }
+
+    // MARK: - A held relay
+
+    /// The second microphone's audio from the moment the first one ended, to
+    /// the frame, also when that moment is still to come for its ring.
+    @Test(arguments: [0, 300, 1000, 2500])
+    func releaseSkipsWhatTheOtherMicrophoneHas(skipped: Int) throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 2))
+        let heard = Heard()
+        let first = OSAllocatedUnfairLock(initialState: 0)
+        let relay = try #require(InputRelay(
+            format: format, blockFrames: 512, held: true, onFirstAudio: { first.withLock { $0 += 1 } }
+        ) { heard.take($0) })
+        let start = 5000.0
+        for index in 0..<2 { relay.push(try ramp(format, start: index * 1000, frames: 1000), at: start + Double(index * 1000) / Self.rate) }
+        #expect(heard.count == 0)
+        relay.release(after: start + Double(skipped) / Self.rate)
+        for index in 2..<5 { relay.push(try ramp(format, start: index * 1000, frames: 1000), at: start + Double(index * 1000) / Self.rate) }
+        relay.finish()
+        #expect(heard.planes.first == (skipped..<5000).map(Float.init))
+        #expect(first.withLock { $0 } <= 1)
+        #expect(relay.dropped == 0)
+        #expect(relay.span.start == start)
+        #expect(abs((relay.span.end ?? 0) - start - 5000 / Self.rate) < 1e-6)
+    }
+
+    /// A later start than the other's end: a gap, nothing to skip.
+    @Test func releaseAfterAGapKeepsEverything() throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let heard = Heard()
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { heard.take($0) })
+        relay.push(try ramp(format, start: 0, frames: 600), at: 10)
+        relay.release(after: 9.5)
+        relay.finish()
+        #expect(heard.count == 600)
+    }
+
+    @Test func aHeldRelayThatIsNeverReleasedDeliversNothing() throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let heard = Heard()
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { heard.take($0) })
+        relay.push(try ramp(format, start: 0, frames: 5000), at: 1)
+        relay.finish()
+        #expect(heard.count == 0)
     }
 
     /// The whole path but the device: a wide microphone into a mono AAC file.
@@ -147,7 +200,7 @@ import Testing
 
     private func change(
         open: UInt32 = 1, alive: Bool = true, unchanged: Bool = true, followsDefault: Bool = true, defaultInput: UInt32? = 1
-    ) -> InputUnit.Change {
+    ) -> MicrophoneChange {
         .decide(open: open, isAlive: alive, isUnchanged: unchanged, followsDefault: followsDefault, defaultInput: defaultInput)
     }
 

@@ -118,9 +118,30 @@ public enum InputDevices {
         return read(id, kAudioDevicePropertyNominalSampleRate, into: &rate) ? rate : nil
     }
 
-    private static func read<Value>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, into value: inout Value) -> Bool {
+    /// Seconds from a sound to the time its sample is stamped with, as far as
+    /// the device and its first input stream say.
+    static func inputLatency(of id: AudioObjectID) -> Double {
+        guard let rate = sampleRate(of: id), rate > 0 else { return 0 }
+        var device: UInt32 = 0
+        _ = read(id, kAudioDevicePropertyLatency, scope: kAudioObjectPropertyScopeInput, into: &device)
         var address = AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
+            mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain
+        )
+        var first = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)   // room for one: the first
+        var stream: UInt32 = 0
+        if AudioObjectGetPropertyData(id, &address, 0, nil, &size, &first) == noErr, first != 0 {
+            _ = read(first, kAudioStreamPropertyLatency, into: &stream)
+        }
+        return Double(device + stream) / rate
+    }
+
+    private static func read<Value: BitwiseCopyable>(
+        _ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, into value: inout Value
+    ) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain
         )
         var size = UInt32(MemoryLayout<Value>.size)
         return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr

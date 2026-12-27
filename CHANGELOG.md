@@ -4,7 +4,9 @@
 
 ### Fixed
 
-- Dictation with a Bluetooth headset on macOS 27: the microphone opened 3 seconds late when another app was using the headset's microphone, so short dictations were dropped.
+- Dictation with a Bluetooth headset on macOS 27: the microphone opened 3 seconds late when another app was using the headset's microphone, so short dictations were dropped and longer ones lost their first 3 seconds.
+- A dictation held for over a second that recorded nothing says so; it used to close without a word.
+- When the microphone changes during a dictation, the old one goes on until the new one works. If more than 0.3 seconds are missing, Kleoth says that only part was recorded.
 
 ## [0.16.0] — 2026-12-26
 
