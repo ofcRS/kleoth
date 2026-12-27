@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Dictation with a Bluetooth headset on macOS 27: the microphone opened 3 seconds late when another app was using the headset's microphone, so short dictations were dropped.
+
 ## [0.16.0] — 2026-12-26
 
 ### Added

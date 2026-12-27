@@ -18,7 +18,8 @@ public struct InputDevice: Equatable, Sendable, Identifiable {
 
 /// The input devices CoreAudio knows about, and the one knob every capture
 /// honours: `select(_:on:)` points an `AVAudioEngine`'s input node at a
-/// specific device for the session and leaves the system default alone.
+/// specific device for the session and leaves the system default alone
+/// (`DictationCapture` opens its device itself: `captureDevice(for:)`).
 ///
 /// Listing is read-only and needs no microphone permission. The pill's
 /// Microphone submenu, Settings and the three captures (`DictationCapture`,
@@ -93,13 +94,43 @@ public enum InputDevices {
         return true
     }
 
+    /// The device a capture that opens it directly (`InputUnit`) uses for the
+    /// pick `id`: the picked one when it is connected, else the system input,
+    /// as `select(_:on:)`. nil when there is no input at all.
+    static func captureDevice(for id: String?) -> (id: AudioObjectID, isPick: Bool)? {
+        if let id, !id.isEmpty {
+            if let device = deviceId(forUID: id) { return (device, true) }
+            log.notice("input device \(id, privacy: .public) is not connected — using the system input")
+        }
+        return defaultInputId().map { ($0, false) }
+    }
+
     // MARK: - CoreAudio plumbing
+
+    /// The device is still there.
+    static func isAlive(_ id: AudioObjectID) -> Bool {
+        var alive: UInt32 = 0
+        return read(id, kAudioDevicePropertyDeviceIsAlive, into: &alive) && alive != 0
+    }
+
+    static func sampleRate(of id: AudioObjectID) -> Double? {
+        var rate: Float64 = 0
+        return read(id, kAudioDevicePropertyNominalSampleRate, into: &rate) ? rate : nil
+    }
+
+    private static func read<Value>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, into value: inout Value) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
+        )
+        var size = UInt32(MemoryLayout<Value>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr
+    }
 
     private static func deviceId(forUID uid: String) -> AudioObjectID? {
         allDeviceIds().first { inputChannelCount($0) > 0 && string($0, kAudioDevicePropertyDeviceUID) == uid }
     }
 
-    private static func defaultInputId() -> AudioObjectID? {
+    static func defaultInputId() -> AudioObjectID? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -125,7 +156,7 @@ public enum InputDevices {
         return ids
     }
 
-    private static func inputChannelCount(_ id: AudioObjectID) -> Int {
+    static func inputChannelCount(_ id: AudioObjectID) -> Int {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: kAudioObjectPropertyScopeInput,
