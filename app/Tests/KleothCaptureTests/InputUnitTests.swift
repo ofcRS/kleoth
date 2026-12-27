@@ -47,7 +47,7 @@ import Testing
     func everySampleArrivesOnceAndInOrder(channels: Int) throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: channels))
         let heard = Heard()
-        let relay = try #require(InputRelay(format: format, blockFrames: 2048, seconds: 0.25) { heard.take($0) })
+        let relay = try #require(InputRelay(format: format, blockFrames: 2048, seconds: 0.25) { buffer, _ in heard.take(buffer) })
         var sent = 0
         while sent < 100_000 {
             relay.push(try ramp(format, start: sent, frames: 471))
@@ -71,7 +71,7 @@ import Testing
     @Test func finishDeliversWhatIsLeft() throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: 16_000, channels: 1))
         let heard = Heard()
-        let relay = try #require(InputRelay(format: format, blockFrames: 2048) { heard.take($0) })
+        let relay = try #require(InputRelay(format: format, blockFrames: 2048) { buffer, _ in heard.take(buffer) })
         relay.push(try ramp(format, start: 0, frames: 512))
         relay.finish()
         relay.finish()
@@ -89,7 +89,7 @@ import Testing
         let queue = DispatchQueue(label: "test.relay")
         if queueWakesLate { queue.async { Thread.sleep(forTimeInterval: 0.02) } }
         // The ring holds 480 frames.
-        let relay = try #require(InputRelay(format: format, blockFrames: 100, seconds: 0.01, queue: queue) { buffer in
+        let relay = try #require(InputRelay(format: format, blockFrames: 100, seconds: 0.01, queue: queue) { buffer, _ in
             entered.signal()
             gate.wait()
             gate.signal()
@@ -117,7 +117,7 @@ import Testing
         let first = OSAllocatedUnfairLock(initialState: 0)
         let relay = try #require(InputRelay(
             format: format, blockFrames: 512, held: true, onFirstAudio: { first.withLock { $0 += 1 } }
-        ) { heard.take($0) })
+        ) { buffer, _ in heard.take(buffer) })
         let start = 5000.0
         for index in 0..<2 { relay.push(try ramp(format, start: index * 1000, frames: 1000), at: start + Double(index * 1000) / Self.rate) }
         #expect(heard.count == 0)
@@ -135,7 +135,7 @@ import Testing
     @Test func releaseAfterAGapKeepsEverything() throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
         let heard = Heard()
-        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { heard.take($0) })
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { buffer, _ in heard.take(buffer) })
         relay.push(try ramp(format, start: 0, frames: 600), at: 10)
         relay.release(after: 9.5)
         relay.finish()
@@ -148,7 +148,7 @@ import Testing
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
         let zeros = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 600))
         zeros.frameLength = 600
-        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true, waitsForSound: waits) { _ in })
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true, waitsForSound: waits) { _, _ in })
         relay.push(zeros, at: 10)
         #expect(relay.firstSound == nil && relay.isRunning)
         #expect(relay.span.start == (waits ? nil : 10))
@@ -162,10 +162,32 @@ import Testing
     @Test func aHeldRelayThatIsNeverReleasedDeliversNothing() throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
         let heard = Heard()
-        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { heard.take($0) })
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true) { buffer, _ in heard.take(buffer) })
         relay.push(try ramp(format, start: 0, frames: 5000), at: 1)
         relay.finish()
         #expect(heard.count == 0)
+    }
+
+    /// A block never reaches over a hole, and says when its first frame was heard.
+    @Test func blocksCarryTheirTimeAcrossAHole() throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let blocks = OSAllocatedUnfairLock<[(first: Float, frames: Int, time: Double)]>(initialState: [])
+        let relay = try #require(InputRelay(format: format, blockFrames: 512) { buffer, time in
+            let first = buffer.floatChannelData![0][0], frames = Int(buffer.frameLength)
+            blocks.withLock { $0.append((first, frames, time)) }
+        })
+        // 1,200 frames from 10 s on, a second of nothing, 600 more; then the clock is 5 ms off, which is no hole.
+        for index in 0..<2 { relay.push(try ramp(format, start: index * 600, frames: 600), at: 10 + Double(index * 600) / Self.rate) }
+        relay.push(try ramp(format, start: 1200, frames: 600), at: 11.025)
+        relay.push(try ramp(format, start: 1800, frames: 600), at: 11.0425)
+        relay.finish()
+        let heard = blocks.withLock { $0 }
+        #expect(heard.map(\.frames) == [512, 512, 176, 512, 512, 176])
+        #expect(heard.map(\.first) == [0, 512, 1024, 1200, 1712, 2224])
+        for (block, time) in zip(heard, [10, 10 + 512 / Self.rate, 10 + 1024 / Self.rate]) { #expect(abs(block.time - time) < 1e-6) }
+        // Up to 5 ms after the first reference: the latest one counts.
+        #expect(heard[3].time > 11.02 && heard[3].time < 11.035)
+        #expect(abs(heard[5].time - (11.0425 + 424 / Self.rate)) < 1e-6)
     }
 
     /// The whole path but the device: a wide microphone into a mono AAC file.
@@ -177,7 +199,7 @@ import Testing
             let file = try AudioFormat.openAACFile(at: url, sampleRate: 44_100, channels: 3)
             let writer = try #require(TapWriter(file: file, sourceFormat: format, bufferSize: 2048))
             let failed = RenderFlag()
-            let relay = try #require(InputRelay(format: format, blockFrames: 2048) { buffer in
+            let relay = try #require(InputRelay(format: format, blockFrames: 2048) { buffer, _ in
                 do { _ = try writer.write(buffer) } catch { failed.raise() }
             })
             for index in 0..<100 {

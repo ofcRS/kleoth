@@ -48,8 +48,12 @@ final class InputUnit: MicrophoneUnit {
     /// usually 512.
     private static let maximumFrames: UInt32 = 8192
 
+    /// How long the writer may stand still before frames are lost.
+    private let ringSeconds: Double
+
     /// Opens `device` without starting it.
-    init(device: AudioObjectID) throws {
+    init(device: AudioObjectID, ringSeconds: Double = 4) throws {
+        self.ringSeconds = ringSeconds
         // Before the unit reads its format: a change from here on is noticed.
         let signature = Signature(device)
         var description = AudioComponentDescription(
@@ -104,7 +108,7 @@ final class InputUnit: MicrophoneUnit {
     ) throws {
         guard context == nil, !stopped else { return }
         guard let relay = InputRelay(
-            format: format, blockFrames: blockFrames, held: held, waitsForSound: waitsForSound,
+            format: format, blockFrames: blockFrames, seconds: ringSeconds, held: held, waitsForSound: waitsForSound,
             onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer
         ),
               let scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.maximumFrames)
@@ -147,6 +151,7 @@ final class InputUnit: MicrophoneUnit {
         context = nil
     }
 
+    var bufferStart: Double? { relay?.firstBuffer }
     var audioStart: Double? { relay?.span.start }
     var audioEnd: Double? { relay?.span.end }
     var firstSound: Double? { relay?.firstSound }
@@ -262,7 +267,22 @@ private let inputUnitCallback: AURenderCallback = { context, flags, time, _, fra
 /// Bluetooth headset nobody holds sends them until its link is up, 0.7 to 1.8 s
 /// after the start (measured 2026-12-27).
 final class InputRelay: @unchecked Sendable {
-    typealias Handler = @Sendable (AVAudioPCMBuffer) -> Void
+    /// A block and the host time of its first frame, in seconds.
+    typealias Handler = @Sendable (AVAudioPCMBuffer, Double) -> Void
+
+    /// Frames that followed each other without a hole. `reference` is a frame
+    /// whose host time is known: the latest one, so a clock that drifts doesn't add up.
+    private struct Stretch {
+        var first: Int
+        var reference: Int
+        var time: Double
+    }
+
+    /// Room made up front: the render thread never allocates.
+    private static let mostStretches = 256
+
+    /// A buffer this much later than the end of the last one starts a new stretch.
+    private static let hole = 0.02
 
     private let lock = OSAllocatedUnfairLock()
     private let queue: DispatchQueue
@@ -283,7 +303,11 @@ final class InputRelay: @unchecked Sendable {
     private var finished = false
     private var held: Bool
     private var announced = false
-    private var isFed = false
+    private var fedSince: Double?
+    /// The one being read first; more than one only while a hole waits in the ring.
+    private var stretches: [Stretch] = []
+    /// Where the next buffer belongs if nothing is missing before it.
+    private var expected = 0.0
     private var sound: Double?
     private let waitsForSound: Bool
     private var start: Double?
@@ -305,6 +329,7 @@ final class InputRelay: @unchecked Sendable {
         self.held = held
         self.waitsForSound = waitsForSound
         self.onFirstAudio = onFirstAudio
+        stretches.reserveCapacity(Self.mostStretches)
         sampleRate = format.sampleRate
         channels = Int(format.channelCount)
         capacity = max(Int(format.sampleRate * seconds), Int(blockFrames) * 2)
@@ -320,19 +345,31 @@ final class InputRelay: @unchecked Sendable {
         samples.deallocate()
     }
 
-    /// Render thread. `time` = the first frame's host time, in seconds.
-    func push(_ buffer: AVAudioPCMBuffer, at time: Double = 0) {
+    /// Render thread. `time` = the first frame's host time, in seconds; nil =
+    /// right after the last one.
+    func push(_ buffer: AVAudioPCMBuffer, at hostTime: Double? = nil) {
         guard let planes = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
         lock.lock()
         guard !finished else { return lock.unlock() }
-        isFed = true
+        let time = hostTime ?? end ?? 0
+        if fedSince == nil { fedSince = time }
         if sound == nil, !Self.isZero(planes, channels: channels, frames: frames) { sound = time }
         if held, waitsForSound, sound == nil { return lock.unlock() }
         if start == nil { start = time }
         end = time + Double(frames) / sampleRate
         // `read` is ahead of `written` while released frames are still to be skipped.
         let count = min(frames, capacity - max(0, written - read))
+        if count > 0 {
+            if stretches.isEmpty || (abs(time - expected) > Self.hole && stretches.count < Self.mostStretches) {
+                stretches.append(Stretch(first: written, reference: written, time: time))
+            } else {
+                stretches[stretches.count - 1].reference = written
+                stretches[stretches.count - 1].time = time
+            }
+            // What didn't fit is a hole too.
+            expected = count < frames ? -.infinity : time + Double(frames) / sampleRate
+        }
         let position = written % capacity
         let first = min(count, capacity - position)
         for channel in 0..<channels {
@@ -386,7 +423,14 @@ final class InputRelay: @unchecked Sendable {
     var isRunning: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return isFed
+        return fedSince != nil
+    }
+
+    /// Host time of the first buffer, zeros or not.
+    var firstBuffer: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fedSince
     }
 
     /// Delivers everything pushed so far, the last short block included, and
@@ -419,8 +463,13 @@ final class InputRelay: @unchecked Sendable {
                 if isFirst { onFirstAudio() }
                 return
             }
-            let count = min(written - read, blockFrames)
-            guard count == blockFrames || (all && count > 0) else { return lock.unlock() }
+            while stretches.count > 1, stretches[1].first <= read { stretches.removeFirst() }
+            // A block never reaches over a hole.
+            let isCut = stretches.count > 1
+            let count = min((isCut ? stretches[1].first : written) - read, blockFrames)
+            guard count == blockFrames || ((all || isCut) && count > 0) else { return lock.unlock() }
+            let stretch = stretches[0]
+            let time = stretch.time + Double(read - stretch.reference) / sampleRate
             let position = read % capacity
             let first = min(count, capacity - position)
             for channel in 0..<channels {
@@ -431,7 +480,7 @@ final class InputRelay: @unchecked Sendable {
             read += count
             lock.unlock()
             block.frameLength = AVAudioFrameCount(count)
-            handler(block)
+            handler(block, time)
         }
     }
 }
