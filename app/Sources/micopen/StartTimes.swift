@@ -9,6 +9,11 @@ import KleothCapture
 /// already holds in call mode. On macOS 27 an engine then waits 3 s for a mode
 /// change that never comes. Without such an app, hold the microphone from a
 /// second process first: `micopen 60 & sleep 5; micopen --start-times`.
+/// A headset nobody holds sends buffers of zeros until its link is up, about a
+/// second after the start: "first sound" is the first buffer that isn't.
+///
+/// The engine here isn't started again after a configuration change, as the app's
+/// are, so with a headset nobody holds it can end with "none in 6 s".
 ///
 /// Prints kinds of devices, rates and times; no names, no audio.
 @MainActor
@@ -26,16 +31,18 @@ enum StartTimes {
         var start: Double
         /// Call to the first captured sample; nil = none within 6 s.
         var firstAudio: Double?
+        /// Call to the first block that isn't zeros, to about a block (0.13 s at 16 kHz).
+        var firstSound: Double?
     }
 
     private static func report(_ name: String, _ times: Times?) {
         guard let times else { return print("\(name): did not start") }
-        let audio = times.firstAudio.map { "\(Int($0 * 1000)) ms" } ?? "none in 6 s"
+        func text(_ time: Double?) -> String { time.map { "\(Int($0 * 1000)) ms" } ?? "none in 6 s" }
         let waited = times.start > 2.5 ? "   <- waited" : ""
         let during = rate(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice))
         Thread.sleep(forTimeInterval: 3)
         let after = rate(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice))
-        print("\(name): start returned after \(Int(times.start * 1000)) ms, first audio after \(audio); output at \(Int(during)) Hz, 3 s later \(Int(after)) Hz\(waited)")
+        print("\(name): start returned after \(Int(times.start * 1000)) ms, first audio after \(text(times.firstAudio)), first sound after about \(text(times.firstSound)); output at \(Int(during)) Hz, 3 s later \(Int(after)) Hz\(waited)")
         fflush(stdout)
     }
 
@@ -51,7 +58,8 @@ enum StartTimes {
             return nil
         }
         let start = seconds(pressed.duration(to: clock.now))
-        return Times(start: start, firstAudio: firstAudio(since: pressed) { capture.capturedSeconds })
+        let first = first(since: pressed, captured: { capture.capturedSeconds }, isSound: { capture.currentLevel > 0 })
+        return Times(start: start, firstAudio: first.audio, firstSound: first.sound)
     }
 
     private static func engine() -> Times? {
@@ -65,7 +73,7 @@ enum StartTimes {
         do {
             try catchingObjCExceptions {
                 input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
-                    captured.add(Double(buffer.frameLength) / buffer.format.sampleRate)
+                    captured.add(buffer)
                 }
             }
             engine.prepare()
@@ -75,20 +83,25 @@ enum StartTimes {
             return nil
         }
         let start = seconds(pressed.duration(to: clock.now))
-        let first = firstAudio(since: pressed) { captured.seconds }
+        let first = first(since: pressed, captured: { captured.seconds }, isSound: { captured.isSound })
         input.removeTap(onBus: 0)
         engine.stop()
-        return Times(start: start, firstAudio: first)
+        return Times(start: start, firstAudio: first.audio, firstSound: first.sound)
     }
 
-    /// When the first block arrives, minus what it holds.
-    private static func firstAudio(since pressed: ContinuousClock.Instant, captured: () -> Double) -> Double? {
+    /// When the first block arrives, minus what it holds, and when the first
+    /// one with a sound does.
+    private static func first(
+        since pressed: ContinuousClock.Instant, captured: () -> Double, isSound: () -> Bool
+    ) -> (audio: Double?, sound: Double?) {
         let clock = ContinuousClock()
+        var audio: Double?
         while true {
             let elapsed = seconds(pressed.duration(to: clock.now))
             let held = captured()
-            if held > 0 { return max(0, elapsed - held) }
-            if elapsed > 6 { return nil }
+            if audio == nil, held > 0 { audio = max(0, elapsed - held) }
+            if isSound() { return (audio, elapsed) }
+            if elapsed > 6 { return (audio, nil) }
             // The run loop, not a sleep: Core Audio tells a command-line process about changes there.
             RunLoop.current.run(until: Date().addingTimeInterval(0.001))
         }
@@ -97,15 +110,24 @@ enum StartTimes {
     private final class Captured: @unchecked Sendable {
         private let lock = NSLock()
         private var total = 0.0
-        func add(_ seconds: Double) { lock.withLock { total += seconds } }
+        private var sound = false
+        func add(_ buffer: AVAudioPCMBuffer) {
+            let samples = buffer.floatChannelData.map { UnsafeBufferPointer(start: $0[0], count: Int(buffer.frameLength)) }
+            let hasSound = samples?.contains { $0 != 0 } ?? false
+            lock.withLock {
+                total += Double(buffer.frameLength) / buffer.format.sampleRate
+                if hasSound { sound = true }
+            }
+        }
         var seconds: Double { lock.withLock { total } }
+        var isSound: Bool { lock.withLock { sound } }
     }
 
     private static func seconds(_ duration: Duration) -> Double { duration / .seconds(1) }
 
     // MARK: - Devices
 
-    private static func read<Value>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: Value) -> Value {
+    private static func read<Value: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: Value) -> Value {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var value = initial
         var size = UInt32(MemoryLayout<Value>.size)
