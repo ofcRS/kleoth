@@ -569,8 +569,8 @@ final class DictationController: ObservableObject {
         target = DictationTarget.frontmost()
         // Acknowledge the press on its first frame, BEFORE the mic opens: the
         // resting capsule hops out of its edge (no words, no bars).
-        // `DictationCapture.start()` now builds a fresh engine per session
-        // (~200 ms on a Bluetooth headset — see its type comment) and the hop
+        // `DictationCapture.start()` opens the microphone anew each session
+        // (~100 ms for a built-in one — see its type comment) and the hop
         // must not wait for it. `.listening` grows out of it at `minHold`; a
         // discarded tap sinks it back (`handleCancelled`); a start failure
         // replaces it with the `.failed` pill below.
@@ -676,6 +676,11 @@ final class DictationController: ObservableObject {
         let clip: DictationCaptureResult?
         do {
             clip = try capture.stop(minimumSeconds: DictationDefaults.minimumUtterance)
+        } catch DictationCaptureError.nothingRecorded {
+            // Held long enough to speak: never closed without a word.
+            pill.show(.failed(.message(DictationCaptureError.nothingRecorded.localizedDescription)))
+            endSession()
+            return
         } catch {
             // `.writeFailed` with zero frames: the stream died under us.
             pill.show(.failed(.message("The microphone stream was interrupted.")))
@@ -1085,7 +1090,7 @@ final class DictationController: ObservableObject {
         // it is partial instead of letting a truncated sentence look finished.
         var warning = plan.warning
             ?? polish.result.fallbackReason
-            ?? (job.interrupted ? "The microphone changed mid-dictation — only part was captured." : nil)
+            ?? (job.interrupted ? "The microphone was interrupted — only part was recorded." : nil)
         do {
             try await inserter.insert(plan.text, pressTimeTarget: job.target ?? .frontmost())
         } catch let insertion as TextInsertionError where insertion.textLeftOnClipboard {

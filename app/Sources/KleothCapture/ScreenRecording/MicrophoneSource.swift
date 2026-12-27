@@ -21,7 +21,7 @@ import os
 /// `AVAudioNode` bus allows exactly one tap, and a screen recording must be
 /// able to start while a meeting and a dictation are already running. Two
 /// concurrent engines on one device are proven on this project
-/// (`DictationCapture.swift:55-60`); three is the extrapolation the manual
+/// (probed 2026-09-03); three is the extrapolation the manual
 /// checklist verifies (§8 #11).
 ///
 /// Format: converted to 48 kHz Float32 **interleaved** at `min(sourceChannels, 2)`
@@ -96,11 +96,11 @@ final class MicrophoneSource: @unchecked Sendable {
         guard !running else { return }
         let input = engine.inputNode
         // The user's microphone pick, before the format is read — see
-        // `DictationCapture.start()` / `InputDevices`.
+        // `InputDevices`.
         InputDevices.select(inputDeviceId, on: engine)
         // The HARDWARE format (`inputFormat`) — `outputFormat` goes stale when
         // the default input device changes under an idle engine, and a tap at
-        // the stale format raises (see `DictationCapture.start()`).
+        // the stale format raises (the 2026-09-06 crashes).
         let format = input.inputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
             throw DictationCaptureError.noInputDevice
@@ -138,8 +138,7 @@ final class MicrophoneSource: @unchecked Sendable {
         engine.stop()
         removeConfigurationObserver()
         // The tap is gone; drop the meter so a stopped lane cannot leave a
-        // frozen bar behind (`DictationCapture.handleConfigurationChange`'s
-        // lesson: a stale RMS reads as a live mic).
+        // frozen bar behind (a stale RMS reads as a live mic).
         level.reset()
     }
 
@@ -203,7 +202,7 @@ final class MicrophoneSource: @unchecked Sendable {
     }
 
     /// - Throws: ``ObjCExceptionError`` when AVFoundation raises on a format
-    ///   that does not match the hardware (see `DictationCapture.installTap`).
+    ///   that does not match the hardware (see ``catchingObjCExceptions(_:)``).
     private func install(_ converter: Converter, format: AVAudioFormat) throws {
         let rings = rings
         let clock = clock
@@ -278,9 +277,8 @@ final class MicrophoneSource: @unchecked Sendable {
     }
 
     /// The input device (or its format) changed under a live recording:
-    /// reinstall the tap at the node's new format and restart the engine, the
-    /// `DictationCapture.handleConfigurationChange` shape
-    /// (`DictationCapture.swift:399-422`). The recording keeps going either
+    /// reinstall the tap at the node's new format and restart the engine, as
+    /// `MicCapture` does. The recording keeps going either
     /// way — a mic that cannot be reopened just leaves a zero-filled stretch
     /// the summary reports as a `MicGap` — so this never tears the session
     /// down, it only reports.

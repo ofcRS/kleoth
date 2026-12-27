@@ -2,19 +2,22 @@ import Foundation
 import AVFoundation
 import Accelerate
 import KleothCore
+import os
 
 /// Failures a dictation capture can report to the controller.
 public enum DictationCaptureError: Error, Sendable, LocalizedError {
-    /// The input node vends no usable format (no channels or a zero sample
-    /// rate) — typically no input device is selected at all.
+    /// There is no input device, or it has no usable format (no channels or a
+    /// zero sample rate).
     case noInputDevice
     /// Microphone access has been denied for this app in System Settings.
     case microphoneDenied
-    /// `AVAudioEngine.start()` failed.
+    /// The microphone would not open or start.
     case engineFailed(any Error)
     /// The destination file could not be created, or every buffer write failed
     /// and nothing at all was captured.
     case writeFailed
+    /// The user held long enough to speak, and next to nothing was captured.
+    case nothingRecorded
 
     public var errorDescription: String? {
         switch self {
@@ -26,6 +29,8 @@ public enum DictationCaptureError: Error, Sendable, LocalizedError {
             return "Couldn't start the microphone (\(error.localizedDescription))."
         case .writeFailed:
             return "Couldn't write the dictation audio."
+        case .nothingRecorded:
+            return "The microphone didn't record. Try again."
         }
     }
 }
@@ -35,10 +40,10 @@ public struct DictationCaptureResult: Sendable {
     public let fileURL: URL
     public let durationSeconds: Double
     public let sampleRate: Double
-    /// `true` when a device switch stopped the capture early
-    /// (`.AVAudioEngineConfigurationChange`): the clip is whatever was written
-    /// before the switch, so the caller must say it is partial rather than let
-    /// a truncated sentence look complete.
+    /// `true` when a noticeable part is missing (``ClipVerdict``): a device
+    /// change stopped the capture early or cost too much of it, or the first
+    /// audio came late. The caller must say so rather than let a truncated
+    /// sentence look complete.
     public let interrupted: Bool
 
     public init(fileURL: URL, durationSeconds: Double, sampleRate: Double, interrupted: Bool = false) {
@@ -49,44 +54,60 @@ public struct DictationCaptureResult: Sendable {
     }
 }
 
-/// Captures one dictation utterance through its **own** `AVAudioEngine` input
-/// tap, writing speech-rate (64 kbps) AAC to a temp file.
+/// Captures one dictation utterance through an ``InputUnit`` of its **own**,
+/// writing speech-rate (64 kbps) AAC to a temp file.
 ///
-/// A separate engine — rather than a second tap on `MicCapture`'s bus — is the
-/// only non-invasive option: `AVAudioNode` allows a single tap per bus, and a
-/// dictation must be able to start while a meeting recording is already
-/// running. A probe on this Mac confirmed two engines on one input device both
-/// start and both receive the live stream (accepted v1 consequence: words
-/// dictated during a meeting also land in that meeting's `mic.m4a`).
+/// Its own unit, because a dictation must be able to start while a meeting
+/// recording is already running on the same device (accepted v1 consequence:
+/// words dictated during a meeting also land in that meeting's `mic.m4a`).
 ///
-/// The render callback is allocation-free: it writes the incoming buffer to a
-/// preopened `AVAudioFile` and stores into two heap words (``RenderLevel`` for
-/// the meter, ``RenderCounter`` for the frame total), with a ``RenderFlag`` for
-/// write failure. The rich outcome is assembled in ``stop(minimumSeconds:)``,
-/// after `engine.stop()` has quiesced that thread.
+/// Not an `AVAudioEngine` since 2026-12-27: with a Bluetooth headset another
+/// app holds in call mode, an engine's start waited 3 s every time and a
+/// push-to-talk press was over before the microphone opened (see ``InputUnit``).
+///
+/// Buffers are written on the unit's queue into a preopened `AVAudioFile`; two
+/// heap words (``RenderLevel`` for the meter, ``RenderCounter`` for the frame
+/// total) and a ``RenderFlag`` for write failure go with them. The rich outcome
+/// is assembled in ``stop(minimumSeconds:)``, after `InputUnit.stop()` has
+/// delivered the last buffer.
 ///
 /// The type is deliberately **not** `Sendable`: it is created by, and read only
-/// from, the `@MainActor` dictation controller. The pieces the render thread
+/// from, the `@MainActor` dictation controller. The pieces the unit's queue
 /// touches are the `@unchecked Sendable` heap words above.
 ///
-/// The `AVAudioEngine` is **per session, not per instance**. An engine whose
-/// `inputNode` has been touched keeps its input audio unit — and with it the
-/// input device — alive until the engine object itself is deallocated;
-/// `engine.stop()` does not let go. On a Bluetooth headset that alone pins the
-/// link in the hands-free profile (16 kHz mic, phone-quality playback), so a
-/// long-lived engine left every headset "uglified" after a dictation until
-/// Kleoth was quit. Probed 2026-09-07 with a WH-1000XM5: the output stayed at
-/// 16 kHz for as long as a stopped engine existed (even one that was never
-/// started, only its input format read) and returned to 44.1 kHz within a
-/// second of the engine being freed. A fresh engine costs ~150 ms more at
-/// chord-down on that headset (~200 ms vs ~55 ms warm), which the controller
-/// hides by acknowledging the press before the mic opens.
+/// The unit is **per session, not per instance**: whatever keeps an input
+/// device open pins a Bluetooth headset in the hands-free profile (16 kHz mic,
+/// phone-quality playback). Probed 2026-09-07 with a WH-1000XM5 and an engine:
+/// the output stayed at 16 kHz for as long as a stopped engine existed.
 @available(macOS 14.4, *)
 public final class DictationCapture {
-    /// The engine of the session in flight. Created in `start()`, released by
-    /// `quiesce()` on every exit — see the type comment for why it must die
+    /// The microphone of the session in flight. Opened in `start()`, released
+    /// by `quiesce()` on every exit — see the type comment for why it must go
     /// with the session.
-    private var engine: AVAudioEngine?
+    private var input: (any MicrophoneUnit)?
+
+    /// The next microphone while one replaces another: it runs, `held`, until
+    /// its first audio, and `input` goes on until then.
+    private var successor: (unit: any MicrophoneUnit, followsDefault: Bool)?
+    /// When `successor` was open.
+    private var successorSince = 0.0
+
+    /// `input` was muted: it can't bring usable audio any more.
+    private var isInputSpent = false
+
+    /// Core Audio restarted and `input` still carries a device id from before.
+    private var isInputIdStale = false
+
+    /// When the search for a working microphone began; nil = none is on.
+    private var searchingSince: Double?
+    /// Only the last timer of a search counts.
+    private var searchTurn = 0
+
+    private let microphones: Microphones
+
+    /// The session is on the system input and follows it when it changes: no
+    /// pick, or a picked microphone that isn't there (any more).
+    private var followsDefault = true
 
     /// Destination for the session in flight. Released in `stop`/`cancel`,
     /// which flushes and closes the AAC file.
@@ -96,34 +117,37 @@ public final class DictationCapture {
     private var currentURL: URL?
 
     /// Native sample rate of the tap, captured at `start` so the duration can
-    /// be derived from the frame count without touching the engine again.
+    /// be derived from the frame count.
     private var captureSampleRate: Double = AudioFormat.defaultSampleRate
 
     /// `true` between a successful `start()` and `stop`/`cancel`.
     private var running = false
 
-    /// Raised when a device switch quiesced this session early; read out into
-    /// ``DictationCaptureResult/interrupted`` by `stop`. Main-thread only (the
-    /// notification is delivered on `OperationQueue.main`).
-    private var interrupted = false
+    /// Raised when no microphone was left for this session; read out into
+    /// ``DictationCaptureResult/interrupted`` by `stop`. Main-thread only (device
+    /// changes hop there).
+    private(set) var interrupted = false
 
-    /// Raised (write-only) by the render callback when a buffer write fails.
+    /// Raised (write-only) by the unit's queue when a buffer write fails.
     private let writeFailed = RenderFlag()
     /// Latest buffer RMS, for the pill's level meter.
     private let level = RenderLevel()
     /// Total frames handed to the writer, for the clip duration.
     private let frames = RenderCounter()
 
-    /// Observer for `.AVAudioEngineConfigurationChange` (device switch).
-    private var configurationObserver: (any NSObjectProtocol)?
+    /// Host seconds: when `start()` was called, and the first audio and the
+    /// first sound of a microphone that has been replaced since.
+    private var startedAt = 0.0
+    private var firstAudioAt: Double?
+    private var firstSoundAt: Double?
+    /// Seconds between two microphones that had both sent only zeros so far.
+    private var wakingGap = 0.0
 
-    public init() {}
+    private static let log = Logger(subsystem: "dev.kleoth", category: "Dictation")
 
-    deinit {
-        if let configurationObserver {
-            NotificationCenter.default.removeObserver(configurationObserver)
-        }
-    }
+    public convenience init() { self.init(microphones: Microphones()) }
+
+    init(microphones: Microphones) { self.microphones = microphones }
 
     /// `true` while a capture session is in flight.
     public var isRunning: Bool { running }
@@ -131,7 +155,7 @@ public final class DictationCapture {
     /// The microphone to open — a CoreAudio device UID from Settings or the
     /// pill's menu — or nil for the system input. Read once per `start()`;
     /// a change takes effect on the next session. A pick that is not
-    /// connected falls back to the system input (`InputDevices.select`).
+    /// connected falls back to the system input (`InputDevices.captureDevice`).
     public var inputDeviceId: String?
 
     /// Raw RMS of the latest captured buffer, clamped to `0…1`.
@@ -142,11 +166,21 @@ public final class DictationCapture {
         min(max(level.value, 0), 1)
     }
 
+    /// Seconds captured so far. The same benign race as ``currentLevel``.
+    public var capturedSeconds: Double {
+        captureSampleRate > 0 ? Double(frames.value) / captureSampleRate : 0
+    }
+
+    /// Seconds from `start()` to the first sound that isn't digital silence; nil
+    /// = none yet. A Bluetooth headset sends zeros until its link is up.
+    public var firstSoundSeconds: Double? {
+        (firstSoundAt ?? input?.firstSound).map { $0 - startedAt }
+    }
+
     /// Starts capturing into a fresh temp file and returns its URL.
     ///
     /// Every precondition is checked **before** any state is mutated, and the
-    /// engine-start failure path removes the tap and deletes the file it just
-    /// created, so a throw always leaves the instance idle with no temp file
+    /// failure path of the start deletes the file it just created, so a throw always leaves the instance idle with no temp file
     /// behind. Calling `start()` while already running returns the in-flight
     /// URL unchanged.
     @discardableResult
@@ -154,32 +188,22 @@ public final class DictationCapture {
         if running, let currentURL { return currentURL }
 
         // 1. Permission. `.denied` is the only status that can never produce
-        //    audio; `.notDetermined` triggers the system prompt on engine start.
-        guard AVCaptureDevice.authorizationStatus(for: .audio) != .denied else {
+        //    audio; `.notDetermined` triggers the system prompt on start.
+        guard !microphones.isDenied() else {
             throw DictationCaptureError.microphoneDenied
         }
 
-        // 2. A fresh engine and a usable input format (no device selected ⇒
-        //    0 channels / 0 Hz). The engine is a local until the session is
-        //    live, so every throw below frees it — and with it the input
-        //    device (see the type comment). `inputFormat`, NOT `outputFormat`:
-        //    the output bus keeps the format of the last run, so after the
-        //    default input device changed while an engine was idle (a
-        //    Bluetooth headset connecting) it still said 48 kHz while the
-        //    hardware was at 44.1 kHz, and `installTap` at that format raises
-        //    an NSException — the 2026-09-06 crashes. The input bus follows
-        //    the hardware (probed: stale 48 k output vs correct 44.1 k input).
-        quiesce()   // never two engines
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        // The user's microphone pick, applied to THIS engine before its
-        // format is read: the unit behind the input node reports the picked
-        // device's format from then on (probed — see `InputDevices`).
-        InputDevices.select(inputDeviceId, on: engine)
-        let format = input.inputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else {
+        // 2. The microphone, opened but not running. A local until the session
+        //    is live, so every throw below frees it (see the type comment).
+        quiesce()   // never two sessions
+        startedAt = microphones.now()
+        firstAudioAt = nil
+        firstSoundAt = nil
+        wakingGap = 0
+        guard let device = microphones.find(inputDeviceId) else {
             throw DictationCaptureError.noInputDevice
         }
+        let (unit, followsDefault) = try open(device.id, isPick: device.isPick)
 
         // 3. Destination. Opened up front so the render thread never touches
         //    the file-creation path.
@@ -194,8 +218,8 @@ public final class DictationCapture {
         do {
             audioFile = try AudioFormat.openAACFile(
                 at: url,
-                sampleRate: format.sampleRate,
-                channels: Int(format.channelCount),
+                sampleRate: unit.format.sampleRate,
+                channels: Int(unit.format.channelCount),
                 bitRate: DictationDefaults.captureBitRate
             )
         } catch {
@@ -208,58 +232,56 @@ public final class DictationCapture {
         frames.reset()
         interrupted = false
 
-        guard let writer = TapWriter(file: audioFile, sourceFormat: format, bufferSize: Self.tapBufferSize) else {
-            Self.discard(url)
-            throw DictationCaptureError.writeFailed
-        }
         do {
-            try installTap(writer, on: engine)
+            try start(unit, held: false, writingTo: audioFile)
         } catch {
-            // AVFoundation refused the tap (format mismatch): a `.failed` pill,
-            // not a swallowed NSException that kills the app a moment later.
+            // Roll all the way back: no file, no unit (it is freed with this
+            // scope), instance still reusable.
             Self.discard(url)
-            throw DictationCaptureError.engineFailed(error)
+            throw error
         }
 
-        do {
-            engine.prepare()
-            try engine.start()
-        } catch {
-            // Roll all the way back: no tap, no file, no engine (it is freed
-            // with this scope), instance still reusable.
-            input.removeTap(onBus: 0)
-            tapFormat = nil
-            Self.discard(url)
-            throw DictationCaptureError.engineFailed(error)
-        }
-
-        self.engine = engine
+        input = unit
+        self.followsDefault = followsDefault
         file = audioFile
         currentURL = url
         // Frames are counted at the FILE's rate (see `TapWriter.write`), so the
         // duration stays right even if the device — and its rate — changes.
         captureSampleRate = audioFile.processingFormat.sampleRate
         running = true
-        observeConfigurationChange(engine)
+        let milliseconds = Int((microphones.now() - startedAt) * 1000)
+        Self.log.info("microphone open in \(milliseconds, privacy: .public) ms, \(unit.format.sampleRate, privacy: .public) Hz, \(unit.format.channelCount, privacy: .public) ch")
         return url
     }
 
-    private static let tapBufferSize: AVAudioFrameCount = 2048
+    private static let blockFrames: AVAudioFrameCount = 2048
 
-    /// Installs the render callback: one converted file write plus two
-    /// heap-word stores. No allocation, no locking, no await.
-    ///
-    /// - Throws: ``ObjCExceptionError`` when AVFoundation raises (the format
-    ///   does not match the hardware). `installTap` is documented to raise;
-    ///   left uncaught, the exception is swallowed by AppKit and the process
-    ///   crashes on its next main-actor check.
-    private func installTap(_ writer: TapWriter, on engine: AVAudioEngine) throws {
+    /// The picked microphone, or the system input when the pick would not open.
+    private func open(_ device: AudioObjectID, isPick: Bool) throws -> (unit: any MicrophoneUnit, followsDefault: Bool) {
+        do {
+            return (try microphones.open(device), !isPick)
+        } catch {
+            if isPick, let fallback = microphones.systemInput(), fallback != device {
+                Self.log.error("the picked microphone did not open (\(error.localizedDescription, privacy: .public)): using the system input")
+                if let unit = try? microphones.open(fallback) { return (unit, true) }
+            }
+            throw error as? DictationCaptureError ?? .engineFailed(error)
+        }
+    }
+
+    /// Starts `unit` into `file`: one converted file write plus two heap-word
+    /// stores a block, on the unit's queue.
+    private func start(_ unit: any MicrophoneUnit, held: Bool, waitsForSound: Bool = false, writingTo file: AVAudioFile) throws {
+        guard let writer = TapWriter(file: file, sourceFormat: unit.format, bufferSize: Self.blockFrames) else {
+            throw DictationCaptureError.writeFailed
+        }
         let failed = writeFailed
         let meter = level
         let counter = frames
-        let input = engine.inputNode
-        try catchingObjCExceptions {
-            input.installTap(onBus: 0, bufferSize: Self.tapBufferSize, format: writer.sourceFormat) { @Sendable buffer, _ in
+        let box = OwnerBox(self)
+        let id = ObjectIdentifier(unit)
+        do {
+            try unit.start(held: held, waitsForSound: waitsForSound, blockFrames: Self.blockFrames, onBuffer: { buffer in
                 let written: AVAudioFrameCount
                 do {
                     written = try writer.write(buffer)
@@ -276,29 +298,36 @@ public final class DictationCapture {
                     vDSP_measqv(data[0], 1, &meanSquare, vDSP_Length(frameLength))
                     meter.store(meanSquare > 0 ? sqrt(meanSquare) : 0)
                 }
-            }
+            }, onEvent: { event in
+                DispatchQueue.main.async { box.owner?.handle(event, from: id) }
+            })
+        } catch {
+            throw DictationCaptureError.engineFailed(error)
         }
-        tapFormat = writer.sourceFormat   // only once AVFoundation accepted it
     }
 
-    /// Stops the engine, finalizes the file, and describes the clip.
+    /// Stops the microphone, finalizes the file, and describes the clip.
     ///
-    /// Returns `nil` — deleting the file — when nothing was captured or the
-    /// clip is shorter than `minimumSeconds` (a chord tapped by accident must
-    /// never reach the network). Throws ``DictationCaptureError/writeFailed``
-    /// only when the render thread reported a failure *and* no frames at all
+    /// Returns `nil` — deleting the file — for a chord tapped by accident
+    /// (shorter than `minimumSeconds`: it must never reach the network). After
+    /// a hold long enough to speak the same clip throws
+    /// ``DictationCaptureError/nothingRecorded`` (``ClipVerdict``). Throws
+    /// ``DictationCaptureError/writeFailed`` only when the writer reported a failure *and* no frames at all
     /// made it to disk; a partial write keeps whatever was captured.
     public func stop(minimumSeconds: Double) throws -> DictationCaptureResult? {
         guard running else { return nil }
         let url = currentURL
+        let held = microphones.now() - startedAt
 
-        quiesce()
-        // Releasing the last reference flushes and closes the AAC file. The
-        // flag/counter are read only after this point.
+        let trouble = quiesce()
+        let lead = firstAudioAt.map { $0 - startedAt }
+        // Closed here, its last packets written, not when the last reference
+        // goes (`close()` is macOS 15+; on 14, the release). The flag/counter
+        // are read only after this point.
+        if #available(macOS 15.0, *) { file?.close() }
         file = nil
         running = false
         currentURL = nil
-        removeConfigurationObserver()
 
         let frameCount = frames.value
         let didFail = writeFailed.isRaised
@@ -314,26 +343,33 @@ public final class DictationCapture {
         }
 
         let duration = rate > 0 ? Double(frameCount) / rate : 0
-        guard frameCount > 0, duration >= minimumSeconds else {
+        let verdict = ClipVerdict.judge(held: held, lead: lead, wakingGap: wakingGap, captured: duration, minimum: minimumSeconds)
+        Self.log.info("captured \(duration, format: .fixed(precision: 2), privacy: .public) s in \(held, format: .fixed(precision: 2), privacy: .public) s, first audio after \(lead ?? -1, format: .fixed(precision: 2), privacy: .public) s, first sound after \(self.firstSoundSeconds ?? -1, format: .fixed(precision: 2), privacy: .public) s, \(trouble.dropped, privacy: .public) frames dropped, \(trouble.failed, privacy: .public) reads failed")
+        switch verdict {
+        case .tooShort:
             Self.discard(url)
             return nil
+        case .missed:
+            Self.discard(url)
+            throw DictationCaptureError.nothingRecorded
+        case .partial, .whole:
+            break
         }
         return DictationCaptureResult(
             fileURL: url,
             durationSeconds: duration,
             sampleRate: rate,
-            interrupted: wasInterrupted
+            interrupted: wasInterrupted || verdict == .partial
         )
     }
 
-    /// Stops the engine and deletes the clip. Idempotent.
+    /// Stops the microphone and deletes the clip. Idempotent.
     public func cancel() {
         let url = currentURL
         quiesce()
         file = nil
         running = false
         currentURL = nil
-        removeConfigurationObserver()
         level.reset()
         interrupted = false
         if let url { Self.discard(url) }
@@ -413,99 +449,187 @@ public final class DictationCapture {
         }
     }
 
-    // MARK: - Engine lifecycle
+    // MARK: - The microphone's life
 
-    /// Removes the tap, stops the engine and **releases it** — the release is
-    /// what hands a Bluetooth headset back to its music profile (see the type
-    /// comment). Idempotent; a no-op when no engine is alive.
-    private func quiesce() {
-        guard let engine else { return }
-        if tapFormat != nil {
-            engine.inputNode.removeTap(onBus: 0)
-            tapFormat = nil
-        }
-        engine.stop()
-        self.engine = nil
+    /// Stops the microphone and **releases it** — the release is what hands a
+    /// Bluetooth headset back to its music profile (see the type comment).
+    /// Idempotent. Returns what the microphone could not deliver.
+    @discardableResult
+    private func quiesce() -> (dropped: Int, failed: Int) {
+        // Its audio is all there is since the old one ended.
+        if isInputSpent, let successor, successor.unit.audioStart != nil { handOver(to: successor) }
+        endSearch()
+        guard let input else { return (0, 0) }
+        if firstAudioAt == nil { firstAudioAt = input.audioStart }
+        if firstSoundAt == nil { firstSoundAt = input.firstSound }
+        let trouble = (input.droppedFrames, input.failedRenders)
+        input.stop()
+        self.input = nil
+        isInputSpent = false
+        isInputIdStale = false
+        return trouble
     }
 
-    /// Watches for a device change under the live session — a Bluetooth
-    /// headset switching profiles ~0.1 s after its mic is opened (every cold
-    /// start on such a headset), AirPods connecting, a dock unplugged.
-    private func observeConfigurationChange(_ engine: AVAudioEngine) {
-        removeConfigurationObserver()
-        let box = OwnerBox(self)
-        configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange,
-            object: engine,
-            queue: .main
-        ) { _ in
-            box.owner?.handleConfigurationChange()
+    /// Something changed under a live session: a Bluetooth headset switching
+    /// profiles just after its mic is opened, AirPods connecting, a dock
+    /// unplugged. The right microphone is opened at its new format, converting
+    /// into the already-open file (`TapWriter`), and the clip continues.
+    ///
+    /// The old microphone goes on until the new one has its first sound, so
+    /// one that won't open costs nothing while the old one works, and a headset
+    /// never leaves call mode in between. Only when none works for
+    /// `Microphones.patience` seconds does the session end with `interrupted`,
+    /// keeping whatever was captured.
+    private func handle(_ event: MicrophoneEvent, from id: ObjectIdentifier) {
+        guard running, input != nil else { return }
+        switch event {
+        case .firstAudio:
+            guard let successor, ObjectIdentifier(successor.unit) == id, successor.unit.audioStart != nil else { return }
+            handOver(to: successor)
+        case .changed:
+            findMicrophone()
+        case .serviceRestarted:
+            spendInput()
+            dropSuccessor()
+            isInputIdStale = true
+            openPickAgain()
         }
     }
 
-    /// The device (or its format) changed under a live session: reinstall the
-    /// tap at the node's new format and restart the engine, converting into
-    /// the already-open file (`TapWriter`) so the clip continues seamlessly.
-    /// A change that left the engine running at the same format — the usual
-    /// Bluetooth profile settle — is a no-op. Only when the restart itself
-    /// fails (no input device left, converter unavailable) does the session
-    /// quiesce with `interrupted` set, keeping whatever was captured; the
-    /// meter is zeroed then because the owner polls `currentLevel` at 20 Hz
-    /// and a frozen last-RMS reading keeps the pill looking live.
-    private func handleConfigurationChange() {
-        guard running, let engine, let file else { return }
-        let input = engine.inputNode
-        let format = input.inputFormat(forBus: 0)   // the hardware format — see `start()`
-        if engine.isRunning, let current = tapFormat, TapWriter.matches(format, current) {
-            return
+    /// By its UID: after a restart of Core Audio the ids are new.
+    private func openPickAgain() {
+        if let device = microphones.find(inputDeviceId) {
+            openSuccessor(device.id, followsDefault: !device.isPick)
+        } else {
+            lookAgain(in: microphones.retryDelay)
         }
-        if tapFormat != nil {
-            input.removeTap(onBus: 0)
-            tapFormat = nil
+    }
+
+    private func findMicrophone() {
+        guard running, let input else { return }
+        if !isInputSpent, input.change(followsDefault: followsDefault) == .keep { return endSearch() }
+        if isInputIdStale, successor == nil { return openPickAgain() }
+        let current = successor?.unit ?? input
+        let follows = successor?.followsDefault ?? followsDefault
+        switch current.change(followsDefault: follows) {
+        case .keep:
+            if successor != nil { return }   // its first audio, or the timer, comes
+            openSuccessor(input.device, followsDefault: follows)   // spent, and its device is back as it was
+        case .reopen(let device):
+            openSuccessor(device, followsDefault: follows || device != current.device)
+        case .giveUp:
+            dropSuccessor()
+            if !input.stillCaptures { spendInput() }
+            lookAgain(in: microphones.retryDelay)
         }
-        engine.stop()
-        guard format.channelCount > 0, format.sampleRate > 0,
-              let writer = TapWriter(file: file, sourceFormat: format, bufferSize: Self.tapBufferSize) else {
-            giveUpAfterConfigurationChange()
-            return
-        }
+    }
+
+    private func openSuccessor(_ device: AudioObjectID, followsDefault: Bool) {
+        guard let input, let file else { return }
+        if !input.stillCaptures { spendInput() }
+        guard mayGoOnSearching() else { return }   // may still take the successor there is
+        dropSuccessor()
         do {
-            try installTap(writer, on: engine)
+            let unit = try microphones.open(device)
+            // With no sound yet there is none to go on with, and the zeros of a
+            // headset that is still waking are kept, as after any cold start.
+            let hasSound = firstSoundAt != nil || input.firstSound != nil
+            try start(unit, held: true, waitsForSound: hasSound, writingTo: file)
+            successor = (unit, followsDefault)
+            successorSince = microphones.now()
+            lookAgain(in: microphones.patience)
         } catch {
-            giveUpAfterConfigurationChange()
-            return
-        }
-        do {
-            engine.prepare()
-            try engine.start()
-        } catch {
-            giveUpAfterConfigurationChange()
+            Self.log.error("the microphone changed and did not open: \(error.localizedDescription, privacy: .public)")
+            lookAgain(in: microphones.retryDelay)
         }
     }
 
-    /// The session keeps what it captured but the engine is released now —
-    /// a dead engine would still pin the headset's profile until `stop()`.
-    private func giveUpAfterConfigurationChange() {
-        quiesce()
-        interrupted = true
+    /// One file, one writer at a time: the old microphone's last buffers, then
+    /// the new one's from that moment on (in the time of the sound, so no word
+    /// is written twice).
+    private func handOver(to next: (unit: any MicrophoneUnit, followsDefault: Bool)) {
+        guard let input else { return }
+        input.mute()
+        next.unit.release(after: input.audioEnd.map { $0 - input.latency + next.unit.latency })
+        if firstAudioAt == nil { firstAudioAt = input.audioStart ?? next.unit.audioStart }
+        if firstSoundAt == nil { firstSoundAt = input.firstSound }
+        if firstSoundAt == nil, let end = input.audioEnd, let start = next.unit.audioStart { wakingGap += max(0, start - end) }
+        successor = nil
+        self.input = next.unit
+        followsDefault = next.followsDefault
+        isInputSpent = false
+        isInputIdStale = false
+        endSearch()
+        input.stop()
+        Self.log.info("the microphone changed: open again at \(next.unit.format.sampleRate, privacy: .public) Hz, \(next.unit.format.channelCount, privacy: .public) ch")
+    }
+
+    /// `input` brings nothing usable from here on; it stays open, so a headset
+    /// stays in call mode. The meter is zeroed: a frozen last reading keeps the
+    /// pill looking live.
+    private func spendInput() {
+        guard let input, !isInputSpent else { return }
+        input.mute()
+        isInputSpent = true
         level.reset()
     }
 
-    /// The format the current tap was installed with.
-    private var tapFormat: AVAudioFormat?
+    private func dropSuccessor() {
+        successor?.unit.stop()
+        successor = nil
+    }
 
-    private func removeConfigurationObserver() {
-        if let configurationObserver {
-            NotificationCenter.default.removeObserver(configurationObserver)
-            self.configurationObserver = nil
+    private func endSearch() {
+        dropSuccessor()
+        searchingSince = nil
+        searchTurn += 1
+    }
+
+    /// False once the search has taken too long: the old microphone stays if it
+    /// works, else the session ends with what it captured. Released now: a dead
+    /// microphone would still pin the headset's profile until `stop()`.
+    ///
+    /// - Parameter sparesNew: not before a successor just opened had its chance.
+    private func mayGoOnSearching(sparesNew: Bool = false) -> Bool {
+        let now = microphones.now()
+        let since = searchingSince ?? now
+        searchingSince = since
+        if now - since <= microphones.patience { return true }
+        if sparesNew, let successor, !successor.unit.isDelivering, now - successorSince <= microphones.firstBufferWait { return true }
+        // Nothing but zeros so far, and still better than nothing: some
+        // microphones send them whenever nobody speaks.
+        if isInputSpent, let successor, successor.unit.isDelivering {
+            handOver(to: successor)
+            findMicrophone()   // it may be changing itself
+            return false
+        }
+        endSearch()
+        if isInputSpent {
+            quiesce()
+            interrupted = true
+            level.reset()
+        }
+        return false
+    }
+
+    private func lookAgain(in delay: Double) {
+        guard mayGoOnSearching(sparesNew: true) else { return }
+        searchTurn += 1
+        let turn = searchTurn
+        let box = OwnerBox(self)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard let owner = box.owner, owner.running, owner.searchTurn == turn, owner.mayGoOnSearching(sparesNew: true) else { return }
+            owner.findMicrophone()
+            // Still waiting for the same one: the search never goes on without a timer.
+            if owner.searchTurn == turn { owner.lookAgain(in: owner.microphones.retryDelay) }
         }
     }
 
     /// Carries a weak reference to the owning capture across the `@Sendable`
-    /// notification handler.
+    /// device-change handler.
     ///
     /// `@unchecked Sendable` is sound because the box does nothing but hand the
-    /// reference back on `OperationQueue.main` — the very thread the
+    /// reference back on the main queue — the very thread the
     /// `@MainActor` controller that owns this `DictationCapture` runs on — so
     /// the capture is still only ever touched from one thread.
     private final class OwnerBox: @unchecked Sendable {

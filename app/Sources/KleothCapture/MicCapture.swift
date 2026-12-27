@@ -13,8 +13,7 @@ import AVFoundation
 /// happens-before with the render thread).
 public final class MicCapture {
     /// The engine of the session in flight — created in `start(writingTo:)`,
-    /// released in `stop()`. Per session for the same reason as
-    /// `DictationCapture.engine`: a stopped-but-alive engine keeps the input
+    /// released in `stop()`. Per session: a stopped-but-alive engine keeps the input
     /// device open, which holds a Bluetooth headset in its hands-free
     /// (phone-quality) profile. The `Recorder` that owns this capture outlives
     /// `stop()` by the whole 2-channel combine, so the release cannot be
@@ -82,12 +81,12 @@ public final class MicCapture {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         // The user's microphone pick, before the format is read — see
-        // `DictationCapture.start()` / `InputDevices`.
+        // `InputDevices`.
         InputDevices.select(inputDeviceId, on: engine)
         // Capture at the HARDWARE format (`inputFormat`); the AAC writer
         // transcodes. `outputFormat` keeps the previous run's format after the
         // default input device changed while the engine was idle, and a tap at
-        // that stale format raises — see `DictationCapture.start()`.
+        // that stale format raises (the 2026-09-06 crashes).
         let format = input.inputFormat(forBus: 0)
 
         // Open the destination file up front so the render thread never touches
@@ -128,7 +127,7 @@ public final class MicCapture {
     /// a short unfair-lock append (`LaneTail.append`), after the file write.
     ///
     /// - Throws: ``ObjCExceptionError`` when AVFoundation raises on a format
-    ///   that does not match the hardware (see `DictationCapture.installTap`).
+    ///   that does not match the hardware (see ``catchingObjCExceptions(_:)``).
     private func installTap(_ writer: TapWriter, on engine: AVAudioEngine) throws {
         let failed = writeFailed
         let frames = framesCounter
@@ -193,7 +192,7 @@ public final class MicCapture {
         }
     }
 
-    /// Same policy as `DictationCapture`: a Bluetooth headset switching
+    /// A Bluetooth headset switching
     /// profiles right after its mic is opened, or a device swapped
     /// mid-meeting, stops the engine or changes the node's format. Reinstall
     /// the tap at the new format and restart; `TapWriter` converts into the
