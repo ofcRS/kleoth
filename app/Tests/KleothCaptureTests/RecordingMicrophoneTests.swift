@@ -177,7 +177,6 @@ import Testing
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
         let mac = FakeMac()
-        mac.patience = 3
         mac.rates[1] = 16_000
         let lanes = Lanes(mac), recorder = Recorder(lanes: lanes)
         try recorder.start(outputDir: dir)
@@ -189,18 +188,18 @@ import Testing
         headset.nextChange = .giveUp
         headset.says(.changed)
         await settle()
-        mac.now = 110   // looked for all the time, the silence written as it goes
+        mac.now = 170   // looked for all the time, the silence written as it goes
         await until("the dead one is let go") { headset.isStopped }
         headset.nextChange = .reopen(2)
         await until("the other one opens") { mac.hasOpened(2) }
-        mac.now = 116
-        mac.opened[1].hears(from: 111, to: 113, zeros: true)
-        mac.opened[1].hears(from: 113, to: 113.5)
+        mac.now = 176
+        mac.opened[1].hears(from: 171, to: 173, zeros: true)
+        mac.opened[1].hears(from: 173, to: 173.5)
         await settle()
-        lanes.system?.hears(from: 100.1, to: 115, tones: [102...102.5, 113...113.5])
+        lanes.system?.hears(from: 100.1, to: 175, tones: [102...102.5, 173...173.5])
         try recorder.stop()
-        expect(try onsets(dir.appendingPathComponent("mic.m4a")), [2, 13], "mic.m4a")
-        expect(try onsets(dir.appendingPathComponent("system.m4a")), [2, 13], "system.m4a")
+        expect(try onsets(dir.appendingPathComponent("mic.m4a")), [2, 73], "mic.m4a")
+        expect(try onsets(dir.appendingPathComponent("system.m4a")), [2, 73], "system.m4a")
         #expect(mac.allStopped)
     }
 
@@ -411,7 +410,6 @@ import Testing
 
     @Test func aLostMicrophoneIsSaidOnceAndComesBack() async throws {
         let mac = FakeMac()
-        mac.patience = 3
         let reports = Reports(), feed = feed(mac, reports)
         try feed.start(nil)
         let old = mac.opened[0]
@@ -419,14 +417,14 @@ import Testing
         old.nextChange = .giveUp
         old.says(.changed)
         await until("the meter rests") { reports.all == ["quiet"] }
-        mac.now = 104
+        mac.now = 170
         await until("it is said") { reports.all == ["quiet", "lost"] }
         try? await Task.sleep(for: .milliseconds(250))   // several more tries
         #expect(reports.all.count == 2 && old.isStopped)
-        #expect(reports.silence == 103.5)   // the lane is filled as it goes
+        #expect(reports.silence == 169.5)   // the lane is filled as it goes
         old.nextChange = .reopen(3)
         await until("another opens") { mac.hasOpened(2) }
-        mac.opened[1].hears(from: 105, to: 105.1, zeros: true)
+        mac.opened[1].hears(from: 171, to: 171.1, zeros: true)
         await until("it is back") { reports.all == ["quiet", "lost", "back"] }
         feed.stop()
         #expect(mac.allStopped)

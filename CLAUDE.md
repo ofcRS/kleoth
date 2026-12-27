@@ -1040,5 +1040,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - v0.16.1 (`fix/dictation-headset-start`, PR #68, 2026-12-27): dictation opens the microphone without `AVAudioEngine`, so a headset another app
   holds no longer costs 3 s on macOS 27. Verified: core 1919 / CLI 25 / app package 158, the release smoke test. Not yet: macOS 27 with
   another app holding the headset, a real key press.
+- `fix/recording-headset-start` (2026-12-27, unreleased): meetings and screen recordings without `AVAudioEngine`, both lanes on one time line, two
+  dictation gaps. Verified: core 1919 / CLI 25 / app package 178, the release smoke test, 3 s of the built-in microphone. Not yet: a headset, the
+  system tap's time stamps on a real call, a device change on real hardware, macOS 27.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

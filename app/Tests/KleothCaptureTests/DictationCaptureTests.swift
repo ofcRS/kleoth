@@ -198,9 +198,8 @@ import Testing
     /// Slow to open, and it changes before its first buffer: one more try, not two.
     @Test func aSlowMicrophoneThatChangesGetsOneMoreTry() async throws {
         let mac = Mac()
-        mac.patience = 3
         let capture = mac.capture()
-        mac.prepare = { if $0.device == 2 { mac.now += 4; $0.nextChange = .reopen(2); $0.stillCaptures = false } }
+        mac.prepare = { if $0.device == 2 { mac.now += mac.patience + 1; $0.nextChange = .reopen(2); $0.stillCaptures = false } }
         try capture.start()
         let old = mac.opened[0]
         old.hears(from: 100, to: 101)
