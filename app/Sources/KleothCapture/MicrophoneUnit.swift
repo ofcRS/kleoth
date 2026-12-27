@@ -14,9 +14,10 @@ protocol MicrophoneUnit: AnyObject {
     /// Starts the microphone. `onBuffer` gets blocks of `blockFrames` on the
     /// unit's own queue, the rest at `mute`/`stop`; a block is valid only inside
     /// the call. `held`: nothing is delivered before `release`, and `onEvent`
-    /// says when the first sound is there (exact zeros before it are left out). `onEvent` comes on any thread.
+    /// says when the first audio is there; `waitsForSound`: the first that isn't
+    /// all zeros, which are left out. `onEvent` comes on any thread.
     func start(
-        held: Bool, blockFrames: AVAudioFrameCount,
+        held: Bool, waitsForSound: Bool, blockFrames: AVAudioFrameCount,
         onBuffer: @escaping InputRelay.Handler, onEvent: @escaping @Sendable (MicrophoneEvent) -> Void
     ) throws
     /// Delivers what a held unit has from host time `time` on (nil = all), and
@@ -31,6 +32,8 @@ protocol MicrophoneUnit: AnyObject {
     /// Host seconds of the first frame taken and of the end of the last one.
     var audioStart: Double? { get }
     var audioEnd: Double? { get }
+    /// The same of the first buffer that wasn't all zeros.
+    var firstSound: Double? { get }
     /// Buffers come, if only zeros.
     var isDelivering: Bool { get }
     /// Frames lost because the writer stood still for seconds.
@@ -44,7 +47,7 @@ protocol MicrophoneUnit: AnyObject {
 }
 
 enum MicrophoneEvent: Sendable {
-    /// A held unit has its first sound.
+    /// A held unit has its first audio.
     case firstAudio
     /// The device, its format, the unit or the system input may have changed.
     case changed
@@ -84,6 +87,8 @@ struct Microphones {
     /// How long a capture looks for a microphone that works, the wait for a new
     /// one's first sound included.
     var patience = 3.0
+    /// What a microphone gets for its first buffer, however long it took to open.
+    var firstBufferWait = 1.0
 }
 
 /// What a finished clip is worth, from how long the user spoke and what was captured.
@@ -108,11 +113,13 @@ enum ClipVerdict: Equatable {
     /// - Parameters:
     ///   - held: seconds from the press to the stop.
     ///   - lead: seconds from the press to the first audio; nil = none came.
+    ///   - wakingGap: seconds lost to a change of microphone before any sound: a
+    ///     headset that is still waking has none to lose, for a second at most.
     ///   - captured: seconds in the file.
-    static func judge(held: Double, lead: Double?, captured: Double, minimum: Double) -> ClipVerdict {
+    static func judge(held: Double, lead: Double?, wakingGap: Double = 0, captured: Double, minimum: Double) -> ClipVerdict {
         guard captured > 0, captured >= minimum else { return held > spokenHold ? .missed : .tooShort }
         let lead = max(0, lead ?? 0)
         if lead > lateStart { return .partial }
-        return held - lead - captured > noticeableGap + held * driftAllowance ? .partial : .whole
+        return held - lead - min(wakingGap, lateStart) - captured > noticeableGap + held * driftAllowance ? .partial : .whole
     }
 }

@@ -6,7 +6,7 @@ import KleothCapture
 // transcription, no network: the tap discards every buffer — a partner for
 // `micwatch`.   micopen [seconds]
 //
-// micopen --start-times [rounds]   how long a dictation's microphone takes to
+// micopen --start-times [rounds] [dictation|engine]   how long a dictation's microphone takes to
 // open and to bring its first audio, beside an AVAudioEngine doing the same
 // (StartTimes.swift). The dictation's temp clip is deleted at once.
 //
@@ -19,7 +19,8 @@ guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
 }
 
 if CommandLine.arguments.dropFirst().first == "--start-times" {
-    StartTimes.run(rounds: CommandLine.arguments.dropFirst(2).first.flatMap(Int.init) ?? 3)
+    let options = CommandLine.arguments.dropFirst(2)
+    StartTimes.run(rounds: options.first.flatMap(Int.init) ?? 3, kind: options.dropFirst().first)
     exit(0)
 }
 

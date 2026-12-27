@@ -97,13 +97,15 @@ final class InputUnit: MicrophoneUnit {
 
     func start(
         held: Bool,
+        waitsForSound: Bool,
         blockFrames: AVAudioFrameCount,
         onBuffer: @escaping InputRelay.Handler,
         onEvent: @escaping @Sendable (MicrophoneEvent) -> Void
     ) throws {
         guard context == nil, !stopped else { return }
         guard let relay = InputRelay(
-            format: format, blockFrames: blockFrames, held: held, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer
+            format: format, blockFrames: blockFrames, held: held, waitsForSound: waitsForSound,
+            onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer
         ),
               let scratch = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.maximumFrames)
         else { throw ChannelAudio.AudioError.bufferAllocationFailed }
@@ -147,6 +149,7 @@ final class InputUnit: MicrophoneUnit {
 
     var audioStart: Double? { relay?.span.start }
     var audioEnd: Double? { relay?.span.end }
+    var firstSound: Double? { relay?.firstSound }
     var isDelivering: Bool { relay?.isRunning ?? false }
     var droppedFrames: Int { relay?.dropped ?? 0 }
     var failedRenders: Int { Int(context?.takeUnretainedValue().failures.value ?? 0) }
@@ -254,9 +257,10 @@ private let inputUnitCallback: AURenderCallback = { context, flags, time, _, fra
 /// ring makes `push` drop, never wait.
 ///
 /// A relay can start `held`: it keeps what arrives and delivers nothing until
-/// `release`, so that a second microphone runs before the first one ends. Exact
-/// zeros before its first sound are left out: a Bluetooth headset brings half a
-/// second of them until its link is up (measured 2026-12-27).
+/// `release`, so that a second microphone runs before the first one ends. One
+/// that `waitsForSound` leaves out the exact zeros before its first sound: a
+/// Bluetooth headset nobody holds sends them until its link is up, 0.7 to 1.8 s
+/// after the start (measured 2026-12-27).
 final class InputRelay: @unchecked Sendable {
     typealias Handler = @Sendable (AVAudioPCMBuffer) -> Void
 
@@ -280,13 +284,16 @@ final class InputRelay: @unchecked Sendable {
     private var held: Bool
     private var announced = false
     private var isFed = false
+    private var sound: Double?
+    private let waitsForSound: Bool
     private var start: Double?
     private var end: Double?
     private let sampleRate: Double
 
     init?(
         format: AVAudioFormat, blockFrames: AVAudioFrameCount, seconds: Double = 4,
-        held: Bool = false, queue: DispatchQueue = DispatchQueue(label: "dev.kleoth.microphone", qos: .userInteractive),
+        held: Bool = false, waitsForSound: Bool = false,
+        queue: DispatchQueue = DispatchQueue(label: "dev.kleoth.microphone", qos: .userInteractive),
         onFirstAudio: @escaping @Sendable () -> Void = {}, handler: @escaping Handler
     ) {
         guard blockFrames > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
@@ -296,6 +303,7 @@ final class InputRelay: @unchecked Sendable {
         self.handler = handler
         self.queue = queue
         self.held = held
+        self.waitsForSound = waitsForSound
         self.onFirstAudio = onFirstAudio
         sampleRate = format.sampleRate
         channels = Int(format.channelCount)
@@ -319,7 +327,8 @@ final class InputRelay: @unchecked Sendable {
         lock.lock()
         guard !finished else { return lock.unlock() }
         isFed = true
-        if held, start == nil, Self.isZero(planes, channels: channels, frames: frames) { return lock.unlock() }
+        if sound == nil, !Self.isZero(planes, channels: channels, frames: frames) { sound = time }
+        if held, waitsForSound, sound == nil { return lock.unlock() }
         if start == nil { start = time }
         end = time + Double(frames) / sampleRate
         // `read` is ahead of `written` while released frames are still to be skipped.
@@ -364,6 +373,13 @@ final class InputRelay: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return (start, end)
+    }
+
+    /// Host time of the first buffer that wasn't all zeros.
+    var firstSound: Double? {
+        lock.lock()
+        defer { lock.unlock() }
+        return sound
     }
 
     /// Buffers come, if only zeros.

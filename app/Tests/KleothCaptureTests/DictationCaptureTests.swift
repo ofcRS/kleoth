@@ -27,12 +27,12 @@ import Testing
         }
 
         func start(
-            held: Bool, blockFrames: AVAudioFrameCount,
+            held: Bool, waitsForSound: Bool, blockFrames: AVAudioFrameCount,
             onBuffer: @escaping InputRelay.Handler, onEvent: @escaping @Sendable (MicrophoneEvent) -> Void
         ) throws {
             if refusesToStart { isStopped = true; throw InputUnitError(step: "start", status: -50) }
             self.onEvent = onEvent
-            relay = InputRelay(format: format, blockFrames: blockFrames, seconds: 30, held: held, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer)
+            relay = InputRelay(format: format, blockFrames: blockFrames, seconds: 30, held: held, waitsForSound: waitsForSound, onFirstAudio: { onEvent(.firstAudio) }, handler: onBuffer)
         }
 
         func release(after time: Double?) { relay?.release(after: time) }
@@ -40,6 +40,7 @@ import Testing
         func stop() { isStopped = true; relay?.finish(); relay = nil }
         var audioStart: Double? { relay?.span.start }
         var audioEnd: Double? { relay?.span.end }
+        var firstSound: Double? { relay?.firstSound }
         var isDelivering: Bool { relay?.isRunning ?? false }
         var droppedFrames: Int { relay?.dropped ?? 0 }
         var failedRenders: Int { 0 }
@@ -174,7 +175,7 @@ import Testing
         #expect(mac.allStopped)
     }
 
-    /// A headset's link takes half a second, and it sends zeros until then.
+    /// A headset sends zeros until its link is up.
     @Test func theOldMicrophoneGoesOnThroughTheNewOnesZeros() async throws {
         let mac = Mac(), capture = mac.capture()
         try capture.start()
@@ -193,6 +194,87 @@ import Testing
         let clip = try #require(try capture.stop(minimumSeconds: 0.5))
         DictationCapture.discard(clip.fileURL)
         #expect(abs(clip.durationSeconds - 3) < 0.01 && !clip.interrupted)
+    }
+
+    /// A headset nobody held: its format changes as it is opened, and it sends
+    /// only zeros until its link is up. No word is missing, so none is said to be.
+    @Test(arguments: [true, false])
+    func aHeadsetThatChangesWhileItWakesIsAnOrdinaryStart(firstBringsZeros: Bool) async throws {
+        let mac = Mac(), capture = mac.capture()
+        try capture.start()
+        let old = mac.opened[0]
+        if firstBringsZeros { old.hears(from: 100.1, to: 100.3, zeros: true) }
+        old.stillCaptures = false
+        old.nextChange = .reopen(1)
+        mac.rates[1] = 16_000
+        old.says(.changed)
+        await until("it opens again") { mac.opened.count == 2 }
+        mac.opened[1].hears(from: 100.8, to: 102.2, zeros: true)
+        await until("it takes over") { old.isStopped }
+        #expect(capture.firstSoundSeconds == nil)
+        mac.opened[1].hears(from: 102.2, to: 104)
+        mac.now = 104
+        #expect(abs((capture.firstSoundSeconds ?? 0) - 2.2) < 0.001)
+        let clip = try #require(try capture.stop(minimumSeconds: 0.5))
+        DictationCapture.discard(clip.fileURL)
+        #expect(abs(clip.durationSeconds - (firstBringsZeros ? 3.4 : 3.2)) < 0.01)
+        #expect(!clip.interrupted)
+        #expect(abs((capture.firstSoundSeconds ?? 0) - 2.2) < 0.001)
+    }
+
+    /// Still changing when the search is at its end: the new one brings audio,
+    /// so it is taken, and the search starts over from it.
+    @Test func aMicrophoneStillChangingAtTheEndOfTheSearchIsTaken() async throws {
+        let mac = Mac(), capture = mac.capture()
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 101)
+        old.stillCaptures = false
+        old.nextChange = .reopen(1)
+        old.says(.changed)
+        await until("it opens again") { mac.opened.count == 2 }
+        let second = mac.opened[1]
+        second.hears(from: 101, to: 103, zeros: true)
+        second.nextChange = .reopen(1)
+        second.stillCaptures = false
+        mac.now = 100 + mac.patience + 2
+        second.says(.changed)
+        await until("it takes over") { old.isStopped }
+        await until("the next one opens") { mac.opened.count == 3 }
+        #expect(capture.isRunning && !capture.interrupted && !second.isStopped)
+        mac.opened[2].hears(from: 103, to: 104)
+        await until("the next one takes over") { second.isStopped }
+        #expect(capture.isRunning)
+        capture.cancel()
+        #expect(mac.allStopped)
+    }
+
+    /// Opening alone took longer than the search may.
+    @Test(arguments: [true, false])
+    func aMicrophoneSlowToOpenGetsItsFirstBuffer(brings: Bool) async throws {
+        let mac = Mac()
+        mac.patience = 0.1
+        let capture = mac.capture()
+        mac.prepare = { if $0.device == 2 { mac.now += 4 } }
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 101)
+        old.stillCaptures = false
+        old.nextChange = .reopen(2)
+        old.says(.changed)
+        await until("the new microphone opens") { mac.opened.count == 2 }
+        await settle()
+        #expect(!mac.opened[1].isStopped && !old.isStopped)
+        if brings {
+            mac.opened[1].hears(from: 104, to: 105)
+            await until("it takes over") { old.isStopped }
+            #expect(!mac.opened[1].isStopped)
+        } else {
+            mac.now += 1.1
+            await until("it is given up") { mac.allStopped }
+        }
+        #expect(capture.interrupted == !brings)
+        capture.cancel()
     }
 
     /// One that won't open, or stays silent, costs nothing while the old one works.
@@ -353,6 +435,25 @@ import Testing
         #expect(abs(clip.durationSeconds - 1.8) < 0.001 && !clip.interrupted)
     }
 
+    /// The first try comes too early. The old ids are gone by then, so asking
+    /// after the old device would lead to the system input.
+    @Test func aRetryAfterARestartStillLooksForThePick() async throws {
+        let mac = Mac(), capture = mac.capture()
+        mac.picked = (7, true)
+        try capture.start()
+        let old = mac.opened[0]
+        old.hears(from: 100, to: 101)
+        old.nextChange = .reopen(1)
+        old.stillCaptures = false
+        var tries = 0
+        mac.prepare = { _ in tries += 1; if tries < 3 { throw Refused() } }
+        mac.picked = (9, true)
+        old.says(.serviceRestarted)
+        await until("it opens") { mac.opened.count == 2 }
+        #expect(mac.opened[1].device == 9)
+        capture.cancel()
+    }
+
     // MARK: - What the clip is worth
 
     @Test func aTapIsDroppedAndAHoldWithNoAudioIsSaid() throws {
@@ -389,6 +490,8 @@ import Testing
         #expect(judge(5, 3, 2) == .partial)          // the first three seconds
         #expect(judge(2.5, 0.1, 1.84) == .partial)   // 0.56 s in the middle
         #expect(judge(2.5, 0.1, 2.2) == .whole)      // 0.2 s: a change that went well
+        #expect(ClipVerdict.judge(held: 4, lead: 0.1, wakingGap: 0.5, captured: 3.4, minimum: 0.5) == .whole)
+        #expect(ClipVerdict.judge(held: 5, lead: 0.1, wakingGap: 2.5, captured: 2.4, minimum: 0.5) == .partial)
         #expect(judge(1800, 0.1, 1798.5) == .whole)  // half an hour, clocks apart
     }
 }

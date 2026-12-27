@@ -43,7 +43,7 @@ swift build --package-path app --product livecheck && app/.build/debug/livecheck
 swift build --package-path app --product screenrec && app/.build/debug/screenrec 10 [--inspect f.mp4] [--extract f.mp4] [--words f.m4a] [--sidecar f.mp4 --title T]
 swift build --package-path app --product micwatch && caffeinate -s -i app/.build/debug/micwatch --seconds 25 --detector   # who holds the mic: bundle ids, pids, owner method, offers; never titles. --titles only with the user (the terminal's grants)
 swift build --package-path app --product micopen && caffeinate -s -i app/.build/debug/micopen 13   # holds the mic from another process, samples discarded; exit 3 without an existing mic grant (never prompts)
-app/.build/debug/micopen --start-times 3         # press to first audio, dictation's microphone beside an AVAudioEngine; no names, no audio kept
+app/.build/debug/micopen --start-times 3 [dictation|engine]   # press to first audio, dictation's microphone beside an AVAudioEngine; no names, no audio kept
 swift run --package-path app $(bash app/sdk-stamp.sh flags) pillsandbox # pill playground (without the flags: the pre-26 look); bash or zsh: fish doesn't split `$(…)`
 bash app/sdk-stamp.sh check <binary>              # minimum 14.4 and SDK ≥ 26 in the binary, or exit 1 (make-app, the demo and the film scripts run it)
 app/.build/debug/pillsandbox --film <dir> --edge right --sequence idle,armed,listening,done,idle   # filmstrip PNGs (step@secs; --demo dictation|screen composes README frames)
@@ -692,7 +692,7 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
 - `AVAudioEngine`'s input also binds the default OUTPUT: with a Bluetooth headset as both, macOS 27 waits 3 s in the start for a
   switch to call mode that never comes when another app already holds it. Dictation opens its microphone with `InputUnit` (AUHAL,
   output off); meetings and screen recordings still use the engine. Measure: `micopen --start-times`. A headset nobody holds sends
-  exact zeros for about a second after the start, in either way of opening it: buffers are not yet sound.
+  exact zeros until 0.7 to 1.8 s after the start, in either way of opening it: buffers are not yet sound.
 - One `AVAudioEngine` per capture SESSION: create in `start()`, release on every exit, or a Bluetooth
   headset stays stuck in HFP (16 kHz) until the engine object is freed.
 - AAC bit rate must be clamped per sample rate/channels (`AudioFormat.aacSettings`); a 16 kHz headset

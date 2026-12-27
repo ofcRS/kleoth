@@ -142,6 +142,23 @@ import Testing
         #expect(heard.count == 600)
     }
 
+    /// Zeros before the first sound: left out only by one that waits for it.
+    @Test(arguments: [true, false])
+    func theFirstSoundIsNotTheFirstBuffer(waits: Bool) throws {
+        let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
+        let zeros = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 600))
+        zeros.frameLength = 600
+        let relay = try #require(InputRelay(format: format, blockFrames: 512, held: true, waitsForSound: waits) { _ in })
+        relay.push(zeros, at: 10)
+        #expect(relay.firstSound == nil && relay.isRunning)
+        #expect(relay.span.start == (waits ? nil : 10))
+        relay.push(try ramp(format, start: 1, frames: 600), at: 11)
+        relay.push(zeros, at: 12)
+        #expect(relay.firstSound == 11)
+        #expect(relay.span.start == (waits ? 11 : 10))
+        relay.finish()
+    }
+
     @Test func aHeldRelayThatIsNeverReleasedDeliversNothing() throws {
         let format = try #require(InputUnit.clientFormat(sampleRate: Self.rate, channels: 1))
         let heard = Heard()

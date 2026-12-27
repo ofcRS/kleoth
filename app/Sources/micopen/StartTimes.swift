@@ -9,21 +9,27 @@ import KleothCapture
 /// already holds in call mode. On macOS 27 an engine then waits 3 s for a mode
 /// change that never comes. Without such an app, hold the microphone from a
 /// second process first: `micopen 60 & sleep 5; micopen --start-times`.
-/// A headset nobody holds sends buffers of zeros until its link is up, about a
-/// second after the start: "first sound" is the first buffer that isn't.
+/// A headset nobody holds sends buffers of zeros until its link is up, 0.7 to
+/// 1.8 s after the start: "first sound" is the first buffer that isn't.
 ///
-/// The engine here isn't started again after a configuration change, as the app's
-/// are, so with a headset nobody holds it can end with "none in 6 s".
+/// Rounds are 4 s apart. A headset comes out of call mode in about that time, so
+/// one kind's first round can still show what the other kind left behind:
+/// compare rounds of one kind (`--start-times 5 dictation`, then `… 5 engine`).
 ///
 /// Prints kinds of devices, rates and times; no names, no audio.
 @MainActor
 enum StartTimes {
-    static func run(rounds: Int) {
+    /// `kind`: "dictation" or "engine"; nil = both, one after the other.
+    static func run(rounds: Int, kind: String?) {
         print("system input \(describe(defaultDevice(kAudioHardwarePropertyDefaultInputDevice), kAudioObjectPropertyScopeInput))")
         print("system output \(describe(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice), kAudioObjectPropertyScopeOutput))")
         // The dictation's rounds first: an engine changes the headset's mode itself.
-        for round in 1...max(1, rounds) { report("dictation \(round)", dictation()) }
-        for round in 1...max(1, rounds) { report("engine    \(round)", engine()) }
+        if kind != "engine" {
+            for round in 1...max(1, rounds) { report("dictation \(round)", dictation()) }
+        }
+        if kind != "dictation" {
+            for round in 1...max(1, rounds) { report("engine    \(round)", engine()) }
+        }
     }
 
     private struct Times {
@@ -40,9 +46,9 @@ enum StartTimes {
         func text(_ time: Double?) -> String { time.map { "\(Int($0 * 1000)) ms" } ?? "none in 6 s" }
         let waited = times.start > 2.5 ? "   <- waited" : ""
         let during = rate(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice))
-        Thread.sleep(forTimeInterval: 3)
+        Thread.sleep(forTimeInterval: 4)
         let after = rate(defaultDevice(kAudioHardwarePropertyDefaultOutputDevice))
-        print("\(name): start returned after \(Int(times.start * 1000)) ms, first audio after \(text(times.firstAudio)), first sound after about \(text(times.firstSound)); output at \(Int(during)) Hz, 3 s later \(Int(after)) Hz\(waited)")
+        print("\(name): start returned after \(Int(times.start * 1000)) ms, first audio after \(text(times.firstAudio)), first sound after about \(text(times.firstSound)); output at \(Int(during)) Hz, 4 s later \(Int(after)) Hz\(waited)")
         fflush(stdout)
     }
 
@@ -70,7 +76,7 @@ enum StartTimes {
         let format = input.inputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return nil }
         let captured = Captured()
-        do {
+        func open(_ format: AVAudioFormat) throws {
             try catchingObjCExceptions {
                 input.installTap(onBus: 0, bufferSize: 2048, format: format) { @Sendable buffer, _ in
                     captured.add(buffer)
@@ -78,12 +84,23 @@ enum StartTimes {
             }
             engine.prepare()
             try engine.start()
+        }
+        do {
+            try open(format)
         } catch {
             print(error.localizedDescription)
             return nil
         }
         let start = seconds(pressed.duration(to: clock.now))
-        let first = first(since: pressed, captured: { captured.seconds }, isSound: { captured.isSound })
+        // A configuration change stops the engine: started again, as the app's are.
+        let first = first(since: pressed, captured: { captured.seconds }, isSound: {
+            if !engine.isRunning {
+                input.removeTap(onBus: 0)
+                let format = input.inputFormat(forBus: 0)
+                if format.sampleRate > 0, format.channelCount > 0 { try? open(format) }
+            }
+            return captured.isSound
+        })
         input.removeTap(onBus: 0)
         engine.stop()
         return Times(start: start, firstAudio: first.audio, firstSound: first.sound)
