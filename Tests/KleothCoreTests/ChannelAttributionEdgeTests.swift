@@ -424,6 +424,117 @@ import Testing
         #expect(Self.labels(attribution, cluster: "R") == [Self.them])
     }
 
+    // MARK: - Exact zeros in the microphone lane
+
+    /// Silence Kleoth wrote (a late start, no microphone for a while) and a
+    /// headset's opening zeros: every fifth minute of the meeting here.
+    private static func withZeros(_ energy: [Float]) -> [Float] {
+        energy.enumerated().map { $0.offset / 1200 % 5 == 2 ? 0 : $0.element }
+    }
+
+    /// The floor is the microphone's hiss, zeros or not.
+    @Test func zerosDoNotMoveTheMicrophonesFloor() {
+        var lanes = Lanes(seconds: 600, micFloor: -50)
+        lanes.micSpeech(20, 40)
+        let whole = LaneLevels(energy: lanes.micEnergy, hopSeconds: Lanes.hop, isMicrophone: true)
+        let holed = LaneLevels(energy: Self.withZeros(lanes.micEnergy), hopSeconds: Lanes.hop, isMicrophone: true)
+        #expect(abs(holed.floor - whole.floor) < 1 && abs(holed.voiced - whole.voiced) < 1)
+        #expect(holed.voiced > -45)   // the hiss is no voice
+    }
+
+    /// A user who says little on a hissing microphone: the hiss under the
+    /// remote's words is no voice, so none of them has sound on both sides.
+    @Test func hissIsNoVoiceOnAMicrophoneWithZeros() {
+        var lanes = Lanes(seconds: 600, micFloor: -50)
+        var words: [ScribeWord] = []
+        for (from, to) in Self.bursts(0, 590) where to < 299 || from > 311 {
+            lanes.systemSpeech(from, to)
+            words += Self.words("R", from, to)
+        }
+        lanes.micSpeech(301, 310)
+        words = (words + Self.words("U", 301, 310)).sorted { $0.start! < $1.start! }
+        let attribution = ChannelAttribution.attribute(
+            words: words, micEnergy: Self.withZeros(lanes.micEnergy), systemEnergy: lanes.systemEnergy, hopSeconds: Lanes.hop)
+        #expect(Self.labels(attribution, cluster: "U") == [Self.you])
+        #expect(Self.labels(attribution, cluster: "R") == [Self.them])
+        let remote = attribution.clusters.first { $0.id == "R" }
+        #expect(remote?.clearSystem == remote?.words)
+    }
+
+    /// The 6 dB rule holds with zeros in the lane: a dead microphone's hiss
+    /// over them is still no lane, and neither is one of zeros alone.
+    @Test func aDeadMicWithZerosGivesNoWords() {
+        var lanes = Lanes(seconds: 600)
+        var words: [ScribeWord] = []
+        for (from, to) in Self.bursts(0, 590) {
+            lanes.systemSpeech(from, to)
+            words += Self.words("A", from, to)
+        }
+        for mic in [Self.withZeros(lanes.micEnergy), [Float](repeating: 0, count: lanes.mic.count)] {
+            #expect(LaneLevels(energy: mic, hopSeconds: Lanes.hop, isMicrophone: true).isEmpty)
+            let result = ChannelAttribution.attribute(words: words, micEnergy: mic, systemEnergy: lanes.systemEnergy, hopSeconds: Lanes.hop)
+            #expect(result.words.allSatisfy { $0.speakerId != Self.you })
+        }
+    }
+
+    /// A microphone with a noise gate: exact zeros whenever the user is quiet,
+    /// at little and at much speech. Every fourth turn is `drop` dB quieter, and
+    /// still theirs.
+    @Test(arguments: [Float(0), 10, 20, 25], [2, 5])
+    func aNoiseGatesZerosAreTheFloor(drop: Float, remoteTurn: Int) {
+        var lanes = Lanes(seconds: 600, micFloor: -200)
+        var words: [ScribeWord] = []
+        for (index, (from, to)) in Self.bursts(0, 590).enumerated() {
+            if index % remoteTurn == 0 {
+                lanes.systemSpeech(from, to)
+                words += Self.words("R", from, to)
+            } else {
+                let isQuiet = index % 4 == 3
+                lanes.micSpeech(from, to, at: isQuiet ? -22 - drop : -22)
+                words += Self.words(isQuiet ? "Q" : "U", from, to)
+            }
+        }
+        let attribution = ChannelAttribution.attribute(
+            words: words, micEnergy: lanes.micEnergy.map { $0 < 1e-7 ? 0 : $0 }, systemEnergy: lanes.systemEnergy, hopSeconds: Lanes.hop)
+        #expect(Self.labels(attribution, cluster: "U") == [Self.you])
+        #expect(Self.labels(attribution, cluster: "Q") == [Self.you])
+        #expect(Self.labels(attribution, cluster: "R") == [Self.them])
+    }
+
+    /// The same with two turns in the whole meeting: few pieces, but the zeros
+    /// are most of the lane.
+    @Test func aNoiseGateOnAQuietUserIsNoMissingMicrophone() {
+        var lanes = Lanes(seconds: 600, micFloor: -200)
+        var words: [ScribeWord] = []
+        for (from, to) in Self.bursts(0, 590) where to < 299 || from > 331 {
+            lanes.systemSpeech(from, to)
+            words += Self.words("R", from, to)
+        }
+        lanes.micSpeech(301, 315)
+        lanes.micSpeech(320, 330, at: -44)
+        words = (words + Self.words("U", 301, 315) + Self.words("Q", 320, 330)).sorted { $0.start! < $1.start! }
+        let attribution = ChannelAttribution.attribute(
+            words: words, micEnergy: lanes.micEnergy.map { $0 < 1e-7 ? 0 : $0 }, systemEnergy: lanes.systemEnergy, hopSeconds: Lanes.hop)
+        #expect(attribution.clusters.filter { $0.id != "R" }.allSatisfy { $0.clearMic == $0.words })
+        #expect(Self.labels(attribution, cluster: "Q") == [Self.you])
+    }
+
+    /// Without an exact zero nothing is different: the old formula (kept for
+    /// the system lane) gives the same numbers, on lanes of every kind.
+    @Test func aLaneWithoutZerosIsMeasuredAsBefore() {
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<300 {
+            let base = Float.random(in: -139...(-20), using: &random), span = Float.random(in: 0...80, using: &random)
+            let energy = (0..<Int.random(in: 1...3000, using: &random)).map { _ in
+                powf(10, (base + Float.random(in: 0...1, using: &random) * span) / 20)
+            }
+            let now = LaneLevels(energy: energy, hopSeconds: Lanes.hop, isMicrophone: true)
+            let before = LaneLevels(energy: energy, hopSeconds: Lanes.hop)
+            #expect(now.db == before.db && now.floor == before.floor && now.loud == before.loud)
+            #expect(now.voiced == before.voiced && now.faint == before.faint && now.speech == before.speech)
+        }
+    }
+
     /// NaN, infinite, huge, negative and reversed timestamps never trap, and
     /// the words around them are still decided.
     @Test func strangeTimestampsDoNotTrap() {
