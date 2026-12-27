@@ -385,6 +385,55 @@ import Testing
         #expect(abs(tail.system.cursorSeconds - 122.5) < 0.05)
     }
 
+    /// Blocks of 10 ms, each a tone, at the times in `moments`.
+    private func take(_ moments: [Double], into writer: LaneWriter, clock mac: FakeMac) throws {
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: writer.lane.file.processingFormat, frameCapacity: 480))
+        buffer.frameLength = 480
+        for frame in 0..<960 { buffer.floatChannelData![0][frame] = 0.5 * sinf(Float(frame / 2) * 0.13 + 0.1) }
+        for moment in moments {
+            mac.now += 0.01
+            writer.take(buffer, at: moment)
+        }
+    }
+
+    /// Without a time of their own, blocks count as heard when they came, not
+    /// when a busy disk got to them.
+    @Test func aBadStampIsJudgedWhenTheBlockComes() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let mac = FakeMac(), queue = DispatchQueue(label: "test.lane")
+        let system = try SystemLane(dir.appendingPathComponent("system.aac"), anchor: 100, now: { mac.now })
+        let writer = LaneWriter(lane: system.lane, feeder: nil, queue: queue)
+        queue.suspend()
+        try take([Double](repeating: 0, count: 50), into: writer, clock: mac)
+        mac.now += 2
+        queue.resume()
+        writer.close(as: "system")
+        #expect(system.lane.framesWritten == 24_000)
+        #expect(system.lane.summary.contains("50 bad stamps"))
+    }
+
+    /// A disk that stands still: what waits is limited, the newest is left
+    /// out, and what comes after is at its time again.
+    @Test func whatWaitsForTheDiskIsLimited() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let url = dir.appendingPathComponent("system.aac")
+        let mac = FakeMac(), queue = DispatchQueue(label: "test.lane")
+        let system = try SystemLane(url, anchor: 100, now: { mac.now })
+        let writer = LaneWriter(lane: system.lane, feeder: nil, queue: queue, limit: 1)
+        queue.suspend()
+        try take((0..<300).map { 100 + Double($0) / 100 }, into: writer, clock: mac)
+        queue.resume()
+        queue.sync {}
+        #expect(abs(system.lane.framesWritten - 48_000) <= 480)
+        try take((400..<450).map { 100 + Double($0) / 100 }, into: writer, clock: { mac.now = 104; return mac }())
+        writer.close(as: "system")
+        #expect(system.lane.framesWritten == Int64(4.5 * 48_000))
+        #expect(writer.framesDropped > 190 * 480 && writer.framesDropped < 210 * 480)
+        expect(try onsets(url), [0.044, 4.044], "system.aac")
+    }
+
     /// Blocks that wait behind a long fill still belong where they were heard.
     @Test func theTailFollowsTheMomentsNotTheClock() throws {
         let dir = try folder()

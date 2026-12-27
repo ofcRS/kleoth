@@ -16,7 +16,7 @@ import os
 final class LaneRecording: @unchecked Sendable {
     let file: AVAudioFile
     private let anchor: Double
-    private let now: () -> Double
+    fileprivate let now: () -> Double
     private let tail: LaneTail?
     private let silence: AVAudioPCMBuffer?
 
@@ -37,7 +37,7 @@ final class LaneRecording: @unchecked Sendable {
     /// time stamps, and filling it would be heard as a click.
     static let hole = 0.05
 
-    private static let log = Logger(subsystem: "dev.kleoth", category: "MeetingLanes")
+    fileprivate static let log = Logger(subsystem: "dev.kleoth", category: "MeetingLanes")
 
     /// Puts silence into `file` (tests make it fail).
     var writeSilence: (AVAudioPCMBuffer) throws -> Void
@@ -63,11 +63,12 @@ final class LaneRecording: @unchecked Sendable {
     static func hostSeconds() -> Double { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
 
     /// Writes `seconds` of audio that began at host second `moment`. `write`
-    /// puts it into `file` and returns the frames that took.
-    func append(at moment: Double, seconds: Double, _ write: () throws -> AVAudioFrameCount) {
+    /// puts it into `file` and returns the frames that took. `arrival` = the
+    /// host second it came, when that isn't now (``LaneWriter``).
+    func append(at moment: Double, seconds: Double, arrival: Double? = nil, _ write: () throws -> AVAudioFrameCount) {
         lock.lock()
         defer { lock.unlock() }
-        let moment = plausible(moment, seconds: seconds)
+        let moment = plausible(moment, seconds: seconds, arrival: arrival ?? now())
         var isLinedUp = true
         if end.map({ moment - $0 > Self.hole }) ?? true {
             openHole()
@@ -108,11 +109,10 @@ final class LaneRecording: @unchecked Sendable {
 
     /// A time that can't be this audio's (a driver without a host clock) is
     /// read as "it just arrived", so it can't write hours of silence.
-    private func plausible(_ moment: Double, seconds: Double) -> Double {
-        let now = now()
-        if moment >= anchor - 1 && moment + seconds <= now + 1 { return moment }
+    private func plausible(_ moment: Double, seconds: Double, arrival: Double) -> Double {
+        if moment >= anchor - 1 && moment + seconds <= arrival + 1 { return moment }
         badStamps += 1
-        return now - seconds
+        return arrival - seconds
     }
 
     /// False when some of the silence could not be written.
@@ -174,24 +174,49 @@ final class LaneWriter: @unchecked Sendable {
     let lane: LaneRecording
     private let feeder: LaneTailFeeder?
     private let queue: DispatchQueue
+    /// Seconds of sound that may wait: on a disk that stands still, memory
+    /// must not grow for as long as the meeting lasts.
+    private let limit: Double
+    private let waiting = OSAllocatedUnfairLock(initialState: (seconds: 0.0, dropped: 0))
 
     /// Only the queue reads it, after its maker is done with it.
     private struct Copy: @unchecked Sendable {
         let buffer: AVAudioPCMBuffer
     }
 
-    init(lane: LaneRecording, feeder: LaneTailFeeder?, queue: DispatchQueue = DispatchQueue(label: "dev.kleoth.lane", qos: .userInitiated)) {
+    init(
+        lane: LaneRecording, feeder: LaneTailFeeder?,
+        queue: DispatchQueue = DispatchQueue(label: "dev.kleoth.lane", qos: .userInitiated), limit: Double = 60
+    ) {
         self.lane = lane
         self.feeder = feeder
         self.queue = queue
+        self.limit = limit
     }
+
+    /// Frames that found too much waiting. Each stretch of them is a hole.
+    var framesDropped: Int { waiting.withLock { $0.dropped } }
 
     /// `buffer` is the caller's again when this returns.
     func take(_ buffer: AVAudioPCMBuffer, at moment: Double) {
-        guard let copy = Self.copy(buffer) else { return }   // a hole, filled at the next one
+        let arrival = lane.now()
+        let frames = Int(buffer.frameLength), seconds = Double(frames) / buffer.format.sampleRate
+        let limit = limit
+        let hasRoom = waiting.withLock { waiting in
+            guard waiting.seconds + seconds <= limit else {
+                waiting.dropped += frames
+                return false
+            }
+            waiting.seconds += seconds
+            return true
+        }
+        // Left out, it is a hole, filled at the next one written.
+        guard hasRoom else { return }
+        let copy = Self.copy(buffer)
         queue.async { [self] in
-            let buffer = copy.buffer
-            lane.append(at: moment, seconds: Double(buffer.frameLength) / buffer.format.sampleRate) {
+            defer { waiting.withLock { $0.seconds -= seconds } }
+            guard let buffer = copy?.buffer else { return }
+            lane.append(at: moment, seconds: seconds, arrival: arrival) {
                 try lane.file.write(from: buffer)
                 return buffer.frameLength
             }
@@ -202,6 +227,8 @@ final class LaneWriter: @unchecked Sendable {
     /// After the last ``take(_:at:)``: writes what waits, then closes the file.
     func close(as name: String) {
         queue.sync { lane.close(as: name) }
+        let dropped = framesDropped
+        if dropped > 0 { LaneRecording.log.error("\(name, privacy: .public) lane: \(dropped, privacy: .public) frames left out, the disk was too slow") }
     }
 
     private static func copy(_ buffer: AVAudioPCMBuffer) -> Copy? {

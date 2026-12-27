@@ -31,7 +31,7 @@ The offset goes **into the lane**, as silence, not into a side file and not into
 - A time that can't be right (before the anchor, in the future) counts as "arrived now", so a bad time stamp can
   never write hours of silence.
 - The system lane is written on a queue of its own (`LaneWriter`): filling 10 minutes takes 1.6 s, and Core Audio drops
-  what comes while its callback runs. The microphone has its 20 s ring for that.
+  what comes while its callback runs. At most 60 s wait there; more is left out and becomes a hole. The microphone has its 20 s ring for that.
 - A lane that is closed logs one line: `/usr/bin/log show --predicate 'category == "MeetingLanes"'`.
 - While no microphone works, the lane is filled a few seconds at a time, so the wait doesn't pile up.
 
@@ -41,10 +41,6 @@ get lanes on one time line (its leak model looks for a lag of ±10 s, now only t
 nothing reads a new field and the combine is the same, so they stay as they are. Their offset was never recorded.
 
 A headset's opening zeros are real time: they are written, as silence.
-
-Attribution: zeros that stand for missing time don't move the microphone's floor any more. A noise gate's zeros still do
-(`LaneLevels.missingHops`): what it leaves is the voice, and measured against that the user's quieter words were lost.
-With no microphone for over half the meeting, zeros count as before.
 
 Check that: `LaneTail` is moved up to the same moments (`LaneClock` is host time already), instead of to the clock at
 the time the tap was made.
