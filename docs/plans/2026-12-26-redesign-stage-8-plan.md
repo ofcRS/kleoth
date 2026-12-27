@@ -567,18 +567,8 @@ done
 
 ## Made again after this stage
 
-A separate job. These show the old look:
-
-| File | Shows |
-|---|---|
-| `docs/assets/screenshot-popover.png` | the old menu bar window; no script makes it, the `menu` script will |
-| `docs/assets/screenshot-detail.png` | the old window (`make-app-demos.sh`) |
-| `docs/assets/demo-meeting.gif` | the old window and page (`make-app-demos.sh`) |
-| `docs/assets/demo-viewer.gif` | the old window around a screen recording (`make-app-demos.sh`) |
-| `docs/assets/demo-screen.gif` | the pill with three fields instead of four (`make-demos.sh`) |
-
-`demo-dictation.gif` shows no part of the old look; make it with the other pill film so both match. `hero.png` and `social-preview.png` show no window and stay. The alt
-texts in `README.md` say "action items" and "Start Recording": change them with the pictures.
+Done 2026-12-27 on `docs/readme-plain`: the four pictures and films of the old window are gone. `make-app-demos.sh` makes
+`docs/assets/{meeting-page,call-page,menu-bar}-{light,dark}.png`, `make-demos.sh` made both pill films again.
 
 ## Risks
 

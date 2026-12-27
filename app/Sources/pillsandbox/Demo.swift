@@ -160,7 +160,7 @@ private struct DemoStage {
             if phase == "saving" || phase == "saved" { return "Saved: an MP4 in ~/Kleoth/screen-recordings" }
             if let stop = start("hover:stop"), t >= stop { return "Stop when you're done" }
             if let rec = start("click:rec"), t >= rec { return "Recording the screen, system audio and your mic" }
-            return "Hover the pill, click Record, pick a region"
+            return "Hover the pill, click Screen, pick a region"
         }
     }
 

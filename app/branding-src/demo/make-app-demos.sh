@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# README demos from the app's OWN windows over demo data (design: docs/plans/2026-09-24-demo-mode.md).
+# The README's pictures from the app's OWN windows over demo data (design: docs/plans/2026-09-24-demo-mode.md).
 #
-#   bash app/branding-src/demo/make-app-demos.sh [data-dir]
-#     → docs/assets/demo-meeting.gif, demo-viewer.gif, screenshot-detail.png
+#   bash app/branding-src/demo/make-app-demos.sh
+#     → docs/assets/{meeting-page,call-page,menu-bar}-{light,dark}.png, over make-pages-data.ts --readme. ~1 min; no window
+#       that can be seen; the screen has to be on
 #   KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <data-dir>
 #     → <dir>/frame-000N-….png: the cover's place on the meeting page, light and dark (verification, no
 #       GIF; nothing under docs/); data-dir from make-pages-data.ts, as for the scripts below
+#       KLEOTH_DEMO_SCRIPT=meeting or viewer: the frames of a film of a meeting or a playing screen recording; data-dir from
+#       make-demo-data.ts. Their window is behind yours; no document shows these films
 #       KLEOTH_DEMO_SCRIPT=rating: the cover's rating row and Settings' Covers section instead, no window on screen
 #       KLEOTH_DEMO_SCRIPT=pages: one picture per meeting state, the menu, Settings and the welcome steps, light
 #       and dark, no window on screen; data-dir from make-pages-data.ts. ~6 min; the screen has to be on
@@ -23,23 +26,21 @@
 #       KLEOTH_DEMO_SCRIPT=settings: every Settings page off, on, lacking what it needs, with a local server here and
 #       elsewhere, then the window's own states, the same way; data-dir from make-pages-data.ts. ~5 min
 #
-# data-dir is what make-demo-data.ts wrote (a stand-in for ~/Kleoth, marked .kleoth-demo) — or a hand-made
-# folder of fictional copies carrying the same marker, like the covers-hero fixtures; without
-# one it runs make-demo-data.ts into a temp folder first. Nothing of yours is read or written:
-# the films come from a temporary copy of the app, KleothDemo.app, with its own bundle id
+# data-dir is a folder make-pages-data.ts or make-demo-data.ts wrote (a stand-in for ~/Kleoth, marked .kleoth-demo),
+# or a hand-made folder of fictional copies carrying the same marker. Nothing of yours is read or written:
+# the pictures come from a temporary copy of the app, KleothDemo.app, with its own bundle id
 # (demo-identity.sh: this run's own defaults, saved state and privacy grants — none) started with
 # -KleothDemo, which gates the Keychain, the hotkeys, the pill, the launch sweeps and the
 # menu-bar item in code. It runs in a sandbox (demo.sb) that kills it when it looks at ~/Documents, ~/Kleoth
-# or your settings. Its window films itself from BEHIND your windows and never takes focus; its
-# playback is muted. Each film runs ~20 s. A crash, a hang, a missing picture or a failed check exits 1.
+# or your settings. Its window never takes focus; its playback is muted. A crash, a hang, a missing picture or a failed check exits 1.
 # Needs ffmpeg and bun.
 set -euo pipefail
 
 # Frames mode is chosen by KLEOTH_DEMO_FRAMES being SET. Set but empty is a mistake (an unset
 # variable in a caller's script, say): refuse it before anything is built, never fall through
-# to README mode, which overwrites the tracked GIFs and screenshot under docs/assets.
+# to README mode, which overwrites the tracked pictures under docs/assets.
 if [ -n "${KLEOTH_DEMO_FRAMES+x}" ] && [ -z "${KLEOTH_DEMO_FRAMES}" ]; then
-  echo "KLEOTH_DEMO_FRAMES is set but empty: give it the folder for the frames (or unset it for the README demos)" >&2
+  echo "KLEOTH_DEMO_FRAMES is set but empty: give it the folder for the frames (or unset it for the README's pictures)" >&2
   exit 1
 fi
 
@@ -64,14 +65,17 @@ trap 'exit 130' INT TERM
 forget_dead_demo_runs
 
 DATA="${1:-}"
-if [ -z "$DATA" ]; then
+if [ -z "${KLEOTH_DEMO_FRAMES+x}" ]; then
+  [ -z "$DATA" ] || { echo "the README's pictures come from make-pages-data.ts --readme: no data-dir, or set KLEOTH_DEMO_FRAMES" >&2; exit 1; }
   DATA="$WORK/data"
-  bun app/branding-src/demo/make-demo-data.ts "$DATA"
+  bun app/branding-src/demo/make-pages-data.ts "$DATA" --readme
+elif [ -z "$DATA" ]; then
+  echo "KLEOTH_DEMO_FRAMES needs a data-dir (make-pages-data.ts)" >&2; exit 1
 fi
 DATA="$(cd "$DATA" && pwd)"
-# Only a folder make-demo-data.ts made (or hand-made fictional fixtures, like the covers-hero ones, marked
-# the same way): never ~/Kleoth, whose meetings would land in the README.
-[ -f "$DATA/.kleoth-demo" ] || { echo "$DATA was not made by make-demo-data.ts (no .kleoth-demo)" >&2; exit 1; }
+# Only a folder those scripts made (or hand-made fictional fixtures, marked the same way): never
+# ~/Kleoth, whose meetings would land in the README.
+[ -f "$DATA/.kleoth-demo" ] || { echo "$DATA was not made by make-pages-data.ts or make-demo-data.ts (no .kleoth-demo)" >&2; exit 1; }
 
 # --- KleothDemo.app: the app under another identity, with nothing it could ask for ---
 # The SDK flags make-app.sh links with: the films show the controls the shipped app has.
@@ -132,12 +136,6 @@ film() { # <script> <out dir>
   done < <(sed -n "s/^file '\(.*\)'$/\1/p" "$2/frames.txt")
 }
 
-encode() { # <film dir> <out.gif>
-  ffmpeg -loglevel error -y -f concat -safe 0 -i "$1/frames.txt" \
-    -vf "fps=15,split[a][b];[a]palettegen=max_colors=192:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" \
-    "$2"
-}
-
 # Verification frames only (plan 2026-09-25): KLEOTH_DEMO_FRAMES=<dir> films the
 # `cover` script (or KLEOTH_DEMO_SCRIPT's) into <dir> as PNGs and stops — nothing under docs/ is touched.
 # (It still needs ffmpeg: the check above runs first.)
@@ -156,14 +154,14 @@ if [ -n "${KLEOTH_DEMO_FRAMES+x}" ]; then
   exit 0
 fi
 
-film meeting "$WORK/meeting"
-film viewer "$WORK/viewer"
 film still "$WORK/still"
-
-[ -f "$WORK/still/frame-0000.png" ] || { echo "no still" >&2; exit 1; }
-# All three are made before any tracked file changes.
-encode "$WORK/meeting" "$WORK/demo-meeting.gif"
-encode "$WORK/viewer" "$WORK/demo-viewer.gif"
-cp "$WORK/demo-meeting.gif" "$WORK/demo-viewer.gif" docs/assets/
-cp "$WORK/still/frame-0000.png" docs/assets/screenshot-detail.png
-ls -lh docs/assets/demo-meeting.gif docs/assets/demo-viewer.gif docs/assets/screenshot-detail.png
+# All of them are there before a tracked file changes. 1,800 px is twice the README's column.
+for name in meeting-page call-page menu-bar; do
+  for look in light dark; do
+    picture="$(ls "$WORK/still"/frame-*-"$name-$look.png")"
+    [ "$name" = menu-bar ] || sips --resampleWidth 1800 "$picture" >/dev/null
+    mv "$picture" "$WORK/still/$name-$look.png"
+  done
+done
+for name in meeting-page call-page menu-bar; do cp "$WORK/still/$name"-{light,dark}.png docs/assets/; done
+ls -lh docs/assets

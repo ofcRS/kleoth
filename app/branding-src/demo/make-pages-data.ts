@@ -4,17 +4,20 @@
 //   bun app/branding-src/demo/make-pages-data.ts <new folder>
 //   bun app/branding-src/demo/make-pages-data.ts <new folder> --window     and what the `window` script needs besides:
 //     meetings and dictations of the last weeks, counted from today, with groups that repeat
+//   bun app/branding-src/demo/make-pages-data.ts <new folder> --readme     only what the README's pictures show: nine
+//     meetings that went well, a dictation and a screen recording, counted from today (make-app-demos.sh runs it)
 //   KLEOTH_DEMO_SCRIPT=pages KLEOTH_DEMO_FRAMES=<dir> bash app/branding-src/demo/make-app-demos.sh <the folder>
 //
 // Twelve meetings in January 2026, those a page rarely shows in December 2025, two dictations and a screen recording,
 // written by hand: no network, no AI, nothing read from or written to your real ~/Kleoth. Needs ffmpeg; a few seconds.
 import { $ } from "bun";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 const outArg = process.argv[2];
 const forWindow = process.argv[3] === "--window";
+const forReadme = process.argv[3] === "--readme";
 if (!outArg || outArg.startsWith("--")) {
   console.error("usage: bun make-pages-data.ts <new folder>");
   process.exit(2);
@@ -91,8 +94,8 @@ type Meeting = {
   names?: Record<string, string>;
   summary?: object;
   tier?: "local-whisper" | "sota-scribe";
-  /** 16:9, 1:1, or a file that is no picture. */
-  cover?: "wide" | "square" | "light" | "damaged";
+  /** 16:9, 1:1, a file that is no picture, or `cover.jpg` beside this script, which Kleoth drew for "Lighthouse relaunch". */
+  cover?: "wide" | "square" | "light" | "damaged" | "drawn";
   failure?: Failure;
   microphoneMissing?: boolean;
   outdatedSummary?: boolean;
@@ -319,6 +322,27 @@ if (forWindow) {
     meetings.push({ day: 0, at: at(ago, hour, minute), title, seconds: minutes * 60, turns: relaunch, tier: "local-whisper", names: {}, ...more });
   }
 }
+if (forReadme) {
+  meetings.length = 0;
+  const three = { speaker_0: "Wren", speaker_1: "Ines", speaker_2: "Tomas" };
+  const add = (ago: number, hour: number, minute: number, title: string, minutes: number, more: Partial<Meeting> = {}) =>
+    meetings.push({ day: 0, at: at(ago, hour, minute), title, seconds: minutes * 60, turns: relaunch, tier: "local-whisper", names: twoNamed, ...more });
+  add(0, 10, 30, "Lighthouse relaunch", 42, { names: three, summary: { ...harbourSummary, title: "Lighthouse relaunch" }, ticked: [harbourTasks[2].task], cover: "drawn" });
+  add(0, 9, 15, "Call with Ines", 7, { summary: summaryOf("Call with Ines", "The pier is free on Thursday until noon.", [], ["Ines"]) });
+  add(1, 16, 0, "Open day planning", 35, {
+    series: "invented-volunteers", names: three,
+    summary: summaryOf("Open day planning", "Twelve people help on the open day. Two are missing for the evening.", [["Ask the harbour office for two chairs", "Tomas"]], Object.values(three)),
+  });
+  add(1, 10, 0, "Paint for the winter", 21, { turns: undefined });
+  add(2, 15, 0, "Смета на второй маяк", 28, {
+    language: "ru", turns: longLines.map((line, i): Turn => [i % 2, line]),
+    summary: summaryOf("Смета на второй маяк", "Смету на второй маяк покажут в понедельник. Топлива хватит на две недели.", [["Собрать смету", "Wren"]], ["Wren", "Ines"]),
+  });
+  add(2, 9, 30, "Ferry committee", 50, { series: "invented-ferry", summary: summaryOf("Ferry committee", "The ferry keeps its winter hours.", [], ["Ines"]) });
+  add(8, 16, 0, "Open day planning", 33, { series: "invented-volunteers", names: three, summary: summaryOf("Open day planning", "The open day is on the first Saturday.", [], ["Ines"]) });
+  add(9, 9, 30, "Ferry committee", 45, { series: "invented-ferry", summary: summaryOf("Ferry committee", "The evening boat stays until March.", [], ["Ines"]) });
+  add(15, 16, 0, "Open day planning", 31, { series: "invented-volunteers", names: three, summary: summaryOf("Open day planning", "Eight people have signed up so far.", [], ["Tomas"]) });
+}
 
 const day = (n: number) => `${n > 100 ? "2025-12" : "2026-01"}-${String(n % 100).padStart(2, "0")}`;
 /** `AfterMeetingReminders.itemKey`. */
@@ -349,7 +373,8 @@ for (const m of meetings) {
   if (m.cover) {
     const picture = join(ROOT, "docs/assets/social-preview.png");
     const size = m.cover === "square" ? "1024:1024" : "1536:864";
-    if (m.cover === "damaged") writeFileSync(join(dir, "cover.jpg"), "not a picture");
+    if (m.cover === "drawn") copyFileSync(join(import.meta.dir, "cover.jpg"), join(dir, "cover.jpg"));
+    else if (m.cover === "damaged") writeFileSync(join(dir, "cover.jpg"), "not a picture");
     else if (m.cover === "light") {
       const boxes = "drawbox=x=0:y=640:w=1536:h=224:color=0xD9E4E2:t=fill,drawbox=x=700:y=250:w=136:h=390:color=0xD98C5F:t=fill";
       await $`ffmpeg -loglevel error -y -f lavfi -i color=c=0xF1EAD7:s=1536x864 -vf ${boxes} -frames:v 1 ${join(dir, "cover.png")}`.quiet();
@@ -365,7 +390,7 @@ for (const m of meetings) {
     });
   }
   if (m.ticked) {
-    json(join(dir, "tasks.json"), { version: 1, tasks: m.ticked.map((task) => ({ key: taskKey(task), done_at: `${day(m.day)}T14:00:00Z` })) });
+    json(join(dir, "tasks.json"), { version: 1, tasks: m.ticked.map((task) => ({ key: taskKey(task), done_at: `${local?.[0] ?? day(m.day)}T14:00:00Z` })) });
   }
   if (m.checks) {
     json(join(dir, "live-help.json"), {
@@ -377,7 +402,7 @@ for (const m of meetings) {
     });
   }
   if (m.cover) {
-    json(join(dir, "cover.json"), { state: "drawn", engine: "codex", style: "film-poster", created_at: `${day(m.day)}T12:00:00Z`, subject: "the lighthouse relaunch" });
+    json(join(dir, "cover.json"), { state: "drawn", engine: "codex", style: "film-poster", created_at: `${local?.[0] ?? day(m.day)}T12:00:00Z`, subject: "the lighthouse relaunch" });
   }
   for (const tier of m.putAway ?? []) {
     const version = join(dir, "variants", tier);
@@ -392,16 +417,18 @@ for (const m of meetings) {
   utimesSync(dir, written, written);
 }
 
-// One dictation that went in, and one whose transcription failed (its audio is kept).
+// One dictation that went in, and one whose transcription failed (its audio is kept); for the README only the first.
 const audio = join(OUT, "dictations/audio");
 mkdirSync(audio, { recursive: true });
 await tone(join(audio, "pages-failed.m4a"), 12);
 const entry = { app_bundle_id: "com.apple.TextEdit", app_name: "TextEdit", used_raw_fallback: false, duration_seconds: 12 };
 const said = "The lens arrives on Thursday, and I will be at the pier from nine in the morning.";
-json(join(OUT, "dictations", `${day(14)}.json`), [
-  { ...entry, id: "pages-done", timestamp: `${day(14)}T09:10:00Z`, language: "en", raw_text: said, polished_text: said, transcription_model: "scribe_v2", insert_method: "paste" },
+const saidAt = forReadme ? at(0, 11, 20) : new Date(`${day(14)}T09:10:00Z`);
+const fileOf = (when: Date) => `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`;
+json(join(OUT, "dictations", `${fileOf(saidAt)}.json`), [
+  { ...entry, id: "pages-done", timestamp: saidAt.toISOString(), language: "en", raw_text: said, polished_text: said, transcription_model: "scribe_v2", insert_method: "paste" },
   { ...entry, id: "pages-failed", timestamp: `${day(14)}T09:20:00Z`, raw_text: "", polished_text: "", insert_method: "none", audio_file_name: "pages-failed.m4a", transcription_error: "ElevenLabs did not answer within 31 s. Tried twice." },
-]);
+].slice(0, forReadme ? 1 : 2));
 if (forWindow) {
   const lines = [
     "The lens is on its way and arrives on Thursday morning, so please keep the pier free until noon.",
@@ -416,7 +443,7 @@ if (forWindow) {
     const text = lines[i % lines.length], [id, name] = apps[(i * 2 + 1) % apps.length], when = at([0, 1, 2, 9][i % 4], 9 + (i % 9), (i * 7) % 60);
     const short = text.split(" ").length < 24 || name === "Slack";
     const raw = short ? text : `uh ${text[0].toLowerCase()}${text.slice(1).replace("Everybody", "um everybody")}`;
-    const file = `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`;
+    const file = fileOf(when);
     const failed = i === 4 || i === 9, merged = i === 1 || i === 16;
     const more = failed
       ? { raw_text: "", polished_text: "", insert_method: "none", audio_file_name: i === 4 ? "pages-failed.m4a" : "pages-gone.m4a", transcription_error: "ElevenLabs did not answer within 31 s. Tried twice." }
@@ -431,10 +458,10 @@ if (forWindow) {
 // A silent screen recording with a timed transcript, for `viewer`.
 const recordings = join(OUT, "screen-recordings");
 mkdirSync(recordings, { recursive: true });
-const film = join(recordings, `screen-${day(14)}-110000`);
+const film = join(recordings, forReadme ? `screen-${fileOf(at(0, 11, 45))}-114500` : `screen-${day(14)}-110000`);
 await $`ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart ${film + ".mp4"}`.quiet();
 json(`${film}.json`, {
-  schema_version: 1, title: "How the harbour map works", duration_secs: 20, language_code: "en", transcript_tier: "local-whisper", note: "The microphone was gone for 1.2 s at 0:12.",
+  schema_version: 1, title: "How the harbour map works", duration_secs: 20, language_code: "en", transcript_tier: "local-whisper", note: forReadme ? undefined : "The microphone was gone for 1.2 s at 0:12.",
   words: "This is the harbour map. The lighthouse is in the corner and the pier is right below it. Click the pier to see which boats come in today and when the tide turns."
     .split(" ").map((text, i) => ({ text, start: +(0.5 + i * 0.55).toFixed(2), end: +(0.95 + i * 0.55).toFixed(2) })),
 });

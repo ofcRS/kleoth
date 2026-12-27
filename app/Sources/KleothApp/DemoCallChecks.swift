@@ -355,7 +355,7 @@ extension DemoDirector {
         return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
     }
 
-    private func answerIn(_ folder: URL) {
+    func answerIn(_ folder: URL) {
         try? LiveCheckRecordStore(meetingDir: folder).append(LiveCheckEntry(
             askedAt: "2026-12-26T15:40:00Z", number: 1, windowStart: 0, windowEnd: 65, newFrom: 0, audioSeconds: 65, transcriptionCost: nil, transcriptionSeconds: nil,
             charactersSent: 10, agentSeconds: nil, exitStatus: 0, outcome: "answered", error: nil, answer: "Say: Eleven lamps are left.", startedThread: true, isRetry: false))

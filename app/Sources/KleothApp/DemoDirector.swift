@@ -25,7 +25,8 @@ final class DemoDirector {
         case meeting
         /// A screen recording playing, its words highlighting as they're said.
         case viewer
-        /// One large still of a meeting (`docs/assets/screenshot-detail.png`).
+        /// The README's pictures: a meeting's page, a running call's and the menu bar window, light then dark, without a desktop
+        /// behind them. Out of sight.
         case still
         /// The covers hero: the newest meeting with a cover at three scroll
         /// offsets, light then dark, then a meeting without one. Verification
@@ -215,12 +216,13 @@ final class DemoDirector {
     private init(script: Script, film: URL) {
         self.script = script
         // The cover and smoke frames are stills too (Retina); their captions name each one.
-        writer = DemoFilmWriter(directory: film, stage: script == .meeting || script == .viewer ? .film : .still)
+        writer = DemoFilmWriter(directory: film, stage: script == .meeting || script == .viewer ? .film : script == .still ? .bare : .still)
     }
 
     private var windowSize: CGSize {
         switch script {
-        case .meeting, .still, .smoke: return CGSize(width: 1180, height: 780)
+        case .meeting, .smoke: return CGSize(width: 1180, height: 780)
+        case .still: return CGSize(width: 1060, height: 720)
         // Wide enough for the viewer's side-by-side layout (video left,
         // transcript right), which starts at a 760 pt detail pane.
         case .viewer: return CGSize(width: 1320, height: 680)
@@ -242,7 +244,7 @@ final class DemoDirector {
             Self.quit("timed out")
         }
         Task { @MainActor in
-            if [.cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call].contains(script) {
+            if [.still, .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call].contains(script) {
                 try? await Task.sleep(for: .seconds(1))   // the meeting list loads
                 switch script {
                 case .pages: await pagesScript(recording, dictation, screen)
@@ -253,6 +255,7 @@ final class DemoDirector {
                 case .find: await findScript(recording, dictation, screen)
                 case .menu: await menuScript(recording, dictation, screen)
                 case .call: await callScript(recording, dictation, screen)
+                case .still: await stillScript(recording, dictation, screen)
                 default: await ratingScript(recording)
                 }
                 return end(hold: 0)
@@ -271,8 +274,7 @@ final class DemoDirector {
             switch script {
             case .meeting: await meetingScript(recording)
             case .viewer: await viewerScript()
-            case .still: await stillScript(recording)
-            case .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: break   // above, without a window
+            case .still, .cover, .rating, .pages, .page, .settings, .window, .find, .menu, .call: break   // above, without a window
             case .smoke:
                 failures += await smokeScript(recording, dictation, screen)
                 return end(hold: 0)
@@ -405,12 +407,60 @@ final class DemoDirector {
         await hold(1.5)
     }
 
-    private func stillScript(_ recording: RecordingController) async {
-        guard let first = recording.recentMeetings.first else { return failures.append("no meetings") }
-        MainWindow.shared.pick([first.id])
-        await hold(2.0)
-        caption = ""
-        capture()
+    private func stillScript(_ recording: RecordingController, _ dictation: DictationController, _ screen: ScreenRecordingController) async {
+        guard !Self.isDisplayAsleep else { return failures.append("the display is asleep: nothing can be captured") }
+        guard let meeting = recording.recentMeetings.first(where: { $0.coverImageURL != nil }) else {
+            return failures.append("no meeting with a cover in the demo folder (make-pages-data.ts --readme)")
+        }
+        recording.userName = "Wren"
+        let provider = SettingsState.status(summary: .success(.init(provider: .codex, model: "", fellThroughFrom: nil)), dictation: .failure(.noProvider))
+        let main = MainWindow.shared, live = LiveCalls.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("call-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        answerIn(folder)
+        screen.reloadRecordings()
+        MenuModel.shared.opened(dictation)
+        await soon("the menu's rows are read") { !screen.recordings.isEmpty && MenuModel.shared.dictation != nil }
+
+        for (appearance, look) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            live.showInDemo([])
+            recording.showInDemo(providerStatus: provider)
+            main.pick([meeting.id])
+            var window = await windowPage(recording, dictation, screen, windowSize, appearance)
+            await wholeTranscript(look)
+            await window.settleGlass()
+            add(window, "meeting page \(look)")
+            window.close()
+
+            // As in the call pictures (`DemoCallChecks.swift`).
+            let since = Date().addingTimeInterval(-1_105)
+            CallPageDemo.now = CallPageDemo(
+                levels: Self.talking, before: 90, isSeen: true, microphone: "MacBook Air Microphone",
+                lastTime: LastTime(date: Date().addingTimeInterval(-7 * 86_400),
+                                   summary: "The first boat leaves at 6:40 from May on. Ines asks the ferry company about the evening boat.",
+                                   openTasks: ["Pell: count the lamps", "Ask the ferry company about the evening boat"]),
+                readiness: .ready)
+            var call = LiveCall(folder: folder, since: since)
+            call.app = "Zoom"
+            call.event = demoCall(since: since).event
+            recording.showInDemo(recordingSince: since, providerStatus: provider)
+            live.showInDemo([call])
+            main.pick([])
+            window = await windowPage(recording, dictation, screen, CGSize(width: windowSize.width, height: 546), appearance)
+            live.showInDemo([call])
+            main.open(call: call)
+            await hold(0.8)
+            for title in ["Checked during this call", "Last time"] { check(await window.click(on: title, all: true), "\(look): \(title) is there") }
+            await window.settleGlass()
+            add(window, "call page \(look)")
+            window.close()
+            CallPageDemo.now = nil
+
+            show(.idle, recording, screen, provider)
+            await still(Self.inApp(MenuView()), CGSize(width: 340, height: menuHeight()), "menu bar \(look)", appearance, keyWindow: true, corner: 14)
+        }
+        live.showInDemo([])
     }
 
     /// `rating`: what `CoverRatingRow` looks like in every state, which a demo
@@ -479,7 +529,7 @@ final class DemoDirector {
     func still<Content: View>(
         _ content: Content, _ size: CGSize, _ caption: String, _ appearance: NSAppearance.Name,
         wait: Double = 0.7, keyWindow: Bool = false, isMeetingPage: Bool = false, change: (() -> Void)? = nil,
-        grows: ((CGFloat) -> Content)? = nil
+        grows: ((CGFloat) -> Content)? = nil, corner: CGFloat = 0
     ) async {
         var size = size
         let window = (keyWindow ? DemoWindow.self : NSWindow.self).init(
@@ -526,7 +576,7 @@ final class DemoDirector {
         pictures += 1
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return failures.append("\(caption): not drawn") }
         host.cacheDisplay(in: host.bounds, to: rep)
-        add(rep, size, caption)
+        add(rep, size, caption, corner: corner)
     }
 
     /// Waits until the meeting's page last opened has read and drawn all.
@@ -543,10 +593,10 @@ final class DemoDirector {
     }
 
     /// Hands one picture to the writer. One flat colour is a view that drew nothing.
-    func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String) {
+    func add(_ rep: NSBitmapImageRep, _ size: CGSize, _ caption: String, corner: CGFloat = 0) {
         guard let image = rep.cgImage else { return failures.append("\(caption): not drawn") }
         if Self.isFlat(rep) { failures.append("\(caption): an empty picture") }
-        writer.add(image, pointSize: size, caption: caption, time: Double(pictures))
+        writer.add(image, pointSize: size, caption: caption, time: Double(pictures), corner: corner)
     }
 
     private nonisolated static func isFlat(_ rep: NSBitmapImageRep) -> Bool {
@@ -1055,12 +1105,15 @@ private final class DemoFilmWriter: @unchecked Sendable {
         var scale: CGFloat
         var margin: CGFloat
         var captionBand: CGFloat
+        /// Without a desktop behind the window and a caption over it.
+        var isBare = false
 
         /// README GIF frames: 1 px per point, so the GIF needs no scaling.
         static let film = Stage(scale: 1, margin: 40, captionBand: 58)
-        /// Retina stills: the screenshot (no caption: `stillScript` clears it)
-        /// and the `cover` frames (each captioned).
+        /// Retina stills, each captioned.
         static let still = Stage(scale: 2, margin: 56, captionBand: 56)
+        /// The README's stills: the window and its shadow on nothing, so they lie on GitHub's light page and its dark one.
+        static let bare = Stage(scale: 2, margin: 36, captionBand: 24, isBare: true)
     }
 
     private let directory: URL
@@ -1084,7 +1137,7 @@ private final class DemoFilmWriter: @unchecked Sendable {
     private var backlog = 0
     private let maxBacklog = 40
 
-    func add(_ window: CGImage, pointSize: CGSize, caption: String, time: TimeInterval) {
+    func add(_ window: CGImage, pointSize: CGSize, caption: String, time: TimeInterval, corner: CGFloat = 0) {
         backlogLock.lock()
         guard backlog < maxBacklog else { backlogLock.unlock(); return }
         backlog += 1
@@ -1100,7 +1153,7 @@ private final class DemoFilmWriter: @unchecked Sendable {
             let hash = hasher.finalize()
             guard hash != lastHash else { return }
             lastHash = hash
-            guard let frame = compose(window, pointSize: pointSize, caption: caption) else { return }
+            guard let frame = compose(window, pointSize: pointSize, caption: caption, corner: corner) else { return }
             // A captioned still says in its name what it shows.
             let words = stage.scale > 1 ? caption.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) } : []
             let name = String(format: "frame-%04d", entries.count) + words.map { "-" + $0 }.joined() + ".png"
@@ -1129,7 +1182,7 @@ private final class DemoFilmWriter: @unchecked Sendable {
 
     /// The part-1 stage: a light desktop with a teal glow, the window with a
     /// soft shadow, and the caption in a dark capsule above it.
-    private func compose(_ window: CGImage, pointSize: CGSize, caption: String) -> CGImage? {
+    private func compose(_ window: CGImage, pointSize: CGSize, caption: String, corner: CGFloat) -> CGImage? {
         let size = CGSize(
             width: pointSize.width + stage.margin * 2,
             height: pointSize.height + stage.margin + stage.captionBand)
@@ -1144,13 +1197,13 @@ private final class DemoFilmWriter: @unchecked Sendable {
 
         // Desktop.
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        if let gradient = CGGradient(colorsSpace: space, colors: [
+        if !stage.isBare, let gradient = CGGradient(colorsSpace: space, colors: [
             CGColor(srgbRed: 0.84, green: 0.89, blue: 0.95, alpha: 1),
             CGColor(srgbRed: 0.93, green: 0.91, blue: 0.95, alpha: 1),
         ] as CFArray, locations: [0, 1]) {
             ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero, options: [])
         }
-        if let glow = CGGradient(colorsSpace: space, colors: [
+        if !stage.isBare, let glow = CGGradient(colorsSpace: space, colors: [
             CGColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 0.16),
             CGColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 0),
         ] as CFArray, locations: [0, 1]) {
@@ -1162,10 +1215,17 @@ private final class DemoFilmWriter: @unchecked Sendable {
         let rect = CGRect(x: stage.margin, y: stage.margin, width: pointSize.width, height: pointSize.height)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 30, color: CGColor(gray: 0, alpha: 0.28))
+        // The window with its corners first, then its shadow.
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        if corner > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+            ctx.clip()
+        }
         ctx.draw(window, in: rect)
+        ctx.endTransparencyLayer()
         ctx.restoreGState()
 
-        if !caption.isEmpty { drawCaption(caption, in: ctx, bounds: bounds, above: rect) }
+        if !caption.isEmpty, !stage.isBare { drawCaption(caption, in: ctx, bounds: bounds, above: rect) }
         return ctx.makeImage()
     }
 
