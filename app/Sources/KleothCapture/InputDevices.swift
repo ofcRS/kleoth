@@ -17,20 +17,13 @@ public struct InputDevice: Equatable, Sendable, Identifiable {
 }
 
 /// The input devices CoreAudio knows about, and the one knob every capture
-/// honours: `select(_:on:)` points an `AVAudioEngine`'s input node at a
-/// specific device for the session and leaves the system default alone
-/// (`DictationCapture` opens its device itself: `captureDevice(for:)`).
+/// honours: `captureDevice(for:)` is the device it opens (`InputUnit`). The
+/// system default is left alone.
 ///
 /// Listing is read-only and needs no microphone permission. The pill's
 /// Microphone submenu, Settings and the three captures (`DictationCapture`,
 /// `MicCapture`, `MicrophoneSource`) all go through here, so "the microphone
 /// Kleoth uses" is one setting with one resolution rule.
-///
-/// Probed 2026-09-09 (WH-1000XM5 as the system input, 16 kHz): setting
-/// `kAudioOutputUnitProperty_CurrentDevice` on the input node's unit BEFORE
-/// its format is read made `inputFormat(forBus:)` report the built-in mic's
-/// 48 kHz and the tap deliver frames at that rate — the selection is real,
-/// not cosmetic. The system default input was untouched throughout.
 public enum InputDevices {
     private static let log = Logger(subsystem: "dev.kleoth", category: "InputDevices")
 
@@ -52,7 +45,7 @@ public enum InputDevices {
 
     /// The name of the device a capture would open right now for `id`: the
     /// picked device when it is connected, else the system input — the same
-    /// fallback `select(_:on:)` applies.
+    /// fallback `captureDevice(for:)` applies.
     public static func resolvedName(for id: String?) -> String? {
         if let id, !id.isEmpty, let device = deviceId(forUID: id) {
             return string(device, kAudioObjectPropertyName)
@@ -60,43 +53,10 @@ public enum InputDevices {
         return defaultInputName()
     }
 
-    /// Points `engine`'s input node at the device with `id` for this session.
-    /// Call it BEFORE the input format is read or a tap is installed — the
-    /// unit reports the new device's format only from then on.
-    ///
-    /// nil, an empty id, or a device that is not connected leaves the engine
-    /// on the system input and returns false. A missing pick is never an
-    /// error: a headset left in a bag must not stop a dictation.
-    @discardableResult
-    public static func select(_ id: String?, on engine: AVAudioEngine) -> Bool {
-        guard let id, !id.isEmpty else { return false }
-        guard let device = deviceId(forUID: id) else {
-            log.notice("input device \(id, privacy: .public) is not connected — using the system input")
-            return false
-        }
-        guard let unit = engine.inputNode.audioUnit else {
-            log.error("input node has no audio unit — using the system input")
-            return false
-        }
-        var target = device
-        let status = AudioUnitSetProperty(
-            unit,
-            kAudioOutputUnitProperty_CurrentDevice,
-            kAudioUnitScope_Global,
-            0,
-            &target,
-            UInt32(MemoryLayout<AudioDeviceID>.size)
-        )
-        guard status == noErr else {
-            log.error("could not select input device \(id, privacy: .public) (OSStatus \(status)) — using the system input")
-            return false
-        }
-        return true
-    }
-
-    /// The device a capture that opens it directly (`InputUnit`) uses for the
-    /// pick `id`: the picked one when it is connected, else the system input,
-    /// as `select(_:on:)`. nil when there is no input at all.
+    /// The device a capture opens for the pick `id`: the picked one when it is
+    /// connected, else the system input. nil when there is no input at all. A
+    /// missing pick is never an error: a headset left in a bag must not stop a
+    /// dictation.
     static func captureDevice(for id: String?) -> (id: AudioObjectID, isPick: Bool)? {
         if let id, !id.isEmpty {
             if let device = deviceId(forUID: id) { return (device, true) }

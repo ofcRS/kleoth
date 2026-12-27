@@ -151,6 +151,12 @@ public struct LiveTailSnapshot: Sendable {
 /// made, read on the audio thread without a message send.
 final class LaneClock: @unchecked Sendable {
     private let startTicks = mach_absolute_time()
+
+    /// The sample (16 kHz) at host second `moment`.
+    func position(at moment: Double) -> Int64 {
+        Int64(((moment - AVAudioTime.seconds(forHostTime: startTicks)) * LiveCheckAudio.sampleRate).rounded())
+    }
+
     private let samplesPerTick: Double
 
     init() {
@@ -215,6 +221,13 @@ public final class LaneTail: @unchecked Sendable {
         lock.withLockUnchecked { ring.fillSilence(through: expected) }
     }
 
+    /// Moves the lane up to host second `moment`, where its next audio began
+    /// (`LaneRecording`, before the first audio and after a hole). Audio thread.
+    func moveUp(to moment: Double) {
+        let position = clock.position(at: moment)
+        lock.withLockUnchecked { ring.fillSilence(through: position) }
+    }
+
     /// `count` samples from `position` (zeros where nothing is held), copied
     /// a second at a time.
     func read(from position: Int64, count: Int) -> [Float] {
@@ -237,9 +250,9 @@ public final class LaneTail: @unchecked Sendable {
 
     /// A feeder for buffers in `format` (the tap's), or nil when the format
     /// can't be converted (the lane then simply stays silent). Moves the lane
-    /// up to the clock first. Control thread.
-    func makeFeeder(for format: AVAudioFormat, bufferSize: AVAudioFrameCount) -> LaneTailFeeder? {
-        catchUp()
+    /// up to the clock first, unless its capture does it (``moveUp(to:)``). Control thread.
+    func makeFeeder(for format: AVAudioFormat, bufferSize: AVAudioFrameCount, catchUp: Bool = true) -> LaneTailFeeder? {
+        if catchUp { self.catchUp() }
         return LaneTailFeeder(lane: self, source: format, bufferSize: bufferSize)
     }
 }

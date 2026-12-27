@@ -11,7 +11,7 @@ import os
 ///
 /// Internal, not `public`: it lives in an executable target where `public`
 /// buys nothing. `@MainActor` because every collaborator it drives — the
-/// `NSEvent` hotkey monitor, the `AVAudioEngine` capture, the pill panel, the
+/// `NSEvent` hotkey monitor, the microphone capture, the pill panel, the
 /// pasteboard inserter — is main-thread bound; the heavy work (audio prep,
 /// network) is awaited from main-actor tasks, never run on it.
 ///

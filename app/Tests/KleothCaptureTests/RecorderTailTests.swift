@@ -25,7 +25,7 @@ import Testing
         var micFramesWritten: Int64 { 0 }
         var systemFramesWritten: Int64 { 0 }
 
-        func startSystem(writingTo url: URL, tail: LaneTail?) throws {
+        func startSystem(writingTo url: URL, anchor: Double, tail: LaneTail?) throws {
             systemStarts += 1
             handedSystemLane = tail
             if failSystem { throw Refused() }
@@ -33,7 +33,7 @@ import Testing
             systemRunning = true
         }
 
-        func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws {
+        func startMic(writingTo url: URL, anchor: Double, inputDeviceId: String?, tail: LaneTail?) throws {
             micStarts += 1
             if failMic { throw Refused() }
             micTail = tail

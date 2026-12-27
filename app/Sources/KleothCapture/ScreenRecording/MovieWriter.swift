@@ -226,8 +226,7 @@ final class MovieWriter: @unchecked Sendable {
     /// Carries one `CMSampleBuffer` from a capture queue to the writer queue.
     /// `CMSampleBuffer` is a reference type Swift 6 does not know is safe to
     /// hand over; it is, because exactly one queue touches it at a time — the
-    /// producer stops referencing it the moment the box is made. Same argument
-    /// as `SendableAudioFileBox` (`AudioFormat.swift:252-263`).
+    /// producer stops referencing it the moment the box is made.
     private final class SampleBufferBox: @unchecked Sendable {
         let buffer: CMSampleBuffer
         init(_ buffer: CMSampleBuffer) { self.buffer = buffer }

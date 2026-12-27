@@ -26,8 +26,9 @@ public enum RecorderError: Error, Sendable, LocalizedError {
 /// (channel 0 = mic, channel 1 = system) suitable for Scribe multi-channel
 /// transcription.
 ///
-/// A shared start anchor (`mach_absolute_time()`) is captured at ``start`` so
-/// downstream code can align the two source streams if needed.
+/// Both lanes begin at one moment, the ``startAnchor``: whatever a lane misses
+/// (a microphone that comes late, a change of device) is silence in its file
+/// (``LaneRecording``), so the two sides line up in every file made of them.
 ///
 /// Requires macOS 14.4+ (it owns a `SystemAudioTap`). Live recording also
 /// requires a signed app bundle plus microphone and audio-capture TCC grants;
@@ -40,8 +41,7 @@ public final class Recorder {
     private var outputDirectory: URL?
     private var isRecording = false
 
-    /// Absolute-time anchor captured at the moment recording started, for later
-    /// alignment of the mic and system streams. `nil` until ``start`` is called.
+    /// Host time of the first frame of both lanes. `nil` until ``start`` is called.
     public private(set) var startAnchor: UInt64?
 
     /// Live meters for the pill's meeting bar: the RMS (0…1) of the most
@@ -129,14 +129,16 @@ public final class Recorder {
         let systemURL = CaptureLaneFile.inFlightURL(forLane: outputDir.appendingPathComponent(Self.systemFileName))
 
         // Capture the alignment anchor immediately before kicking off IO.
-        startAnchor = mach_absolute_time()
+        let hostTime = mach_absolute_time()
+        startAnchor = hostTime
+        let anchor = AVAudioTime.seconds(forHostTime: hostTime)
 
         // The tail's clock starts here, just before either lane's first buffer.
         let tail = liveTailSeconds.map { LiveTail(seconds: $0) }
         liveTail = tail
 
         do {
-            try lanes.startSystem(writingTo: systemURL, tail: tail?.system)
+            try lanes.startSystem(writingTo: systemURL, anchor: anchor, tail: tail?.system)
         } catch {
             try? FileManager.default.removeItem(at: systemURL)
             startAnchor = nil
@@ -146,7 +148,7 @@ public final class Recorder {
         }
 
         do {
-            try lanes.startMic(writingTo: micURL, inputDeviceId: inputDeviceId, tail: tail?.mic)
+            try lanes.startMic(writingTo: micURL, anchor: anchor, inputDeviceId: inputDeviceId, tail: tail?.mic)
         } catch {
             // Roll back the system tap so we don't leak a running device.
             lanes.stopSystem()
@@ -191,7 +193,7 @@ public final class Recorder {
     @discardableResult
     public func stopCapture() -> LaneFrames? {
         guard isRecording else { return nil }
-        // Stop the mic engine first, then the system device; both teardown
+        // Stop the microphone first, then the system device; both teardown
         // paths are themselves idempotent, quiesce their audio threads and
         // then close their files explicitly.
         lanes.stopMic()
@@ -579,13 +581,14 @@ protocol RecorderLanes: AnyObject {
     /// Frames each lane handed its file's encoder; read after its stop.
     var micFramesWritten: Int64 { get }
     var systemFramesWritten: Int64 { get }
-    func startSystem(writingTo url: URL, tail: LaneTail?) throws
-    func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws
+    /// `anchor`: host second of the lane's frame 0, the same for both.
+    func startSystem(writingTo url: URL, anchor: Double, tail: LaneTail?) throws
+    func startMic(writingTo url: URL, anchor: Double, inputDeviceId: String?, tail: LaneTail?) throws
     func stopMic()
     func stopSystem()
 }
 
-/// The microphone engine and the system-audio process tap.
+/// The microphone and the system-audio process tap.
 @available(macOS 14.4, *)
 final class DeviceLanes: RecorderLanes {
     private let mic = MicCapture()
@@ -598,15 +601,15 @@ final class DeviceLanes: RecorderLanes {
 
     /// The tap's IO block holds the lane's feeder until `stop` destroys the
     /// IO proc (a failed start tears it down the same way).
-    func startSystem(writingTo url: URL, tail: LaneTail?) throws {
-        try systemTap.start(writingTo: url, tail: tail)
+    func startSystem(writingTo url: URL, anchor: Double, tail: LaneTail?) throws {
+        try systemTap.start(writingTo: url, tail: tail, anchor: anchor)
     }
 
-    func startMic(writingTo url: URL, inputDeviceId: String?, tail: LaneTail?) throws {
+    func startMic(writingTo url: URL, anchor: Double, inputDeviceId: String?, tail: LaneTail?) throws {
         mic.inputDeviceId = inputDeviceId
         mic.tail = tail
         do {
-            try mic.start(writingTo: url)
+            try mic.start(writingTo: url, anchor: anchor)
         } catch {
             mic.tail = nil
             throw error
@@ -615,7 +618,7 @@ final class DeviceLanes: RecorderLanes {
 
     func stopMic() {
         mic.stop()
-        mic.tail = nil   // the render thread is quiesced
+        mic.tail = nil   // nothing feeds it any more
     }
 
     func stopSystem() {
