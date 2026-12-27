@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.2] — 2026-12-28
+
 ### Fixed
 
 - Meetings and screen recordings with a Bluetooth headset on macOS 27: starting stopped the app for 3 seconds and lost the first 3 seconds of the microphone.

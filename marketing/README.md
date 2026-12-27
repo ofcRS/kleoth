@@ -80,12 +80,12 @@ About/topics don't match after a release.
    preview. GitHub has no API for it; `check` and `apply` remind you.
 6. Commit, then tag and release.
 
-## Later: a Kleoth landing page on shck.dev
+## The Kleoth landing page on shck.dev
 
-Planned, not built (noted 2026-09-24): a page at **shck.dev/kleoth** on the Astro site in
-`~/projects/shck.dev`. That site already receives a `tool-release` dispatch from
-`.github/workflows/announce-release.yml`, rebuilds `/changelog` and drafts a release post. When
-the page is built:
+Live at **shck.dev/apps/kleoth**, on the Astro site in `~/projects/shck.dev`. That site also
+receives a `tool-release` dispatch from `.github/workflows/announce-release.yml`, rebuilds
+`/changelog` and drafts a release post. From the plan of 2026-09-24, not checked since the page
+went live (`github.homepage` is still empty):
 
 - Feed it from `positioning.json` (fetched at build time, or sent in the dispatch payload) so it
   can't drift from the README.
