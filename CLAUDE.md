@@ -882,8 +882,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   `docs/plans/2026-09-24-*.md`. Later: live help (spec + 24-task plan ready, deferred by the user), History as one
   timeline, onboarding. Dropped: trimming silence before Scribe.
 - Positioning (2026-09-24): merged (PR #5); GitHub About/topics applied and social preview uploaded by hand
-  2026-09-25. Demo GIFs: merged (PR #7). Later: a Kleoth
-  landing page at **shck.dev/kleoth** (`~/projects/shck.dev`), fed from `positioning.json` (`marketing/README.md`).
+  2026-09-25. Demo GIFs: merged (PR #7). The landing page
+  is live at **shck.dev/apps/kleoth** (`~/projects/shck.dev`).
 - Demo films (2026-09-25, merged PR #7; no captions under the GIFs by choice): pill GIFs + meeting/viewer GIFs + screenshot, the last three from a
   `-KleothDemo` copy of the app (isolation verified: real data/defaults/Keychain/saved state unchanged). Found, not fixed
   (design `docs/plans/2026-09-24-demo-mode.md` §6): the Recordings empty state forces a ~900 pt History minimum height
@@ -1035,5 +1035,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   by eye, VoiceOver, full screen, macOS 14–15.
 - README and public texts made plain, pictures of the 0.16.0 look (`docs/readme-plain`, 2026-12-27); `docs/cli.md` is new (command line, MCP).
   By hand after the merge: `bun marketing/sync.ts apply` (About, topics) and the social preview upload.
+- v0.16.1 (`fix/dictation-headset-start`, PR #68, 2026-12-27): dictation opens the microphone without `AVAudioEngine`, so a headset another app
+  holds no longer costs 3 s on macOS 27. Verified: core 1919 / CLI 25 / app package 158, the release smoke test. Not yet: macOS 27 with
+  another app holding the headset, a real key press.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

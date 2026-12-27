@@ -39,8 +39,8 @@ Recordings, transcripts and summaries are files in `~/Kleoth`. There is no accou
 You need a Mac with Apple silicon and macOS 14.4 or later. API keys are optional for meetings and screen recordings.
 
 <!-- release:start — generated from app/bundle/Info.plist + app/dist by `bun marketing/sync.ts apply` -->
-**[Download Kleoth-0.16.0.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.16.0/Kleoth-0.16.0.dmg)**
-(16.4 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.16.0/Kleoth-0.16.0.dmg.sha256))
+**[Download Kleoth-0.16.1.dmg](https://github.com/ofcRS/kleoth/releases/download/v0.16.1/Kleoth-0.16.1.dmg)**
+(16.4 MB · [SHA-256](https://github.com/ofcRS/kleoth/releases/download/v0.16.1/Kleoth-0.16.1.dmg.sha256))
 or an older version from [Releases](../../releases).
 <!-- release:end -->
 
