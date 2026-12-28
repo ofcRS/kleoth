@@ -657,6 +657,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   (`kleothSidebarHeader`), and `.glassProminent` tints its own label (use `kleothProminentButton`).
 - A `NavigationSplitView` built again while its sidebar moves keeps the content at the old width for good: `WindowSplit` watches one
   Bool, everything else is watched inside. SwiftUI doesn't hide a sidebar for lack of room (it cuts the content on both sides).
+- A `List` with sections at the very left edge of the split view's content keeps the first height of the rows it drew at the first opening after
+  a start, until they are scrolled away, sidebar shown or hidden (macOS 26, 27). Hence the 1 pt in `WindowColumnsView`; `DemoRows` measures the rows.
 - The first `.navigation` toolbar item is the list's header, as wide as the list: else the page's slim bar stands over the list.
 - In a `List` row a tap gesture stops the selection, and a SwiftUI `TextField` loses the keys (the row is made more than once): use
   AppKit's (`MeetingTitleField`). A new list's `NSTableView` comes a few turns later and can be replaced: `ListMarker` keeps looking.

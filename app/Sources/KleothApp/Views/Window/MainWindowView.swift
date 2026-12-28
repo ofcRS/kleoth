@@ -88,7 +88,9 @@ struct WindowColumnsView<List: View, Page: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            list.frame(width: layout.list)
+            // At the very left edge a list with sections keeps the first height of the rows drawn at the first opening after a
+            // start, whatever comes into them later, until they are scrolled away.
+            list.padding(.leading, 1).frame(width: layout.list)
             ColumnDivider()
             page.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
