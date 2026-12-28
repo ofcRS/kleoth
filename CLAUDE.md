@@ -1047,5 +1047,8 @@ Design docs (binding contracts, error matrices, manual checklists): `docs/plans/
   two dictation gaps. Verified: core 1920 / CLI 25 / app package 185, the release smoke test, 3 s of the built-in microphone. Not yet: a Bluetooth
   headset, macOS 27, a real call, the system tap's time stamps, a device change on real hardware. After the first real meeting read
   `/usr/bin/log show --last 1d --predicate 'category == "MeetingLanes"'` ("behind" near 0 and 0 bad stamps = lined up).
+- v0.16.3 (`fix/list-row-height`, PR #70, 2026-12-28): the meetings list no longer cuts off a row's last line. Verified: core 1920 / CLI 25 / app
+  package 185, the release smoke test, the `window` (240 checks), `find` and `page` scripts. Not yet: the fixed app on macOS 27 by eye,
+  macOS 14–15, full screen.
 - Open threads: `.scratch/video-recording-thread/` (shipped; depth checks only). `docs/CODE-REVIEW.md`
   stays local/uncommitted by request.

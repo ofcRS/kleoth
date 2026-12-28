@@ -7,8 +7,8 @@
 # Typical home: a tap repo named "homebrew-kleoth", installed via
 #   brew install --cask ofcRS/kleoth/kleoth
 cask "kleoth" do
-  version "0.16.2"
-  sha256 "062cc4ba40b3331c98d04539ad6a6a61d1872e283faa8ff67b6c55ee669b268d"
+  version "0.16.3"
+  sha256 "244d275a2d93c94074f89e09685924edc2e7cd9abe98bc6aa7521a5bd3769235"
 
   url "https://github.com/ofcRS/kleoth/releases/download/v#{version}/Kleoth-#{version}.dmg",
       verified: "github.com/ofcRS/kleoth/"

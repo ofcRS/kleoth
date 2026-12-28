@@ -1,6 +1,6 @@
 {
   "$comment": "The short texts about Kleoth, in one place. Say what it does, plainly: no slogans, no comparisons with other products. Edit here, then run `bun marketing/sync.ts apply`. How and when: marketing/README.md.",
-  "reviewed_for": "0.16.2",
+  "reviewed_for": "0.16.3",
   "name": "Kleoth",
   "tagline": "Dictation, meeting notes and screen recording for macOS.",
   "github": {

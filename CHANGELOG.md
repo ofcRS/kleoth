@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.3] — 2026-12-28
+
 ### Fixed
 
 - Meetings list: the last line of a row was cut off when its summary sentence loaded after the list opened.
