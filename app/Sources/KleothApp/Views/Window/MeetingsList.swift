@@ -45,12 +45,15 @@ struct MeetingsList: View, @MainActor Equatable {
 
     @State private var found = Found()
     private final class Found { weak var table: NSTableView? }
+    /// What the list was last built from, for the demo's checks.
+    static private(set) var shownInDemo: [Day] = []
 
     static func == (one: Self, other: Self) -> Bool {
         one.days == other.days && one.selected == other.selected && one.renaming == other.renaming
     }
 
     var body: some View {
+        let _ = DemoMode.isOn ? Self.shownInDemo = days : ()
         ScrollViewReader { scroll in
             List(selection: Binding(get: { selected }, set: { MainWindow.shared.pick($0) })) {
                 ForEach(days) { day in

@@ -11,7 +11,7 @@ extension DemoDirector {
         recording.userName = "Wren"
         let codex = SettingsState.status(summary: .success(.init(provider: .codex, model: "", fellThroughFrom: nil)), dictation: .failure(.noProvider))
         recording.showInDemo(providerStatus: codex)
-        await sidebarChecks()
+        await sidebarChecks(recording)
         guard failures.isEmpty else { return }
         await panelOverTheWindow()
         guard failures.isEmpty else { return }
@@ -32,7 +32,7 @@ extension DemoDirector {
 
     // MARK: - The app's own window
 
-    private func sidebarChecks() async {
+    private func sidebarChecks(_ recording: RecordingController) async {
         let main = MainWindow.shared, layout = WindowLayout.shared
         func open() async -> NSWindow? {
             DemoWindowApp.open?()
@@ -41,6 +41,8 @@ extension DemoDirector {
             return DemoWindowApp.window
         }
         guard var window = await open(), let screen = window.screen?.visibleFrame else { return failures.append("no window") }
+        // Only here the list is older than the window's saved size, as after a start of the app.
+        await rowChecks(recording)
         check(DemoWindowApp.firstWidth == 960, "macOS gives the window the size it had (\(DemoWindowApp.firstWidth))")
         check(window.frame.width == min(1_180, screen.width) && layout.columns.showsSidebar,
               "the first opening makes it wide enough for the sidebar, once (\(window.frame.width))")
@@ -109,6 +111,45 @@ extension DemoDirector {
         await soon("and closed for the rest of the script") { !main.isOpen }
     }
 
+    /// A row that isn't as high as its content loses its last line.
+    private func rowChecks(_ recording: RecordingController) async {
+        let main = MainWindow.shared, layout = WindowLayout.shared, files = FileManager.default
+        func rows(_ what: String) {
+            let (wrong, count) = DemoRows.wrong(DemoWindowApp.table, covers!)
+            check(wrong.isEmpty && count > 0, "\(what): \(count) rows as high as their content\(wrong.isEmpty ? "" : ", but not \(wrong.count): \(wrong.prefix(3))")")
+        }
+        await soon("the first opening reads the facts of the rows", within: 10) { main.facts.count == recording.recentMeetings.count }
+        await hold(0.5)
+        rows("the first opening")
+        if let window = DemoWindowApp.window, let image = Self.picture(of: window) { add(NSBitmapImageRep(cgImage: image), window.frame.size, "the first opening") }
+        for width in [260.0, 320, 420, WindowColumns.firstList] {
+            layout.drag(list: width)
+            await hold(0.3)
+            rows("a list \(Int(width)) wide")
+        }
+        func summaries(from: String, to: String) async {
+            for folder in recording.recentMeetings.map(\.directory) {
+                try? files.moveItem(at: folder.appendingPathComponent(from), to: folder.appendingPathComponent(to))
+            }
+            main.readFacts()
+            await hold(1)
+        }
+        func sentences() -> Int { main.facts.values.filter { $0.firstSentence != nil }.count }
+        let all = sentences()
+        await summaries(from: "summary.json", to: "summary.away")
+        check(all > 0 && sentences() == 0, "the sentences go (\(all))")
+        rows("without sentences")
+        await summaries(from: "summary.away", to: "summary.json")
+        check(sentences() == all, "and come back")
+        rows("a sentence that comes later")
+        DemoWindowApp.table.map { $0.scrollRowToVisible($0.numberOfRows - 1) }
+        await hold(0.5)
+        rows("the end of the list")
+        DemoWindowApp.table?.scrollRowToVisible(0)
+        await hold(0.5)
+        rows("the top again")
+    }
+
     // MARK: - Used
 
     private func windowChecks(
@@ -152,7 +193,6 @@ extension DemoDirector {
                 let list = window.list.map { $0.convert($0.bounds, to: nil) } ?? .zero, right = window.toolbarItems.map(\.maxX).max() ?? 0
                 let columns = WindowColumns(window: width, isHiddenByUser: false)
                 func bad(_ what: String) { wrong.append("\(Int(width)): \(what)") }
-                // The list's scroll view goes on under the sidebar.
                 if layout.columns != columns || list.maxX != (columns.showsSidebar ? WindowColumns.sidebar : 0) + layout.list { bad("list to \(list.maxX)") }
                 if abs(page.width - (width - list.maxX - 1)) > 1.5 { bad("page \(page.width)") }
                 if width - right > 12 || window.hidesToolbarItems { bad("Copy ends at \(right)") }
